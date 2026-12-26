@@ -225,14 +225,14 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     if (left) return;
     // Renewed only with an address the board signed since: the same one
     // again would end as soon.
-    const nearEnd = Date.now() >= loaded.renewAt && frame.url !== loaded.url;
+    const nearEnd = Date.now() >= loaded.renewAt;
     // The frame pointed at another page or root keeps its stamp and its
     // generation, and its page changes all the same.
     if (
       frame.stamp !== loaded.stamp ||
       frame.gen !== loaded.gen ||
       pageOf(frame) !== loaded.page ||
-      nearEnd
+      ((!loaded.src || nearEnd) && frame.url !== loaded.url)
     ) {
       ownReload.current = true;
       setLoaded((cur) => ({
@@ -256,6 +256,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     loaded.stamp,
     loaded.gen,
     loaded.url,
+    loaded.src,
     loaded.page,
     loaded.renewAt,
   ]);
@@ -577,6 +578,10 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
             data-testid="canvas-frame-placeholder"
             aria-hidden="true"
           />
+        ) : !loaded.src ? (
+          <div className="canvas-frame-left" role="status">
+            <p>{t("canvas.frame.invalidAddress")}</p>
+          </div>
         ) : (
           <iframe
             key={loaded.seq}

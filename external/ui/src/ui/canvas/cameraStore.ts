@@ -3,6 +3,7 @@ import type { Camera } from "./camera";
 /** How long after the last move the board stops being promoted to a layer
  *  of its own (will-change), so the pages are drawn sharp again. */
 export const SETTLE_MS = 160;
+const GRID_STEP = 20;
 
 /**
  * The camera of one board, outside React: a pan or a zoom writes the
@@ -15,6 +16,11 @@ export class CameraStore {
   private fit = true;
   private world: HTMLElement | null = null;
   private board: HTMLElement | null = null;
+  private grid: HTMLElement | null = null;
+  private writtenScale = 0;
+  private gridX = 0;
+  private gridY = 0;
+  private gridMoved = false;
   private frame = 0;
   private scheduled = false;
   private settle = 0;
@@ -38,6 +44,9 @@ export class CameraStore {
   attach(world: HTMLElement | null, board: HTMLElement | null): void {
     this.world = world;
     this.board = board;
+    this.grid = board?.querySelector<HTMLElement>(".canvas-grid") ?? null;
+    this.grid?.style.setProperty("--grid-step", `${GRID_STEP}px`);
+    this.writtenScale = 0;
     this.write();
   }
 
@@ -67,6 +76,7 @@ export class CameraStore {
     this.listeners.clear();
     this.world = null;
     this.board = null;
+    this.grid = null;
   }
 
   private apply(next: Camera, fit: boolean): void {
@@ -76,6 +86,12 @@ export class CameraStore {
       next.scale === this.camera.scale &&
       fit === this.fit;
     if (same) return;
+    // A zoom changes the camera origin too, but should leave the dots still.
+    if (!fit && next.scale === this.camera.scale) {
+      this.gridX = (this.gridX + next.x - this.camera.x) % GRID_STEP;
+      this.gridY = (this.gridY + next.y - this.camera.y) % GRID_STEP;
+      this.gridMoved = true;
+    }
     this.camera = next;
     this.fit = fit;
     if (!this.scheduled) {
@@ -95,7 +111,14 @@ export class CameraStore {
     if (this.world) {
       this.world.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
     }
-    if (this.board) {
+    // Keep the grid just one tile larger on each side, even a long way
+    // from the origin. A pan only moves layers, never the scale variables.
+    if (this.grid && this.gridMoved) {
+      this.gridMoved = false;
+      this.grid.style.transform = `translate(${this.gridX}px, ${this.gridY}px)`;
+    }
+    if (this.board && scale !== this.writtenScale) {
+      this.writtenScale = scale;
       this.board.style.setProperty("--canvas-scale", String(scale));
       this.board.style.setProperty("--canvas-inv", String(1 / scale));
     }

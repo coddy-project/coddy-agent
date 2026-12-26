@@ -74,7 +74,7 @@ Click the magnifier to search. Board shortcuts work outside Draw mode when the b
 
 *Select the search result to see the card inside Archive.*
 
-Click a node and use the arrow keys to move to a nearby visible text card or file. Shift-click to select several nodes. `Shift+2` fits the selection and `Shift+1` fits the board. Right-click or long-press a node for **Focus**, **Select connected edges** and **Copy link**. The link opens the board at `&node=<id>` and requires access to the chat.
+Click a node and press Shift with an arrow key to move to the nearest visible text card or file in that direction; in a read-only view a plain arrow key does the same. With nothing selected the arrow keys pan the board by 32 CSS pixels per keypress, in Interact as in Comment. With editable nodes selected they move the selection by one board pixel per keypress, whatever the zoom; a group carries every node inside it, and the repeats of a held key become one undoable edit on release. Shift-click to select several nodes. `Shift+2` fits the selection and `Shift+1` fits the board. Right-click or long-press a node for **Focus**, **Select connected edges** and **Copy link**. The link opens the board at `&node=<id>` and requires access to the chat.
 
 In a card or a Markdown note on the board, `[[design/process.canvas#review]]` links to the node `review`. Add `!` before the brackets to show a preview. Embedded pages never run. A second embed inside the preview becomes a link.
 

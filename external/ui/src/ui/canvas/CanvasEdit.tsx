@@ -249,18 +249,21 @@ export function useCanvasEdit(o: Options) {
       done?: (r: CanvasEditResult) => void,
       rejected?: () => void,
     ) => {
-      if (readOnly || drawing || undoing || source.active) return;
+      if (readOnly || drawing || undoing || source.active)
+        return Promise.resolve(false);
       setMessage("");
       const end = beginWrite(key);
-      void canvasWrite(sessionId, file, route, body, method)
+      return canvasWrite(sessionId, file, route, body, method)
         .then(
           (r) => {
             saved(r);
             done?.(r);
+            return true;
           },
           (err: unknown) => {
             error(err);
             rejected?.();
+            return false;
           },
         )
         .finally(end);
@@ -325,7 +328,7 @@ export function useCanvasEdit(o: Options) {
     });
   }
   function patch(nodes: NodeChange[], rejected?: () => void) {
-    write("nodes", { nodes }, "PATCH", undefined, rejected);
+    return write("nodes", { nodes }, "PATCH", undefined, rejected);
   }
   function edge(
     fromNode: string,
@@ -934,6 +937,7 @@ export function useCanvasEdit(o: Options) {
     overlay,
     readOnly,
     canWrite,
+    keyboardBlocked: !!(menu || confirm || source.active || nav.search),
     active: source.active,
     editor: source.editor,
     patch,

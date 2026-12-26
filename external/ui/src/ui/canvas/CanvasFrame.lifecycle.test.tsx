@@ -6,7 +6,8 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { CanvasFrame } from "./CanvasFrame";
+import { setEnv } from "../env/remoteEnv";
+import { CanvasFrame, LEFT_CANVAS_MS } from "./CanvasFrame";
 import { CameraStore, SETTLE_MS } from "./cameraStore";
 import type { CanvasFrame as Frame } from "./api";
 
@@ -55,6 +56,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  setEnv({ mode: "local" });
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -179,4 +181,55 @@ test("ordinary interactions keep the live iframe", () => {
   act(() => camera.move({ x: 5, y: 5, scale: 1 }));
   advance();
   expect(document.querySelector("iframe")).toBe(iframe);
+});
+
+test.each([
+  "data:text/html,untrusted",
+  "javascript:void(0)",
+  "https://user:pass@relay.example",
+  "https://relay.example/?query=1",
+])("never loads a frame from an invalid environment base %s", (baseUrl) => {
+  setEnv({ mode: "remote", baseUrl, token: "secret" });
+  render(<CanvasFrame {...props} />);
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Invalid page address");
+});
+
+test.each([
+  "https://outside.example/index.html",
+  "//outside.example/index.html",
+  "/coddy/canvas/tok.sig/%2e%2e/other/index.html",
+  "/coddy/canvas/tok.sig/%2e%2e%2fother/index.html",
+  "/coddy/canvas/tok.sig/pages%5Cindex.html",
+  "/coddy/canvas/tok.sig/bad%00.html",
+  "/coddy/canvas/tok.sig/malformed%.html",
+  "/coddy/sessions",
+])("rejects a frame address outside its capability path: %s", (url) => {
+  render(<CanvasFrame {...props} frame={{ ...frame, url }} />);
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Invalid page address");
+});
+
+test("keeps the mounted relay path and escaped page name without its token", () => {
+  const baseUrl = "https://relay.example:8443/swarm/nodes/a";
+  setEnv({ mode: "remote", baseUrl, token: "secret" });
+  const url = "/coddy/canvas/tok.sig/pages/a%20b%23c.html";
+  render(<CanvasFrame {...props} frame={{ ...frame, url }} />);
+  expect(screen.getByTitle("Shop")).toHaveAttribute("src", baseUrl + url);
+});
+
+test("a blocked address does not revoke the frame and a valid reload recovers", () => {
+  const onLeft = vi.fn();
+  const view = render(
+    <CanvasFrame {...props} onLeft={onLeft} frame={{ ...frame, url: "" }} />,
+  );
+  const iframe = document.querySelector("iframe");
+  if (iframe) fireEvent.load(iframe);
+  advance(LEFT_CANVAS_MS + 1);
+  expect(onLeft).not.toHaveBeenCalled();
+  view.rerender(<CanvasFrame {...props} onLeft={onLeft} />);
+  expect(screen.getByTitle("Shop")).toHaveAttribute(
+    "src",
+    window.location.origin + frame.url,
+  );
 });

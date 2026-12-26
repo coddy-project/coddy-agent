@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   cleanup,
+  act,
   fireEvent,
   render,
   screen,
@@ -36,9 +37,15 @@ const board = {
   ],
 };
 const writes: unknown[] = [];
+let patchResult: (() => Response | Promise<Response>) | undefined;
+let readBoard:
+  | typeof board
+  | (Omit<typeof board, "frames"> & { frames: object[] });
 beforeEach(() => {
   resetCanvasDraftsForTests();
   writes.length = 0;
+  patchResult = undefined;
+  readBoard = board;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -48,7 +55,8 @@ beforeEach(() => {
           url.split("/canvas/")[1]?.split("?")[0],
           JSON.parse(String(init.body)),
         ]);
-      return Response.json(board);
+      if (init?.method === "PATCH" && patchResult) return patchResult();
+      return Response.json(readBoard);
     }),
   );
 });
@@ -75,6 +83,22 @@ async function open(focusFrameId = "", readOnly = false) {
   return screen.getByTestId("canvas-board");
 }
 const row = (name: string) => screen.getByRole("button", { name });
+test("primary mouse down on the empty board prevents native dragging", async () => {
+  const surface = await open();
+  const event = new MouseEvent("pointerdown", {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    buttons: 1,
+  });
+  Object.defineProperties(event, {
+    pointerType: { value: "mouse" },
+    pointerId: { value: 1 },
+    isPrimary: { value: true },
+  });
+  fireEvent(surface, event);
+  expect(event.defaultPrevented).toBe(true);
+});
 test("a folded group hides only strictly enclosed members and their edges, peek stays local", async () => {
   await open();
   expect(screen.queryByText("Previous release")).toBeNull();
@@ -108,10 +132,10 @@ test("a node address targets an ordinary card and opens its folded parents", asy
   );
   expect(writes).toEqual([]);
 });
-test("arrows select the nearest card; focus and Escape do not clear selection together", async () => {
+test("Shift+Arrow selects the nearest card; focus and Escape do not clear selection together", async () => {
   const surface = await open();
   fireEvent.click(screen.getByText("Begin"));
-  fireEvent.keyDown(surface, { key: "ArrowRight" });
+  fireEvent.keyDown(surface, { key: "ArrowRight", shiftKey: true });
   expect(document.querySelector(".canvas-edit-outline")).toHaveStyle({
     left: "200px",
   });
@@ -123,6 +147,157 @@ test("arrows select the nearest card; focus and Escape do not clear selection to
   expect(document.querySelector(".canvas-edit-outline")).toBeTruthy();
   expect(writes).toEqual([]);
 });
+test.each([false, true])(
+  "plain arrows pan an unselected board in screen pixels (Comment: %s)",
+  async (comment) => {
+    const surface = await open();
+    if (comment) fireEvent.click(screen.getByTestId("canvas-mode-comment"));
+    const world = screen.getByTestId("canvas-world");
+    const before = world.style.transform;
+    const [x = 0, y, scale] = before.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+    expect(
+      fireEvent.keyDown(surface, { key: "ArrowRight", altKey: true }),
+    ).toBe(true);
+    expect(world.style.transform).toBe(before);
+    expect(fireEvent.keyDown(surface, { key: "ArrowRight" })).toBe(false);
+    await waitFor(() =>
+      expect(world.style.transform).toBe(
+        `translate(${x - 32}px, ${y}px) scale(${scale})`,
+      ),
+    );
+    expect(fireEvent.keyDown(surface, { key: "ArrowLeft" })).toBe(false);
+    await waitFor(() => expect(world.style.transform).toBe(before));
+    expect(writes).toEqual([]);
+  },
+);
+test("a held arrow moves a selected card one board pixel per event with one undo", async () => {
+  patchResult = () => Response.json({ revision: 1, undo: "move" });
+  const surface = await open();
+  fireEvent.keyDown(surface, { key: "+" });
+  fireEvent.click(screen.getByText("Begin"));
+  for (let i = 0; i < 4; i++) {
+    expect(
+      fireEvent.keyDown(surface, { key: "ArrowRight", repeat: i > 0 }),
+    ).toBe(false);
+    expect(document.querySelector(".canvas-edit-outline")).toHaveStyle({
+      left: `${i + 1}px`,
+    });
+  }
+  expect(writes).toEqual([]);
+  fireEvent.keyUp(surface, { key: "ArrowRight" });
+  const undo = screen.getByTestId("canvas-edit-undo");
+  await waitFor(() => expect(undo).toBeEnabled());
+  await waitFor(() =>
+    expect(writes).toEqual([
+      [
+        "PATCH",
+        "nodes",
+        { nodes: [{ id: "a", x: 4, y: 0, expect: { x: 0, y: 0 } }] },
+      ],
+    ]),
+  );
+  fireEvent.click(undo);
+  expect(writes[1]).toEqual(["POST", "restore", { undo: "move" }]);
+});
+test("adjacent arrow presses preserve every step while a write is pending", async () => {
+  let accept!: (response: Response) => void;
+  const first = new Promise<Response>((resolve) => {
+    accept = resolve;
+  });
+  let count = 0;
+  patchResult = () =>
+    ++count === 1 ? first : Response.json({ revision: count });
+  const surface = await open();
+  fireEvent.click(screen.getByText("Begin"));
+  for (let i = 0; i < 3; i++) {
+    fireEvent.keyDown(surface, { key: "ArrowRight" });
+    fireEvent.keyUp(surface, { key: "ArrowRight" });
+  }
+  expect(writes).toHaveLength(1);
+  expect(document.querySelector(".canvas-edit-outline")).toHaveStyle({
+    left: "3px",
+  });
+  await act(async () => accept(Response.json({ revision: 1 })));
+  expect(writes).toEqual(
+    [0, 1, 2].map((x) => [
+      "PATCH",
+      "nodes",
+      { nodes: [{ id: "a", x: x + 1, y: 0, expect: { x, y: 0 } }] },
+    ]),
+  );
+});
+test("a conflicting nudge clears the preview and drops dependent moves", async () => {
+  let reject!: (response: Response) => void;
+  const first = new Promise<Response>((resolve) => {
+    reject = resolve;
+  });
+  patchResult = () => first;
+  const surface = await open();
+  fireEvent.click(screen.getByText("Begin"));
+  for (let i = 0; i < 2; i++) {
+    fireEvent.keyDown(surface, { key: "ArrowRight" });
+    fireEvent.keyUp(surface, { key: "ArrowRight" });
+  }
+  expect(document.querySelector(".canvas-edit-outline")).toHaveStyle({
+    left: "2px",
+  });
+  await act(async () => reject(new Response("conflict", { status: 409 })));
+  expect(writes).toHaveLength(1);
+  expect(document.querySelector(".canvas-edit-outline")).toHaveStyle({
+    left: "0px",
+  });
+});
+test("nudging a folded group uses the same membership as dragging", async () => {
+  readBoard = {
+    ...board,
+    frames: [
+      {
+        id: "f",
+        path: "docs/page.html",
+        root: "docs",
+        width: 100,
+        height: 100,
+        x: 570,
+        y: 30,
+        stamp: "one",
+        gen: 0,
+        url: "/coddy/canvas/f/page.html",
+        expires_at: "",
+      },
+    ],
+  };
+  const surface = await open("g");
+  fireEvent.keyDown(surface, { key: "ArrowUp" });
+  fireEvent.keyUp(surface, { key: "ArrowUp" });
+  expect(writes.filter((write) => (write as unknown[])[0] === "PATCH")).toEqual(
+    [
+      [
+        "PATCH",
+        "nodes",
+        {
+          nodes: [
+            { id: "f", x: 570, y: 29, expect: { x: 570, y: 30 } },
+            { id: "g", x: 400, y: -1, expect: { x: 400, y: 0 } },
+            { id: "inside", x: 410, y: 99, expect: { x: 410, y: 100 } },
+            { id: "boundary", x: 400, y: -1, expect: { x: 400, y: 0 } },
+          ],
+        },
+      ],
+    ],
+  );
+});
+test.each([false, true])(
+  "arrows navigate a locked board with one selected card (shift: %s)",
+  async (shiftKey) => {
+    const surface = await open("", true);
+    fireEvent.click(screen.getByText("Begin"));
+    fireEvent.keyDown(surface, { key: "ArrowRight", shiftKey });
+    expect(document.querySelector(".canvas-edit-outline")).toHaveStyle({
+      left: "200px",
+    });
+    expect(writes).toEqual([]);
+  },
+);
 test("presentation uses the start slide, follows edges, reveals a folded member and walks back without writes", async () => {
   const surface = await open();
   fireEvent.click(screen.getByTestId("canvas-edit-menu"));

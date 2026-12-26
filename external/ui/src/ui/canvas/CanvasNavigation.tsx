@@ -10,6 +10,7 @@ import {
 import type { CanvasBoard, CanvasEdge, CanvasFrame, CanvasItem } from "./api";
 import type { Rect } from "./camera";
 import { useT } from "../i18n/I18nProvider";
+import { arrowStep } from "./useCanvasNudge";
 
 type Node = CanvasItem | CanvasFrame;
 type Entry = Node | CanvasEdge;
@@ -282,8 +283,10 @@ export function useNavigation(o: {
       show([edge.toNode]);
     }
   }
-  function keyDown(e: KeyboardEvent) {
+  function keyDown(e: KeyboardEvent, plainNeighbour = false) {
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return false;
     if (slide) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
       if (["ArrowLeft", "PageUp"].includes(e.key)) advance(true);
       else if (
         ["ArrowRight", "ArrowDown", "ArrowUp", "PageDown"].includes(e.key)
@@ -300,7 +303,11 @@ export function useNavigation(o: {
     else if (e.ctrlKey || e.metaKey || e.altKey) return false;
     else if (e.shiftKey && e.code === "Digit1") o.fitAll();
     else if (e.shiftKey && e.code === "Digit2") show([...selection]);
-    else if (e.key.startsWith("Arrow") && selection.size === 1) {
+    else if (
+      (e.shiftKey || plainNeighbour) &&
+      arrowStep(e.key) &&
+      selection.size === 1
+    ) {
       const n = byId.get([...selection][0]!);
       const dest = n && neighbour(n, visible, e.key);
       if (!dest) return false;
@@ -332,7 +339,7 @@ export function useNavigation(o: {
     <div
       className="canvas-presentation"
       data-testid="canvas-presentation"
-      onKeyDown={keyDown}
+      onKeyDown={(e) => keyDown(e)}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <button

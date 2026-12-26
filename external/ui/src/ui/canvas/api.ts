@@ -434,9 +434,32 @@ export async function postReport(
  *  in front (a remote server, a relay's mount), the capability in the path
  *  and never a token. */
 export function frameSrc(url: string): string {
-  return (
-    remoteApiRequest(url)?.url || new URL(url, window.location.origin).href
-  );
+  if (!/^\/coddy\/canvas\/[^/]+\/.+/.test(url)) return "";
+  try {
+    for (const segment of url.slice("/coddy/canvas/".length).split("/")) {
+      const name = decodeURIComponent(segment);
+      if (!name || name === "." || name === ".." || /[/\\\0]/.test(name))
+        return "";
+    }
+    const src = new URL(
+      remoteApiRequest(url)?.url ?? window.location.origin + url,
+    );
+    // The remote base comes from the environment picker. A relay may add a
+    // mount, but URL parsing must not change the signed path or add credentials.
+    if (
+      src.username ||
+      src.password ||
+      src.search ||
+      src.hash ||
+      !src.pathname.endsWith(url)
+    )
+      return "";
+    if (src.protocol === "https:") return "https://" + src.host + src.pathname;
+    if (src.protocol === "http:") return "http://" + src.host + src.pathname;
+    return "";
+  } catch {
+    return "";
+  }
 }
 
 /** The root address of a frame: everything up to and with its capability,

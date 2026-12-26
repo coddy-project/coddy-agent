@@ -1,6 +1,12 @@
-Feature: Navigate a board without editing its .canvas file
-  A reader can inspect a folded group or follow a path through the board
-  without saving the temporary view.
+Feature: Navigate a board and position cards
+  Moving the view leaves the file alone. Moving a selected card saves its position.
+
+  Scenario: Pan from empty space
+    Then a mouse pan keeps the browser from dragging selected text
+    And the arrow keys pan without writing to the board
+
+  Scenario: Position a card at any zoom
+    Then holding an arrow moves the selected card one pixel at a time in one edit
 
   Scenario: Find a card on a read-only board
     Then choosing a search result reveals its folded group without a write

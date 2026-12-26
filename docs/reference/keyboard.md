@@ -152,7 +152,10 @@ On the [Canvas](../features/canvas.md), board shortcuts leave text fields alone.
 | Shift+click | board item | add the item to the selection or remove it from the selection |
 | Ctrl+F / Cmd+F | board outside Draw | search nodes and edges |
 | Shift+1 / Shift+2 | board outside Draw | fit the board / fit the selection |
-| Arrow keys | board outside Draw, one node selected | select a neighbouring visible text card or file |
+| Arrow keys | board outside Draw and presentation, nothing selected | pan the board by 32 CSS pixels per keypress |
+| Arrow keys | board outside Draw and presentation, editable nodes selected | move the selection by one board pixel per keypress, whatever the zoom; a group carries every node inside it, and the repeats of a held key are one undoable edit on release |
+| Shift+Arrow keys | board outside Draw and presentation, one node selected | select the nearest visible text card or file in that direction |
+| Arrow keys | read-only board outside Draw and presentation, one node selected | select the nearest visible text card or file in that direction |
 | ArrowRight / ArrowDown / ArrowUp / PageDown; ArrowLeft / PageUp | presentation | next / previous slide |
 | Escape | search, focus or presentation | leave the active view |
 | Shift+F10 / Context Menu | board | open the board or selection menu |

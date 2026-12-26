@@ -49,6 +49,7 @@ import type { SketchData } from "./sketch";
 import { resetCanvasEdits, useCanvasEdit } from "./CanvasEdit";
 import { useCanvasGestures } from "./useCanvasGestures";
 import { letter } from "./CanvasNavigation";
+import { arrowStep, useCanvasNudge } from "./useCanvasNudge";
 import { interactive } from "./useCanvasGestures";
 import { canvasColor, drawOrder } from "./jsonCanvas";
 import { composeCanvasPrompt, pickLabel, type CanvasPick } from "./pickPrompt";
@@ -201,21 +202,22 @@ function BoardPane(props: CanvasBoardProps) {
       return next.size === m.size ? m : next;
     });
   }, [revision]);
+  const nudge = useCanvasNudge((moves) => place(moves));
   const frames = useMemo(
     () =>
       boardFrames.map((f) => {
-        const p = placed.get(f.id);
+        const p = nudge.preview.get(f.id) ?? placed.get(f.id);
         return p ? { ...f, x: p.x, y: p.y } : f;
       }),
-    [boardFrames, placed],
+    [boardFrames, nudge.preview, placed],
   );
   const nodes = useMemo(
     () =>
       items.map((it) => {
-        const p = placed.get(it.id);
+        const p = nudge.preview.get(it.id) ?? placed.get(it.id);
         return p ? { ...it, x: p.x, y: p.y } : it;
       }),
-    [items, placed],
+    [items, nudge.preview, placed],
   );
 
   const camera = useMemo(() => new CameraStore(), []);
@@ -361,6 +363,9 @@ function BoardPane(props: CanvasBoardProps) {
       !pointers.current.has(e.pointerId)
     )
       return;
+    // Otherwise one pan can select toolbar text, and the next starts a
+    // native text drag that sends pointercancel even with pointer capture.
+    if (e.pointerType === "mouse" && e.button === 0) e.preventDefault();
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     e.currentTarget.setPointerCapture?.(e.pointerId);
     if (pointers.current.size === 2) {
@@ -404,13 +409,51 @@ function BoardPane(props: CanvasBoardProps) {
   };
   const onBoardKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (
+      e.defaultPrevented ||
       e.nativeEvent.isComposing ||
       (e.target as Element).closest(
-        "input,textarea,select,button,a,[contenteditable=true],.canvas-board [role=dialog]",
+        'input,textarea,select,button,a,[contenteditable]:not([contenteditable="false"]),.canvas-board [role=dialog]',
       )
     )
       return;
-    if (mode !== "draw" && !edit.active && nav.keyDown(e)) return;
+    const step = arrowStep(e.key);
+    if (!step || e.shiftKey) nudge.release();
+    if (
+      mode !== "draw" &&
+      !edit.active &&
+      (!step || nav.slide || (!edit.keyboardBlocked && !popover)) &&
+      nav.keyDown(e, edit.readOnly)
+    )
+      return;
+    if (step) {
+      if (
+        !board ||
+        e.target !== e.currentTarget ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.shiftKey ||
+        mode === "draw" ||
+        edit.active ||
+        edit.keyboardBlocked ||
+        popover ||
+        nav.slide ||
+        space.current ||
+        nodeDrag ||
+        resize
+      )
+        return;
+      if (!edit.selection.size) {
+        e.preventDefault();
+        camera.move((c) => pan(c, -step.x * 32, -step.y * 32));
+      } else if (
+        edit.canWrite &&
+        nudge.step(e.key, step, edit.selection, all)
+      ) {
+        e.preventDefault();
+      }
+      return;
+    }
     if (!e.altKey && !e.ctrlKey && !e.metaKey) {
       if (letter(e, "f") && document.fullscreenEnabled) {
         e.preventDefault();
@@ -663,7 +706,7 @@ function BoardPane(props: CanvasBoardProps) {
     () => setMode("interact"),
   );
   const place = (moves: NodeChange[]) => {
-    if (!moves.length) return;
+    if (!moves.length || !edit.canWrite) return Promise.resolve(false);
     setPlaced((m) => {
       const next = new Map(m);
       for (const { id, x, y } of moves)
@@ -671,7 +714,7 @@ function BoardPane(props: CanvasBoardProps) {
           next.set(id, { x, y, rev: revision });
       return next;
     });
-    edit.patch(moves, () =>
+    return edit.patch(moves, () =>
       setPlaced((m) => {
         const next = new Map(m);
         for (const mv of moves) next.delete(mv.id);
@@ -829,6 +872,7 @@ function BoardPane(props: CanvasBoardProps) {
         data-testid="canvas-board"
         tabIndex={0}
         onPointerDownCapture={(e) => {
+          nudge.release();
           if (nav.slide) return;
           gestures.moved.current = false;
           const target = e.target as Element;
@@ -933,7 +977,11 @@ function BoardPane(props: CanvasBoardProps) {
         onDoubleClick={edit.double}
         onContextMenu={nav.slide ? undefined : edit.context}
         onKeyDown={onBoardKey}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) nudge.release();
+        }}
       >
+        <div className="canvas-grid" aria-hidden="true" />
         <div ref={worldRef} className="canvas-world" data-testid="canvas-world">
           {groups.map(renderNode)}
           <CanvasEdges

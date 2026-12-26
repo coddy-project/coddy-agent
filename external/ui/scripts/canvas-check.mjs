@@ -862,6 +862,41 @@ async function checkCardEditing(sid) {
   const { page, context } = await openPage();
   try {
     await openEditingBoard(page, sid, file);
+    // Repeated real mouse pans must not turn a text selection into native drag.
+    if (ENGINE === "chromium") {
+      await page.getByTestId("canvas-mode-interact").click();
+      const start = await page.evaluate(() => {
+        const board = document.querySelector("[data-testid=canvas-board]");
+        const r = board.getBoundingClientRect();
+        const x = r.left + 14;
+        const y = r.top + r.height * 0.66;
+        return { x, y, empty: document.elementFromPoint(x, y) === board };
+      });
+      check("the pan starts on empty board background", start.empty);
+      const cameraX = () =>
+        page.$eval(
+          "[data-testid=canvas-world]",
+          (world) =>
+            new DOMMatrixReadOnly(getComputedStyle(world).transform).m41,
+        );
+      const moves = [];
+      for (let i = 0; i < 2; i++) {
+        const before = await cameraX();
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        await page.mouse.move(start.x + 237, start.y + 73, { steps: 36 });
+        await page.mouse.up();
+        moves.push((await cameraX()) - before);
+      }
+      check(
+        "repeated empty board mouse pans move the camera fully",
+        start.empty && moves.every((move) => Math.abs(move - 237) < 1),
+        JSON.stringify(moves),
+      );
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      await page.getByTestId("canvas-fit").click();
+    }
+
     const board = page.getByTestId("canvas-board");
     const empty = await board.evaluate((el) => {
       const { x, y, width, height } = el.getBoundingClientRect();
