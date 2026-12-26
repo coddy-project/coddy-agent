@@ -18,6 +18,7 @@ func check(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
 func install(t *testing.T, home string, b []byte) extensions.Entry {
 	t.Helper()
 	s := extensions.NewStore(home)
@@ -27,27 +28,51 @@ func install(t *testing.T, home string, b []byte) extensions.Entry {
 	check(t, err)
 	return e
 }
-func example(t *testing.T, home, id string) extensions.Entry {
+
+// Keep the host contract tests independent of published packages.
+func probe(t *testing.T, home, action, target string) extensions.Entry {
 	t.Helper()
 	var buf bytes.Buffer
-	root := filepath.Join("../../examples/extensions-v5", id)
 	z := zip.NewWriter(&buf)
-	files, err := os.ReadDir(root)
-	check(t, err)
-	for _, file := range files {
-		if file.Name() == "main.go" {
-			continue
-		}
-		body, err := os.ReadFile(filepath.Join(root, file.Name()))
+	for name, src := range map[string]string{
+		"manifest.json": `{
+    "api":5,"id":"probe","name":"Probe","version":"1",
+    "permissions":["views.render","views.recommend","usage.read","workspace.read","changes.read"],
+    "views":{"entry":"probe.js","panels":[{
+      "id":"main","title":"Probe","placement":"right",
+      "events":["usage.changed","file.editApplied"],
+      "renderer":{"kind":"js","handler":"main","uses":["usage.read","workspace.read","changes.read"]}
+    }],"recommendations":[{
+      "id":"offer","title":"Offer","when":{"event":"turn.completed","hasChanges":true},
+      "action":{"type":"` + action + `","target":"` + target + `","command":"show"},
+      "predicate":{"kind":"js","handler":"offer","entry":"predicate.js"}
+    }]}}`,
+		"probe.js": `export function activate({views,ui}) {
+    views.register("main",()=>{
+      let used=0, index=0, patches=[]
+      return {
+        onEvent({type,data}) {
+          if(type==="usage.changed") used=data.used
+          else if(data.path==="chat.tsx") patches.push(data.patch)
+        },
+        onInput(){index++},
+        render(){return ui.Column([ui.Text(used),ui.Text(patches[index]||""),ui.Button("Next","next")])}
+      }
+    })
+  }`,
+		"predicate.js": `export function registerRecommendations(on){
+    on("offer",facts=>({show:facts.changes.uiFiles>0&&facts.captureSources.includes("browser")}))
+  }`,
+	} {
+		w, err := z.Create(name)
 		check(t, err)
-		w, err := z.Create(file.Name())
-		check(t, err)
-		_, err = w.Write(body)
+		_, err = io.WriteString(w, src)
 		check(t, err)
 	}
 	check(t, z.Close())
 	return install(t, home, buf.Bytes())
 }
+
 func frames(t *testing.T, h *Host, in *Input) []Frame {
 	t.Helper()
 	f, err := h.Step(t.Context(), 42, 10, in)
@@ -59,11 +84,12 @@ func frames(t *testing.T, h *Host, in *Input) []Frame {
 	}
 	return f
 }
+
 func TestSurfacesAndRevocation(t *testing.T) {
 	home := t.TempDir()
 	s := extensions.NewStore(home)
-	e := example(t, home, "context-monitor")
-	a, b := New(home, "a", "", "cli"), New(home, "a", "", "web")
+	e := probe(t, home, "run", "probe")
+	a, b := New(home, "a", home, "cli"), New(home, "a", home, "web")
 	defer a.Close()
 	defer b.Close()
 	off := false
@@ -74,7 +100,7 @@ func TestSurfacesAndRevocation(t *testing.T) {
 	frames(t, a, nil)
 	Publish(home, "a", "usage.changed", map[string]any{"used": 42, "size": 100})
 	Publish(home, "b", "usage.changed", map[string]any{"used": 90, "size": 100})
-	if v := frames(t, a, nil)[0].View.Children[0].Text; v != "Context 42%" {
+	if v := frames(t, a, nil)[0].View.Children[0].Text; v != "42" {
 		t.Fatal(v)
 	}
 	check(t, s.SetViewPreference(e.ID, e.SHA256, "main", "web", nil))
@@ -87,9 +113,10 @@ func TestSurfacesAndRevocation(t *testing.T) {
 		t.Fatal("revoked")
 	}
 }
+
 func TestPortableInstallSuggestion(t *testing.T) {
 	home := t.TempDir()
-	example(t, home, "demo-suggestion")
+	probe(t, home, "installAndRun", "absent")
 	h := New(home, "session", home, "web")
 	defer h.Close()
 	h.CaptureSources([]string{"browser"})
@@ -98,15 +125,14 @@ func TestPortableInstallSuggestion(t *testing.T) {
 	Edit(home, "session", home, "app.tsx", "a", "b")
 	Publish(home, "session", "turn.ended", nil)
 	got := frames(t, h, nil)
-	if len(got) != 1 || got[0].Offer == nil || got[0].Offer.Action.Type != "installAndRun" {
+	if len(got) != 2 || got[1].Offer == nil || got[1].Offer.Action.Type != "installAndRun" {
 		t.Fatal(got)
 	}
 }
+
 func TestReplayAndPredicate(t *testing.T) {
 	home := t.TempDir()
-	for _, id := range []string{"replay-theater", "capture", "flightdeck"} {
-		example(t, home, id)
-	}
+	probe(t, home, "run", "probe")
 	h := New(home, "a", home, "web")
 	defer h.Close()
 	h.CaptureSources([]string{"browser"})
@@ -118,30 +144,38 @@ func TestReplayAndPredicate(t *testing.T) {
 		Publish(home, "a", "turn.ended", nil)
 		return frames(t, h, nil)
 	}
-	if len(turn("README.md")) != 2 {
+	if len(turn("README.md")) != 1 {
 		t.Fatal("documentation triggered offer")
 	}
 	f := turn("chat.tsx")
-	if len(f) != 3 || f[2].Offer == nil {
+	if len(f) != 2 || f[1].Offer == nil {
 		t.Fatal(f)
 	}
-	if v := f[1].View.Children[1].Text; v != "- old\n+ new\n" {
+	if v := f[0].View.Children[1].Text; v != "- old\n+ new\n" {
 		t.Fatal(v)
 	}
-	next := &Input{Key: f[1].Key, Revision: f[1].Revision, Action: Action{ID: "next"}}
+	next := &Input{Key: f[0].Key, Revision: f[0].Revision, Action: Action{ID: "next"}}
 	for range 2 {
-		if v := frames(t, h, next)[1].View.Children[1].Text; v != "- new\n+ fix\n" {
+		if v := frames(t, h, next)[0].View.Children[1].Text; v != "- new\n+ fix\n" {
 			t.Fatal(v)
 		}
 	}
 }
-func TestCompiledExamples(t *testing.T) {
-	if os.Getenv("CODDY_TEST_V5_ZIPS") == "" {
-		t.Skip("run python examples/extensions-v5/build.py first")
+
+// Set CODDY_TEST_V5_ZIPS to the external catalog build directory for integration tests.
+func catalogZIP(t *testing.T, id string) string {
+	t.Helper()
+	dir := os.Getenv("CODDY_TEST_V5_ZIPS")
+	if dir == "" {
+		t.Skip("set CODDY_TEST_V5_ZIPS to the directory of built API 5 packages")
 	}
+	return filepath.Join(dir, id+".zip")
+}
+
+func TestCompiledExamples(t *testing.T) {
 	home := t.TempDir()
-	for _, id := range []string{"filetree", "human-tasks", "capture", "context-monitor", "replay-theater", "flightdeck"} {
-		b, err := os.ReadFile("../../build/extensions-v5/" + id + ".zip")
+	for _, id := range []string{"filetree", "human-tasks", "capture", "demo-suggestion", "context-monitor", "replay-theater", "flightdeck"} {
+		b, err := os.ReadFile(catalogZIP(t, id))
 		check(t, err)
 		install(t, home, b)
 	}
@@ -183,10 +217,7 @@ func TestCompiledExamples(t *testing.T) {
 // Reuse the same reactor under a JS parent. The nested region owns its
 // range and input callbacks. A separate instance evaluates the card.
 func TestCompiledExamplesEmbedded(t *testing.T) {
-	if os.Getenv("CODDY_TEST_V5_ZIPS") == "" {
-		t.Skip("requires compiled FileTree example")
-	}
-	z, err := zip.OpenReader("../../build/extensions-v5/filetree.zip")
+	z, err := zip.OpenReader(catalogZIP(t, "filetree"))
 	check(t, err)
 	defer func() { _ = z.Close() }()
 	wasm, err := z.Open("main.wasm")
