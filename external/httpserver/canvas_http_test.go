@@ -966,3 +966,129 @@ func TestCanvasBoardTruncatedFields(t *testing.T) {
 		t.Fatalf("the board drops styleAttributes: %s", body[:200])
 	}
 }
+
+func TestCanvasAdvancedMutationRoutes(t *testing.T) {
+	e := newChangesEnv(t)
+	writeInWorkspace(t, e.cwd, "design/advanced.canvas", `{"nodes":[{"id":"a","type":"text","text":"A","x":0,"y":0,"width":100,"height":100},{"id":"b","type":"text","text":"B","x":200,"y":0,"width":100,"height":100}],"edges":[{"id":"e","fromNode":"a","toNode":"b"}]}`)
+	base := "/coddy/sessions/" + e.id + "/canvas"
+	file := "?file=design/advanced.canvas"
+	w := canvasRequest(e, "PATCH", base+"/metadata"+file, `{"startNode":"a","expect":{"startNode":null}}`, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("metadata: %d %s", w.Code, w.Body)
+	}
+	w = canvasRequest(e, "PATCH", base+"/metadata"+file, `{"startNode":"b","expect":{"startNode":null}}`, nil)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale metadata: %d %s", w.Code, w.Body)
+	}
+	b := openCanvasBoard(t, e, "design/advanced.canvas")
+	body, _ := json.Marshal(map[string]any{"action": "reverse", "ids": []string{"e"}, "stamp": b.Stamp})
+	w = canvasRequest(e, "POST", base+"/organize"+file, string(body), nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("organize: %d %s", w.Code, w.Body)
+	}
+	if !strings.Contains(readInWorkspace(t, e.cwd, "design/advanced.canvas"), `"fromNode":"b"`) {
+		t.Fatal("edge not reversed")
+	}
+	w = canvasRequest(e, "POST", base+"/encapsulate"+file, `{"ids":["a"],"stamp":"stale"}`, nil)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale encapsulation: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestCanvasReportRejectsUnknownHiddenReason(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	added := addCanvasFrame(t, e, "site/index.html", nil)
+	target := "/coddy/sessions/" + e.id + "/canvas/frames/" + added.Frame.ID + "/report?file=" + added.File
+	for _, reason := range []string{"collapsed", "zoom", "bad"} {
+		w := canvasRequest(e, "POST", target, `{"hidden":"`+reason+`"}`, nil)
+		want := http.StatusNoContent
+		if reason == "bad" {
+			want = http.StatusBadRequest
+		}
+		if w.Code != want {
+			t.Fatalf("%s: %d %s", reason, w.Code, w.Body)
+		}
+	}
+}
+
+func TestCanvasAdvancedProjection(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	writeInWorkspace(t, e.cwd, "design/advanced.canvas", `{"metadata":{"version":"1.0-1.0","startNode":"f","extra":7},"nodes":[{"id":"g","type":"group","collapsed":true,"x":0,"y":0,"width":300,"height":300,"zIndex":5,"background":"x.png","backgroundStyle":"cover"},{"id":"f","type":"file","file":"site/index.html","x":10,"y":10,"width":100,"height":100,"zIndex":7,"color":"2"}],"edges":[]}`)
+	w := canvasRequest(e, "GET", "/coddy/sessions/"+e.id+"/canvas?file=design/advanced.canvas", "", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("board: %d %s", w.Code, w.Body)
+	}
+	var got struct {
+		Metadata map[string]any   `json:"metadata"`
+		Frames   []map[string]any `json:"frames"`
+		Items    []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Metadata["startNode"] != "f" || got.Metadata["extra"] != float64(7) || len(got.Frames) != 1 || got.Frames[0]["zIndex"] != float64(7) || got.Frames[0]["color"] != "2" || got.Frames[0]["rank"] == nil || len(got.Items) != 1 || got.Items[0]["collapsed"] != true || got.Items[0]["backgroundStyle"] != "cover" {
+		t.Fatalf("projection: %s", w.Body)
+	}
+}
+
+func TestCanvasCollapseNodeRoute(t *testing.T) {
+	e := newChangesEnv(t)
+	writeInWorkspace(t, e.cwd, "design/group.canvas", `{"nodes":[{"id":"g","type":"group","x":0,"y":0,"width":300,"height":300}],"edges":[]}`)
+	target := "/coddy/sessions/" + e.id + "/canvas/nodes?file=design/group.canvas"
+	for _, body := range []string{`{"nodes":[{"id":"g","collapsed":true,"expect":{"collapsed":null}}]}`, `{"nodes":[{"id":"g","collapsed":null,"expect":{"collapsed":true}}]}`} {
+		w := canvasRequest(e, "PATCH", target, body, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("collapse patch: %d %s", w.Code, w.Body)
+		}
+	}
+	if strings.Contains(readInWorkspace(t, e.cwd, "design/group.canvas"), `"collapsed"`) {
+		t.Fatal("expansion retained collapsed key")
+	}
+}
+
+func TestCanvasReportRejectsMixedHiddenStates(t *testing.T) {
+	e := newChangesEnv(t)
+	sitePage(t, e.cwd)
+	added := addCanvasFrame(t, e, "site/index.html", nil)
+	target := "/coddy/sessions/" + e.id + "/canvas/frames/" + added.Frame.ID + "/report?file=" + added.File
+	for _, body := range []string{`{"hidden":"zoom","loaded":true}`, `{"hidden":"collapsed","closed":true}`} {
+		w := canvasRequest(e, "POST", target, body, nil)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", body, w.Code)
+		}
+	}
+}
+
+func TestCanvasOpenAPICollapsedPatchConstraint(t *testing.T) {
+	doc := openAPISpec()
+	paths := doc["paths"].(map[string]interface{})
+	route := paths["/coddy/sessions/{id}/canvas/nodes"].(map[string]interface{})
+	patch := route["patch"].(map[string]interface{})
+	body := patch["requestBody"].(map[string]interface{})
+	content := body["content"].(map[string]interface{})
+	media := content["application/json"].(map[string]interface{})
+	schema := media["schema"].(map[string]interface{})
+	props := schema["properties"].(map[string]interface{})
+	nodes := props["nodes"].(map[string]interface{})
+	item := nodes["items"].(map[string]interface{})
+	fields := item["properties"].(map[string]interface{})
+	collapsed := fields["collapsed"].(map[string]interface{})
+	values, ok := collapsed["enum"].([]interface{})
+	if !ok || len(values) != 2 || values[0] != true || values[1] != nil || collapsed["nullable"] != true {
+		t.Fatalf("collapsed schema: %#v", collapsed)
+	}
+	expect := fields["expect"].(map[string]interface{})
+	ep, ok := expect["properties"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expect schema: %#v", expect)
+	}
+	c, ok := ep["collapsed"].(map[string]interface{})
+	if !ok || c["nullable"] != true {
+		t.Fatalf("expect collapsed: %#v", ep)
+	}
+	if !strings.Contains(strings.ToLower(patch["description"].(string)), "group") {
+		t.Fatal("group-only rule missing")
+	}
+}

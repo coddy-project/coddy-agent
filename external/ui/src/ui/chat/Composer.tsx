@@ -135,6 +135,15 @@ import {
 } from "./llmModelMenu";
 import { fileTypeIcon } from "../messages/fileTypeIcon";
 import { applyWorkspaceQuery, workspaceScope } from "./workspaceScope";
+import { useActiveCanvasComposerHost } from "./CanvasComposer";
+import { CanvasTokenChip } from "../canvas/CanvasToken";
+import {
+  removeToken,
+  splitCanvasSegments,
+  tokenAtDeletion,
+  type CanvasToken,
+} from "../canvas/canvasTokens";
+import { isUnclaimedEscape } from "../nav/railEscape";
 
 function fmtBytes(
   n: number,
@@ -449,7 +458,7 @@ const COMPOSITION_END_KEY_WINDOW_MS = 100;
 const noComposerControlSubscribe = () => () => {};
 const noComposerControlVersion = () => 0;
 
-export function Composer(props: {
+export function Composer(chatProps: {
   value: string;
   isEmpty: boolean;
   /** Restrict this composer to literal text messages. */
@@ -615,6 +624,27 @@ export function Composer(props: {
    *  a goal): the mark stands on the plate, left of git's count. */
   cardTop?: ReactNode | ((goalMark: ReactNode) => ReactNode);
 }) {
+  const host = useActiveCanvasComposerHost(
+    chatProps.textOnly ? undefined : chatProps.sessionId,
+  );
+  const canvasTarget = host?.target ?? null;
+  const hasCanvasTokens = Boolean(host?.tokens.length);
+  const props = host
+    ? {
+        ...chatProps,
+        value: host.value,
+        onChange: host.onChange,
+        attachedFiles: host.files,
+        onAttachedFilesChange: host.setFiles,
+        onSend: () => host.onSend(),
+        onQueue: (_text: string, mode: QueueMode) => host.onSend(mode),
+        promptSuggestion: null,
+        editingMessage: undefined,
+        editingFiles: undefined,
+        rewindUndo: undefined,
+      }
+    : chatProps;
+  const hostSending = host?.sending === true;
   const { t, tp, locale } = useT();
   const extensionHost = useExtensions()?.runtime.composerHost;
   const composerControlHost = props.textOnly ? undefined : extensionHost;
@@ -643,6 +673,16 @@ export function Composer(props: {
   const toolsetChipRef = useRef<HTMLButtonElement | null>(null);
   const tierChipRef = useRef<HTMLButtonElement | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const tokenCaretRef = useRef<number | null>(null);
+  const onCurrentTextareaFrame = useCallback(
+    (run: (el: HTMLTextAreaElement) => void) => {
+      const el = taRef.current;
+      requestAnimationFrame(() => {
+        if (el && taRef.current === el) run(el);
+      });
+    },
+    [],
+  );
   const suggestionTouch = useRef<{
     start: {
       x: number;
@@ -720,6 +760,7 @@ export function Composer(props: {
   // The chat screen owns the state and the control, which stands over the
   // jump to the newest message; the composer folds it when the prompt goes.
   const canExpand =
+    !host &&
     !props.isEmpty &&
     props.expandRoomPx !== undefined &&
     props.onExpandedChange !== undefined;
@@ -735,10 +776,12 @@ export function Composer(props: {
   useComposerFieldHeight({
     taRef,
     value: props.value,
-    layoutKey: props.isEmpty,
+    layoutKey: canvasTarget ?? props.isEmpty,
     expanded: fieldExpanded,
     roomAbove: () =>
-      props.isEmpty ? Infinity : (expandRoomRef.current?.() ?? Infinity),
+      host || props.isEmpty
+        ? Infinity
+        : (expandRoomRef.current?.() ?? Infinity),
   });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerFieldWrapRef = useRef<HTMLDivElement | null>(null);
@@ -828,19 +871,24 @@ export function Composer(props: {
   const attachFiles = (files: File[]) => {
     if (!childFilesAllowed([...attachedFiles, ...files])) return;
     setAttachedFiles((prev) => [...prev, ...files]);
+    const field = taRef.current;
     for (const file of files) {
       inMemoryCopy(file).then(
         (copy) => {
           if (copy === file) return;
           setAttachedFiles((prev) => prev.map((f) => (f === file ? copy : f)));
-          setMarkup((open) =>
-            open?.file === file ? { ...open, file: copy } : open,
-          );
+          if (taRef.current === field) {
+            setMarkup((open) =>
+              open?.file === file ? { ...open, file: copy } : open,
+            );
+          }
         },
         () => {
           setAttachedFiles((prev) => prev.filter((f) => f !== file));
-          setMarkup((open) => (open?.file === file ? null : open));
-          showAttachHint(t("composer.attachCopyFailed", { name: file.name }));
+          if (taRef.current === field) {
+            setMarkup((open) => (open?.file === file ? null : open));
+            showAttachHint(t("composer.attachCopyFailed", { name: file.name }));
+          }
         },
       );
     }
@@ -856,6 +904,7 @@ export function Composer(props: {
       return;
     }
     markupPendingRef.current = true;
+    const field = taRef.current;
     // A pasted picture is copied before the editor arrives; an attached one
     // already is, and Done finds it among the attachments by this very file.
     Promise.all([
@@ -863,12 +912,15 @@ export function Composer(props: {
       loadImageMarkup(),
     ]).then(
       ([held]) => {
-        markupPendingRef.current = false;
-        if (mountedRef.current) setMarkup({ file: held, attached });
-        else if (!attached) setAttachedFiles((prev) => [...prev, held]);
+        if (mountedRef.current && taRef.current === field) {
+          markupPendingRef.current = false;
+          setMarkup({ file: held, attached });
+        } else if (!attached) {
+          setAttachedFiles((prev) => [...prev, held]);
+        }
       },
       () => {
-        markupPendingRef.current = false;
+        if (taRef.current === field) markupPendingRef.current = false;
         attachAsIs();
       },
     );
@@ -877,7 +929,14 @@ export function Composer(props: {
     (props.childAttachments === true || !props.textOnly) &&
     (props.childAttachments === true || props.llmModelMultimodal === true);
   const sendableAttachedFiles = attachmentSendingEnabled ? attachedFiles : [];
+  // The host reads its own files on send and cannot receive a filtered list.
+  const hostSendBlocked =
+    hostSending || !!(host && !attachmentSendingEnabled && host.files.length);
   const queuedMessages = props.queuedMessages ?? [];
+  const draftHasPayload =
+    props.value.trim().length > 0 ||
+    sendableAttachedFiles.length > 0 ||
+    host?.hasSketch === true;
   /**
    * The first message written during a turn asks what Enter should do. The
    * key it was sent with is remembered: a message sent with Tab still goes in
@@ -895,10 +954,11 @@ export function Composer(props: {
   const queueArmed =
     props.generating === true &&
     typeof props.onQueue === "function" &&
-    (props.value.trim().length > 0 || sendableAttachedFiles.length > 0);
+    draftHasPayload;
   // A typed /goal is held to the server's limit whether or not files go with
   // it: the server sets the goal and the files ride with its first turn.
-  const goalObjective = props.textOnly ? null : goalDraftObjective(props.value);
+  const goalObjective =
+    props.textOnly || host ? null : goalDraftObjective(props.value);
   const goalLength =
     goalObjective === null ? null : objectiveLength(goalObjective);
   const goalTooLong = goalLength !== null && goalLength > GOAL_OBJECTIVE_MAX;
@@ -915,7 +975,8 @@ export function Composer(props: {
    * files and all, for the operator to shorten.
    */
   const runLocalCommandFromDraft = (): boolean => {
-    if (props.textOnly) return false;
+    // Browser commands can consume a board payload or mutate the hidden chat draft.
+    if (props.textOnly || host) return false;
     if (goalTooLong) return true;
     if (
       attachedFiles.length === 0 &&
@@ -955,11 +1016,11 @@ export function Composer(props: {
     return true;
   };
   const queueDraft = (mode?: QueueMode, alternate = false) => {
-    if (runLocalCommandFromDraft()) {
+    if (hostSendBlocked || runLocalCommandFromDraft()) {
       return;
     }
     const txt = props.value.trim();
-    if ((!txt && sendableAttachedFiles.length === 0) || !props.onQueue) {
+    if (!draftHasPayload || !props.onQueue) {
       return;
     }
     const chosen = mode ?? props.queueMode;
@@ -970,7 +1031,7 @@ export function Composer(props: {
     setQueueChoice(null);
     fold();
     const files = [...sendableAttachedFiles];
-    if (files.length > 0) setAttachedFiles([]);
+    if (!host && files.length > 0) setAttachedFiles([]);
     props.onQueue(txt, chosen, files);
   };
   /** The answer to the first-use question: it is Enter's mode from now on. */
@@ -980,9 +1041,7 @@ export function Composer(props: {
     queueDraft(alternate ? oppositeQueueMode(mode) : mode);
   };
   /** Attachment-only send is valid only while the selected model accepts it. */
-  const idleSendDisabled =
-    goalTooLong ||
-    (props.value.trim() === "" && sendableAttachedFiles.length === 0);
+  const idleSendDisabled = goalTooLong || !draftHasPayload;
   const showAttachHint = useCallback(
     (message?: string) => {
       setAttachHint(message ?? t("composer.attachUnsupportedModel"));
@@ -1023,7 +1082,9 @@ export function Composer(props: {
   const docsLabel = props.onDocsCommand ? t("composer.docsCommand") : null;
   const mcpLabel = props.onMCPCommand ? t("composer.mcpCommand") : null;
   const canvasLabel =
-    props.sessionId && !props.textOnly ? t("canvas.openCurrent") : null;
+    props.sessionId && !props.textOnly && !host
+      ? t("canvas.openCurrent")
+      : null;
   const localCommands = useMemo(() => {
     const rows: SlashRow[] = [];
     if (docsLabel) rows.push({ name: "docs", description: docsLabel });
@@ -1179,12 +1240,14 @@ export function Composer(props: {
   const caretToEndEpoch = props.caretToEndEpoch ?? 0;
   useLayoutEffect(() => {
     const el = taRef.current;
-    if (!el || caretToEndEpoch === 0) return;
+    if (!el || canvasTarget || caretToEndEpoch === 0) return;
     const end = el.value.length;
     if (composerAutoFocusAllowed()) el.focus();
     el.setSelectionRange(end, end);
     el.scrollTop = el.scrollHeight;
     setCaretPos(end);
+    // Do not replay a chat quote when leaving the board.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caretToEndEpoch]);
 
   // The range panel only counts as open once its file loaded, so a colon typed in
@@ -1629,10 +1692,60 @@ export function Composer(props: {
     [props.sessionId, props.workspacePath],
   );
 
+  const previousCanvasTarget = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (previousCanvasTarget.current !== canvasTarget) {
+      previousCanvasTarget.current = canvasTarget;
+      menu.close(false);
+      dismissSlashAtPickers();
+      setAtRangeSuppressed(null);
+      setAtItems([]);
+      setSlashItems([]);
+      atItemsDraftRef.current = null;
+      atRefreshNextRef.current = true;
+      deferAtDraftPickerTicksRef.current = 0;
+      compositionEndedAtRef.current = null;
+      setContextPopoverOpen(false);
+      setContextTipSuppressed(false);
+      setGoalPopoverOpen(false);
+      setQueueChoice(null);
+      setMarkup(null);
+      markupPendingRef.current = false;
+      setDragOverCard(false);
+      setAttachHint(null);
+      if (attachHintTimerRef.current !== null) {
+        window.clearTimeout(attachHintTimerRef.current);
+        attachHintTimerRef.current = null;
+      }
+      setEnhancing(false);
+      setEnhanceErr(null);
+      preEnhanceRef.current = null;
+      tokenCaretRef.current = null;
+      pastedSeqRef.current = 0;
+      suggestionTouch.current = {
+        start: null,
+        last: null,
+        suppressMouseUntil: 0,
+      };
+    }
+    const field = taRef.current;
+    if (canvasTarget && field) {
+      if (composerAutoFocusAllowed()) field.focus({ preventScroll: true });
+      const end = field.value.length;
+      field.setSelectionRange(end, end);
+      field.scrollTop = field.scrollHeight;
+      setCaretPos(end);
+    }
+    // The target, not a new snapshot of the same host, moves the footer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvasTarget]);
+
   const enhancePrompt = useCallback(async () => {
-    if (enhancing || props.generating) {
+    // Prompt improvement can rewrite a pick's literal, and undo only knows text.
+    if (hasCanvasTokens || enhancing || props.generating) {
       return;
     }
+    const field = taRef.current;
     const draft = props.value.trim();
     if (!draft) {
       return;
@@ -1653,6 +1766,7 @@ export function Composer(props: {
         headers,
         body: JSON.stringify({ text: draft }),
       });
+      if (taRef.current !== field) return;
       if (!response.ok) {
         setEnhanceErr(
           response.status === 503
@@ -1663,6 +1777,7 @@ export function Composer(props: {
         return;
       }
       const body = (await response.json()) as { text?: string };
+      if (taRef.current !== field) return;
       const enhanced = (body.text || "").trim();
       if (enhanced) {
         props.onChange(enhanced);
@@ -1670,13 +1785,20 @@ export function Composer(props: {
         preEnhanceRef.current = null;
       }
     } catch {
-      preEnhanceRef.current = null;
-      setEnhanceErr(t("composer.enhanceFailed"));
+      if (taRef.current === field) {
+        preEnhanceRef.current = null;
+        setEnhanceErr(t("composer.enhanceFailed"));
+      }
     } finally {
-      setEnhancing(false);
-      requestAnimationFrame(() => taRef.current?.focus());
+      if (taRef.current === field) {
+        setEnhancing(false);
+        requestAnimationFrame(() => {
+          if (taRef.current === field) field?.focus();
+        });
+      }
     }
   }, [
+    hasCanvasTokens,
     enhancing,
     props.generating,
     props.value,
@@ -2014,7 +2136,7 @@ export function Composer(props: {
   useEffect(() => {
     mentionCheckGenRef.current++;
     setMentionMarks(new Map());
-  }, [props.sessionId, props.workspacePath]);
+  }, [props.sessionId, props.workspacePath, canvasTarget]);
   useEffect(() => {
     const text = props.value;
     const gen = ++mentionCheckGenRef.current;
@@ -2054,7 +2176,13 @@ export function Composer(props: {
         });
     }, MENTION_CHECK_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [props.value, props.sessionId, props.workspacePath, props.textOnly]);
+  }, [
+    props.value,
+    props.sessionId,
+    props.workspacePath,
+    props.textOnly,
+    canvasTarget,
+  ]);
 
   const maskComposerText = !props.textOnly && props.value.length > 0;
   const codeFenceEditing = inMarkdownFenceBeforeCaret(props.value, caretPos);
@@ -2078,13 +2206,36 @@ export function Composer(props: {
     ],
   );
 
+  const canvasTokens = host?.tokens;
+  const mirrorSegments = useMemo(
+    () =>
+      canvasTokens?.length
+        ? splitCanvasSegments(composerSegments, canvasTokens)
+        : composerSegments,
+    [composerSegments, canvasTokens],
+  );
+
+  const removeCanvasToken = (token: CanvasToken) => {
+    if (!host) return;
+    const next = removeToken(host.value, token);
+    if (next.text === host.value) return;
+    tokenCaretRef.current = next.caret;
+    host.onHover(null);
+    host.onChange(next.text, next.caret);
+    composerBridge.draftChanged();
+  };
+
   useLayoutEffect(() => {
     const el = taRef.current;
-    if (!el) {
-      return;
+    if (!el) return;
+    const caret = tokenCaretRef.current;
+    if (caret !== null) {
+      tokenCaretRef.current = null;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(caret, caret);
     }
     setCaretPos(el.selectionStart ?? el.value.length);
-  }, [props.value]);
+  }, [props.value, canvasTarget]);
 
   // The mirror scrolls itself rather than being moved by a transform: two
   // scroll containers snap a fractional offset (a zoomed page's scrollTop,
@@ -2121,7 +2272,13 @@ export function Composer(props: {
       return;
     }
     adjustMirrorToTextarea();
-  }, [props.value, maskComposerText, props.isEmpty, adjustMirrorToTextarea]);
+  }, [
+    props.value,
+    maskComposerText,
+    props.isEmpty,
+    canvasTarget,
+    adjustMirrorToTextarea,
+  ]);
 
   useEffect(() => {
     if (!maskComposerText) {
@@ -2158,7 +2315,7 @@ export function Composer(props: {
       window.removeEventListener("resize", adjustMirrorToTextarea);
       density?.removeEventListener("change", onDensity);
     };
-  }, [maskComposerText, adjustMirrorToTextarea]);
+  }, [maskComposerText, canvasTarget, adjustMirrorToTextarea]);
 
   function syncComposerScroll() {
     if (maskComposerText) {
@@ -2236,11 +2393,7 @@ export function Composer(props: {
     setAtReplace(null);
     setAtNoMatch(null);
     bumpAtFetchGen();
-    requestAnimationFrame(() => {
-      const el = taRef.current;
-      if (!el) {
-        return;
-      }
+    onCurrentTextareaFrame((el) => {
       const pos = from + insert.length;
       el.focus();
       el.setSelectionRange(pos, pos);
@@ -2278,11 +2431,7 @@ export function Composer(props: {
     if (row.continue) {
       deferAtDraftPickerTicksRef.current = 0;
       bumpAtFetchGen();
-      requestAnimationFrame(() => {
-        const el = taRef.current;
-        if (!el) {
-          return;
-        }
+      onCurrentTextareaFrame((el) => {
         el.focus();
         el.setSelectionRange(pos, pos);
         updatePickerMenus(next, pos);
@@ -2300,11 +2449,7 @@ export function Composer(props: {
     setSlashNoMatch(null);
     bumpSlashFetchGen();
     setSlashLoading(false);
-    requestAnimationFrame(() => {
-      const el = taRef.current;
-      if (!el) {
-        return;
-      }
+    onCurrentTextareaFrame((el) => {
       el.focus();
       el.setSelectionRange(pos, pos);
     });
@@ -2327,16 +2472,12 @@ export function Composer(props: {
       );
       props.onChange(next.text);
       setAtRangeDraft(atRangeDraftAtCaret(next.text, next.caret));
-      requestAnimationFrame(() => {
-        const el = taRef.current;
-        if (!el) {
-          return;
-        }
+      onCurrentTextareaFrame((el) => {
         el.focus();
         el.setSelectionRange(next.caret, next.caret);
       });
     },
-    [atRangeDraft, props.value, props.onChange],
+    [atRangeDraft, props.value, props.onChange, onCurrentTextareaFrame],
   );
 
   // A drag may end anywhere, so the anchor is cleared from the window, not the row.
@@ -2582,6 +2723,21 @@ export function Composer(props: {
   // Escape closes the slash, @, range and argument pickers wherever the focus
   // is: a tap on the sheet's title, or Telegram Web's Back, leaves it on body.
   useEscapeCloses(pickerOpen, dismissSlashAtPickers);
+
+  const closeCanvasComposer = host?.onClose;
+  useEffect(() => {
+    if (!closeCanvasComposer) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isUnclaimedEscape(event)) return;
+      event.preventDefault();
+      closeCanvasComposer();
+    };
+    // Menus claim Escape in document capture. Run after the focused element
+    // but before Files hears the same key in document bubble.
+    const root = document.documentElement;
+    root.addEventListener("keydown", onKey);
+    return () => root.removeEventListener("keydown", onKey);
+  }, [closeCanvasComposer]);
 
   const selectorName = (setting: string, value: string) =>
     setting === value
@@ -2855,11 +3011,7 @@ export function Composer(props: {
     );
     props.onChange(next);
     setArgDraft({ open: false });
-    requestAnimationFrame(() => {
-      const el = taRef.current;
-      if (!el) {
-        return;
-      }
+    onCurrentTextareaFrame((el) => {
       el.focus();
       el.setSelectionRange(pos, pos);
       // After `--model ` the list of models opens at once; after a model the
@@ -3579,7 +3731,10 @@ export function Composer(props: {
               data-queue={queueArmed ? "true" : undefined}
               aria-label={descriptor.title}
               disabled={
-                !props.generating && (idleSendDisabled || props.sessionLoading)
+                hostSending ||
+                (queueArmed && hostSendBlocked) ||
+                (!props.generating &&
+                  (hostSendBlocked || idleSendDisabled || props.sessionLoading))
               }
               onClick={() => {
                 if (queueArmed) {
@@ -3590,17 +3745,17 @@ export function Composer(props: {
                   props.onStop?.();
                   return;
                 }
-                if (runLocalCommandFromDraft()) {
+                if (hostSendBlocked || runLocalCommandFromDraft()) {
                   return;
                 }
                 const txt = props.value.trim();
-                if (!txt && sendableAttachedFiles.length === 0) {
+                if (!draftHasPayload) {
                   return;
                 }
                 fold();
                 if (sendableAttachedFiles.length > 0) {
                   const files = [...sendableAttachedFiles];
-                  if (!props.childAttachments) setAttachedFiles([]);
+                  if (!host && !props.childAttachments) setAttachedFiles([]);
                   props.onSend(txt, files);
                 } else {
                   props.onSend(txt);
@@ -3668,11 +3823,12 @@ export function Composer(props: {
       });
   }
 
-  return (
+  const footer = (
     <>
       <footer
         className={[
           "composer-wrap",
+          host ? "composer-wrap-canvas" : "",
           props.isEmpty ? "" : "composer-wrap-docked",
           fieldExpanded ? "composer-wrap--expanded" : "",
           contextPopoverOpen && pickerUseSheet
@@ -3972,13 +4128,13 @@ export function Composer(props: {
                 />
               </Suspense>
             ) : null}
-            {attachHint || currentCanvas.notice ? (
+            {attachHint || (!host && currentCanvas.notice) ? (
               <div
                 className="composer-attach-hint"
                 role="status"
                 data-testid="composer-attach-hint"
               >
-                {attachHint || currentCanvas.notice}
+                {attachHint || (!host && currentCanvas.notice)}
               </div>
             ) : null}
             <div className="composer-field-wrap" ref={composerFieldWrapRef}>
@@ -3992,6 +4148,8 @@ export function Composer(props: {
                 data-testid="composer-enhance-btn"
                 disabled={
                   props.textOnly ||
+                  hostSending ||
+                  hasCanvasTokens ||
                   enhancing ||
                   props.generating ||
                   idleSendDisabled
@@ -4020,31 +4178,43 @@ export function Composer(props: {
                   <div
                     ref={mirrorRef}
                     className="composer-mirror"
-                    aria-hidden="true"
+                    aria-hidden={host ? undefined : true}
                   >
                     <div ref={mirrorInnerRef} className="composer-mirror-inner">
-                      {composerSegments.map((seg, idx) =>
-                        seg.type === "text" ? (
-                          <span key={idx}>{seg.value}</span>
+                      {mirrorSegments.map((seg, idx) =>
+                        seg.type === "canvas" && host ? (
+                          <CanvasTokenChip
+                            key={seg.token.id}
+                            token={seg.token}
+                            onHover={host.onHover}
+                            onRemove={removeCanvasToken}
+                            removeLabel={t("canvas.pickRemove")}
+                          />
+                        ) : seg.type === "text" ? (
+                          <span key={idx} aria-hidden={host ? true : undefined}>
+                            {seg.value}
+                          </span>
                         ) : seg.type === "slash" ? (
                           <span
                             key={idx}
                             className="composer-skill-chip-inline"
+                            aria-hidden={host ? true : undefined}
                             data-testid="composer-skill-chip"
                             data-skill-name={seg.name}
                           >
                             {seg.literal}
                           </span>
-                        ) : (
+                        ) : seg.type === "at" ? (
                           <span
                             key={idx}
                             className="composer-at-chip-inline"
+                            aria-hidden={host ? true : undefined}
                             data-testid="composer-at-chip"
                             data-path-rel={seg.pathRel}
                           >
                             {seg.literal}
                           </span>
-                        ),
+                        ) : null,
                       )}
                     </div>
                   </div>
@@ -4279,6 +4449,24 @@ export function Composer(props: {
                       return;
                     }
                     if (
+                      canvasTokens?.length &&
+                      (ev.key === "Backspace" || ev.key === "Delete")
+                    ) {
+                      const { selectionStart, selectionEnd } = ev.currentTarget;
+                      const token = tokenAtDeletion(
+                        props.value,
+                        canvasTokens,
+                        ev.key,
+                        selectionStart,
+                        selectionEnd,
+                      );
+                      if (token) {
+                        ev.preventDefault();
+                        removeCanvasToken(token);
+                        return;
+                      }
+                    }
+                    if (
                       ev.key === "z" &&
                       (ev.metaKey || ev.ctrlKey) &&
                       !ev.shiftKey &&
@@ -4508,11 +4696,7 @@ export function Composer(props: {
                       setEnhanceErr(null);
                       props.onChange(next.text);
                       updatePickerMenus(next.text, next.caret);
-                      requestAnimationFrame(() => {
-                        const ta = taRef.current;
-                        if (!ta) {
-                          return;
-                        }
+                      onCurrentTextareaFrame((ta) => {
                         ta.setSelectionRange(next.caret, next.caret);
                         syncComposerScroll();
                       });
@@ -4520,7 +4704,7 @@ export function Composer(props: {
                     }
                     if (enterAction === "send") {
                       ev.preventDefault();
-                      if (runLocalCommandFromDraft()) {
+                      if (hostSendBlocked || runLocalCommandFromDraft()) {
                         return;
                       }
                       if (props.generating) {
@@ -4535,13 +4719,14 @@ export function Composer(props: {
                         return;
                       }
                       const txt = props.value.trim();
-                      if (!txt && sendableAttachedFiles.length === 0) {
+                      if (!draftHasPayload) {
                         return;
                       }
                       fold();
                       if (sendableAttachedFiles.length > 0) {
                         const files = [...sendableAttachedFiles];
-                        if (!props.childAttachments) setAttachedFiles([]);
+                        if (!host && !props.childAttachments)
+                          setAttachedFiles([]);
                         props.onSend(txt, files);
                       } else {
                         props.onSend(txt);
@@ -4605,6 +4790,11 @@ export function Composer(props: {
           </div>
         </div>
       </footer>
+    </>
+  );
+  return (
+    <>
+      {canvasTarget ? createPortal(footer, canvasTarget) : footer}
       {(!props.textOnly || props.childContextRing) && contextPopoverOpen ? (
         <ContextBreakdownPopover
           open={contextPopoverOpen}

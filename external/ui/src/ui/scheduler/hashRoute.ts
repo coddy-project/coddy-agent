@@ -30,6 +30,7 @@ export type ParsedAppHash =
       filesOpen?: boolean;
       filePath?: string;
       fileLine?: number;
+      fileNode?: string;
     }
   | { branch: "draft"; draftId: string; historyOpen: boolean }
   | { branch: "history" }
@@ -246,6 +247,7 @@ export function parseAppHash(): ParsedAppHash {
       taskId: null,
       filesOpen: true,
       filePath: params.get("path") || "",
+      ...(params.get("node") ? { fileNode: params.get("node")! } : {}),
       fileLine:
         Number.isSafeInteger(requestedLine) && requestedLine > 0
           ? requestedLine
@@ -469,10 +471,12 @@ export function sessionFilesHash(
   sessionId: string,
   path = "",
   line = 1,
+  node = "",
 ): string {
   const params = new URLSearchParams();
   if (path) params.set("path", path);
   if (line > 1) params.set("line", String(line));
+  if (node) params.set("node", node);
   const query = params.toString();
   return `#/s/${encodeURIComponent(sessionId)}/files${query ? "?" + query : ""}`;
 }
@@ -481,9 +485,10 @@ export function setSessionFilesHash(
   sessionId: string,
   path = "",
   line = 1,
+  node = "",
 ): void {
   if (!sessionId.trim()) return;
-  const next = sessionFilesHash(sessionId, path, line);
+  const next = sessionFilesHash(sessionId, path, line, node);
   if (window.location.hash !== next) {
     history.replaceState(
       null,

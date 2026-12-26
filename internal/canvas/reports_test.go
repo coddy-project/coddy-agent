@@ -1,7 +1,9 @@
 package canvas
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -97,5 +99,44 @@ func TestAWaitThatTimesOutLeavesNoWaiterBehind(t *testing.T) {
 	r.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d waiters left after waits that ended without a report", n)
+	}
+}
+
+func TestReportHiddenJSON(t *testing.T) {
+	var rep Report
+	if err := json.Unmarshal([]byte(`{"stamp":"s","hidden":"collapsed"}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"hidden":"collapsed"`)) {
+		t.Fatalf("hidden reason lost: %s", data)
+	}
+}
+
+func TestReportWaitStopsForHiddenFrame(t *testing.T) {
+	r := NewReports()
+	done := make(chan Report, 1)
+	go func() { rep, _ := r.Wait(context.Background(), "s", "f", "current", time.Second*2); done <- rep }()
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "current", Hidden: "zoom"})
+	select {
+	case rep := <-done:
+		if rep.Hidden != "zoom" {
+			t.Fatalf("report: %+v", rep)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("wait did not return on a hidden frame")
+	}
+}
+
+func TestReportCloseClearsHiddenReason(t *testing.T) {
+	r := NewReports()
+	r.Put(Report{SessionID: "s", FrameID: "f", Stamp: "x", Hidden: "zoom"})
+	r.Put(Report{SessionID: "s", FrameID: "f", Closed: true})
+	rep, _ := r.Get("s", "f")
+	if !rep.Closed || rep.Hidden != "" {
+		t.Fatalf("closed report: %+v", rep)
 	}
 }

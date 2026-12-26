@@ -6,6 +6,7 @@ export interface CanvasReportSummary {
   stamp: string;
   loaded: boolean;
   closed?: boolean;
+  hidden?: "collapsed" | "zoom";
   error?: string;
   title?: string;
   errors: number;
@@ -15,6 +16,9 @@ export interface CanvasReportSummary {
 
 /** One page on the canvas (GET /coddy/sessions/{id}/canvas). */
 export interface CanvasFrame {
+  rank?: number;
+  zIndex?: number;
+  color?: string;
   id: string;
   path: string;
   root: string;
@@ -49,6 +53,11 @@ export interface CanvasTrust {
 /** A node of a .canvas file that is not a live frame: a text card, a file
  *  the canvas does not run, a link or a group (JSON Canvas 1.0). */
 export interface CanvasItem {
+  rank?: number;
+  zIndex?: number;
+  collapsed?: boolean;
+  background?: string;
+  backgroundStyle?: string;
   sketch?: boolean;
   truncated?: boolean;
   styleAttributes?: Record<string, string>;
@@ -88,6 +97,7 @@ export interface CanvasEdge {
 /** A .canvas file of the workspace as the canvas shows it
  *  (GET /coddy/sessions/{id}/canvas?file=). */
 export interface CanvasBoard {
+  metadata?: { startNode?: string; version?: string };
   agentUndo?: string;
   readOnly?: boolean;
   session_id: string;
@@ -205,6 +215,9 @@ export function normalizeBoard(
     session_id: typeof raw?.session_id === "string" ? raw.session_id : "",
     file: typeof raw?.file === "string" ? raw.file : "",
     current: raw?.current === true,
+    ...(raw?.metadata && typeof raw.metadata === "object"
+      ? { metadata: raw.metadata }
+      : {}),
     ...(typeof raw?.agentUndo === "string" && raw.agentUndo
       ? { agentUndo: raw.agentUndo }
       : {}),
@@ -262,6 +275,7 @@ export async function untrustBoard(
 /** One node moved or resized: a frame (by a size or a device), a card, a link
  *  or a group. */
 export interface NodeChange {
+  collapsed?: true | null;
   id: string;
   x?: number;
   y?: number;
@@ -283,6 +297,7 @@ export interface CanvasEditResult {
   stamp: string;
   revision: number;
   undo?: string;
+  warning?: "trust_prune_failed";
   file?: string;
   over?: string[];
   skipped?: string[];
@@ -292,7 +307,16 @@ export interface CanvasEditResult {
 export function canvasWrite(
   sessionId: string,
   file: string,
-  route: "nodes" | "edges" | "delete" | "restore" | "sketches" | "links",
+  route:
+    | "metadata"
+    | "organize"
+    | "encapsulate"
+    | "nodes"
+    | "edges"
+    | "delete"
+    | "restore"
+    | "sketches"
+    | "links",
   body: unknown,
   method: "POST" | "PATCH" = "POST",
 ): Promise<CanvasEditResult> {
@@ -377,6 +401,7 @@ export interface CanvasReport {
   stamp: string;
   loaded: boolean;
   closed?: boolean;
+  hidden?: "collapsed" | "zoom";
   title?: string;
   console: CanvasConsoleEntry[];
 }
@@ -409,9 +434,32 @@ export async function postReport(
  *  in front (a remote server, a relay's mount), the capability in the path
  *  and never a token. */
 export function frameSrc(url: string): string {
-  return (
-    remoteApiRequest(url)?.url || new URL(url, window.location.origin).href
-  );
+  if (!/^\/coddy\/canvas\/[^/]+\/.+/.test(url)) return "";
+  try {
+    for (const segment of url.slice("/coddy/canvas/".length).split("/")) {
+      const name = decodeURIComponent(segment);
+      if (!name || name === "." || name === ".." || /[/\\\0]/.test(name))
+        return "";
+    }
+    const src = new URL(
+      remoteApiRequest(url)?.url ?? window.location.origin + url,
+    );
+    // The remote base comes from the environment picker. A relay may add a
+    // mount, but URL parsing must not change the signed path or add credentials.
+    if (
+      src.username ||
+      src.password ||
+      src.search ||
+      src.hash ||
+      !src.pathname.endsWith(url)
+    )
+      return "";
+    if (src.protocol === "https:") return "https://" + src.host + src.pathname;
+    if (src.protocol === "http:") return "http://" + src.host + src.pathname;
+    return "";
+  } catch {
+    return "";
+  }
 }
 
 /** The root address of a frame: everything up to and with its capability,

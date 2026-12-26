@@ -38,6 +38,7 @@ import { REMARK_PLUGINS, REMARK_PLUGINS_WITH_BREAKS } from "./remarkPlugins";
 import { FILE_LINK_SCHEME } from "./remarkFilePaths";
 import { useWorkspaceFilesScope } from "../files/workspaceEntries";
 import { pictureKindOf } from "./pictureRender";
+import type { Pluggable } from "unified";
 
 /**
  * rehype-highlight builds a new highlighter each time its attacher runs - every
@@ -131,6 +132,7 @@ type PreProps = {
 type AProps = {
   href?: string | undefined;
   children?: unknown;
+  node?: { properties?: Record<string, unknown> } | undefined;
 };
 
 type ImgProps = {
@@ -344,6 +346,15 @@ export const Markdown = memo(function Markdown(props: {
    *  edits window's rich preview sets this, because a minified one-line file
    *  inside a fence would otherwise stall the view the reader just opened. */
   plainLongCodeLines?: boolean;
+  /** Optional surface-specific syntax and link handler. Returning null delegates
+   *  a link to the normal Markdown renderer. */
+  remarkPlugin?: Pluggable;
+  renderLink?: (
+    href: string,
+    children: ReactNode,
+    node?: AProps["node"],
+  ) => ReactNode | null;
+  blockParagraphs?: boolean;
 }) {
   const remoteMedia = props.remoteMedia ?? "click";
   const components = useMemo(
@@ -352,9 +363,20 @@ export const Markdown = memo(function Markdown(props: {
       pre: MarkdownPre,
       ol: OrderedList,
       table: MarkdownTable,
+      ...(props.blockParagraphs
+        ? {
+            p: (p: { children?: ReactNode }) => (
+              <div className="canvas-markdown-paragraph">{p.children}</div>
+            ),
+          }
+        : {}),
       a: (p: AProps) => (
         <InsideLinkContext.Provider value={true}>
-          <MarkdownLink {...p} />
+          {props.renderLink?.(
+            p.href || "",
+            p.children as ReactNode,
+            p.node,
+          ) ?? <MarkdownLink {...p} />}
         </InsideLinkContext.Provider>
       ),
       img: (p: ImgProps) => {
@@ -393,7 +415,7 @@ export const Markdown = memo(function Markdown(props: {
         );
       },
     }),
-    [remoteMedia],
+    [remoteMedia, props.renderLink, props.blockParagraphs],
   );
 
   const urlTransform = useCallback((url: string) => {
@@ -407,14 +429,17 @@ export const Markdown = memo(function Markdown(props: {
     return defaultUrlTransform(url);
   }, []);
 
+  const remarkPlugins = useMemo(() => {
+    const base = props.breaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS;
+    return props.remarkPlugin ? [props.remarkPlugin, ...base] : base;
+  }, [props.breaks, props.remarkPlugin]);
+
   return (
     <MarkdownStreamingContext.Provider value={props.streaming === true}>
       <RemoteMediaContext.Provider value={remoteMedia}>
         <div className="md">
           <ReactMarkdown
-            remarkPlugins={
-              props.breaks ? REMARK_PLUGINS_WITH_BREAKS : REMARK_PLUGINS
-            }
+            remarkPlugins={remarkPlugins}
             rehypePlugins={
               props.plainLongCodeLines
                 ? REHYPE_PLUGINS_PLAIN_LONG_LINES

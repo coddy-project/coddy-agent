@@ -1725,19 +1725,21 @@ The slash menu in an existing chat offers `/canvas`. Send it on its own to open 
 
 A `.canvas` file of the workspace opens in the Files window as a board, in its own
 tab: live frames, each a page of the workspace running in a sandbox, the file's cards,
-groups and edges, and a prompt bar under the board, with the permission and question
-cards of the turn above the bar. The Files window opens on it by itself when the agent
+groups and edges, and a compact **Message Coddy** control that opens the chat composer
+over the board. For a non-empty draft without marked elements, the button reads **Continue writing**.
+Permission and question cards appear above the button when the composer
+is minimized and above the composer when it is open. The Files window opens on it by itself when the agent
 puts a page on a canvas (never on a phone), from the canvas_show card of the transcript
 and from **Open on canvas** in the window's **More** menu for an HTML file; its address
 is the window's, `#/s/<id>/files?path=<file>.canvas`. The board's top left switches
-**Interact** and **Comment**, its top right holds the zoom controls, the same as the
+**Interact** and **Comment**, plus **Draw** when the board is editable; its top right holds the zoom controls, the same as the
 picture viewer's and the swarm map's (minus, the level, plus; the wheel zooms at the
 pointer), and **Preview** in **More** shows the file's JSON instead. While a board
 shows, the window is opaque and the chat it covers drops its glass: a blur over or
 under a moving board is drawn again on every frame. The guide is
 [Canvas](../features/canvas.md).
 
-![A .canvas file in the Files window in the light theme: two frames of one page, the prompt bar under the board](../assets/canvas/canvas-board-light-1280.png)
+![A .canvas file in the Files window in the light theme: two frames of one page, the board controls](../assets/canvas/canvas-board-light-1280.png)
 
 *A .canvas file in the Files window, in the light theme.*
 
@@ -2819,9 +2821,9 @@ The canvas is checked against the real binary by
 workspace on a canvas, edits its script and reads the browser's report, a node that
 asks for a bearer token sits behind a relay with its own client token, and the browser
 reaches the node through the relay's mount only. It checks that the Files window opens
-by itself on the `.canvas` file the page went on, with the prompt bar under the board,
+by itself on the `.canvas` file the page went on, with the **Message Coddy** button at the bottom of the board,
 that the page's module script runs in an opaque origin with the parent and the API out
-of reach, that a pick in Comment mode becomes the prompt of the chat, that the page's
+of reach, that a pick in Comment mode enters the draft and expands into the chat prompt on send, that the page's
 console error reaches `canvas_inspect`, that an edit reloads only the frame whose files
 moved, that the wheel zooms the board without drawing anything on it again and with
 the window's blur off, in about one frame of the screen, that a page which navigated

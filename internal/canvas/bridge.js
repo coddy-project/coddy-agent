@@ -72,9 +72,11 @@
   var parentOrigin = null;
   var gen = 0;
   var frameId = "";
+  var pageHref = "";
   var pending = [];
   var mode = "interact";
   var MAX_TEXT = 300;
+  var MAX_SELECTOR = 300;
   var MAX_HTML = 2000;
   var MAX_MESSAGE = 1000;
 
@@ -117,7 +119,8 @@
         gen = typeof d.gen === "number" && isFinite(d.gen) ? d.gen : 0;
         frameId = typeof d.frame === "string" ? d.frame.slice(0, 64) : "";
         parentOrigin = ev.origin && ev.origin !== "null" ? ev.origin : "*";
-        post({ type: "location", href: String(location.href) });
+        pageHref = String(location.href);
+        post({ type: "location", href: pageHref });
         if (document.readyState === "complete") {
           post({ type: "loaded", title: cut(document.title, MAX_TEXT) });
         }
@@ -130,14 +133,11 @@
     if (ev.origin !== parentOrigin && parentOrigin !== "*") return;
     if (d.type === "mode") {
       setMode(d.mode === "comment" ? "comment" : "interact");
-    } else if (d.type === "highlight" && typeof d.selector === "string") {
-      var el = null;
-      try {
-        el = document.querySelector(d.selector);
-      } catch (e) {
-        el = null;
-      }
-      outline(el);
+    } else if (
+      d.type === "highlight" && parentOrigin !== null &&
+      d.frame === frameId && d.gen === gen
+    ) {
+      highlight(d.selector);
     }
   });
 
@@ -149,6 +149,8 @@
   // "ready", and a navigation that brings none (another site, an error page)
   // is a page that left the canvas.
   window.addEventListener("pagehide", function () {
+    highlight("");
+    if (box) outline(null);
     // Sent at once, greeted or not: a page that navigates on load goes
     // before the window's hello arrives, and the message says only that.
     try {
@@ -248,21 +250,26 @@
   // styles never reach it and it never reaches the page's.
   var host = null;
   var box = null;
+  var overlayRoot = null;
+  var highlightBox = null;
+  var highlightFrame = null;
   function ensureBox() {
     if (box) return box;
     host = document.createElement("coddy-canvas-outline");
     host.style.cssText =
       "all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647";
-    var root = host.attachShadow ? host.attachShadow({ mode: "closed" }) : host;
+    overlayRoot = host.attachShadow ? host.attachShadow({ mode: "closed" }) : host;
     box = document.createElement("div");
     box.style.cssText =
       "position:fixed;pointer-events:none;border:2px solid #3b82f6;border-radius:3px;background:rgba(59,130,246,0.08);display:none;box-sizing:border-box";
-    root.appendChild(box);
+    overlayRoot.appendChild(box);
     (document.documentElement || document.body).appendChild(host);
     return box;
   }
   function outline(el) {
-    var b = ensureBox();
+    placeOutline(ensureBox(), el);
+  }
+  function placeOutline(b, el) {
     if (!el || !el.getBoundingClientRect) {
       b.style.display = "none";
       return;
@@ -273,6 +280,36 @@
     b.style.top = r.top + "px";
     b.style.width = r.width + "px";
     b.style.height = r.height + "px";
+  }
+  function highlight(selector) {
+    if (highlightFrame !== null) window.cancelAnimationFrame(highlightFrame);
+    highlightFrame = null;
+    if (highlightBox) placeOutline(highlightBox, null);
+    if (
+      typeof selector !== "string" || !selector || selector.length > MAX_SELECTOR ||
+      String(location.href) !== pageHref
+    ) return;
+    var el;
+    try {
+      el = document.querySelector(selector);
+    } catch (e) {
+      return;
+    }
+    if (!pickable(el)) return;
+    if (!highlightBox) {
+      ensureBox();
+      highlightBox = document.createElement("div");
+      highlightBox.style.cssText =
+        "position:fixed;pointer-events:none;border:1px solid rgba(59,130,246,0.65);border-radius:3px;background:rgba(59,130,246,0.12);box-sizing:border-box";
+      overlayRoot.insertBefore(highlightBox, box);
+    }
+    function update() {
+      highlightFrame = null;
+      var stays = el.isConnected && String(location.href) === pageHref;
+      placeOutline(highlightBox, stays ? el : null);
+      if (stays) highlightFrame = window.requestAnimationFrame(update);
+    }
+    update();
   }
   function pickable(t) {
     return t && t.nodeType === 1 && t !== host && t !== document.documentElement;
@@ -347,7 +384,7 @@
     var r = el.getBoundingClientRect();
     post({
       type: "pick",
-      selector: cut(selectorOf(el), MAX_TEXT),
+      selector: cut(selectorOf(el), MAX_SELECTOR),
       tag: el.tagName.toLowerCase(),
       id: cut(el.id || "", 120),
       classes: el.classList
