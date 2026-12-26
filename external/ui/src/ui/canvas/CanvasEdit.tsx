@@ -9,6 +9,11 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from "react";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { copyText } from "../clipboard";
+import { canvasNodeLink, openCanvasNode } from "./nodeLink";
+import { letter, useNavigation } from "./CanvasNavigation";
+import { CanvasStylePicker } from "./CanvasStylePicker";
 import { useT } from "../i18n/I18nProvider";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import { HttpError, searchFiles } from "../files/api";
@@ -17,6 +22,7 @@ import {
   addFrame,
   canvasWrite,
   isCanvasPage,
+  isCanvasFile,
   removeFrame,
   type CanvasBoard,
   type CanvasEdge,
@@ -27,12 +33,7 @@ import {
 } from "./api";
 import { type Rect } from "./camera";
 import { type CameraStore } from "./cameraStore";
-import {
-  isNoteFile,
-  PRESET_COLORS,
-  safeLinkUrl,
-  type Point,
-} from "./jsonCanvas";
+import { isNoteFile, safeLinkUrl, type Point } from "./jsonCanvas";
 import { boardPoint, interactive, sides, targetId } from "./useCanvasGestures";
 import { resetSources, useCanvasSource } from "./CanvasSource";
 
@@ -79,27 +80,40 @@ type Menu = {
   at: Point;
   point: Point;
   id?: string | undefined;
-  panel?: "file" | "link" | "expand" | "style";
+  panel?: "file" | "link" | "expand" | "style" | "export" | "connections";
 };
 function deleteBody(board: CanvasBoard, ids: Set<string>) {
   const frames = board.frames.filter((f) => ids.has(f.id)).map((f) => f.id);
   const nodes = board.items
     .filter((n) => ids.has(n.id))
-    .map(({ id, note: _note, sketch: _sketch, truncated, ...expect }) => {
-      if (truncated) {
-        delete expect.text;
-        delete expect.label;
-      }
-      const edges = board.edges
-        .filter(
-          (e) =>
-            (e.fromNode === id || e.toNode === id) &&
-            !frames.includes(e.fromNode) &&
-            !frames.includes(e.toNode),
-        )
-        .map((e) => e.id);
-      return { id, expect, edges };
-    });
+    .map(
+      ({
+        id,
+        note: _note,
+        sketch: _sketch,
+        rank: _rank,
+        background: _background,
+        backgroundStyle: _mode,
+        zIndex: _z,
+        collapsed: _collapsed,
+        truncated,
+        ...expect
+      }) => {
+        if (truncated) {
+          delete expect.text;
+          delete expect.label;
+        }
+        const edges = board.edges
+          .filter(
+            (e) =>
+              (e.fromNode === id || e.toNode === id) &&
+              !frames.includes(e.fromNode) &&
+              !frames.includes(e.toNode),
+          )
+          .map((e) => e.id);
+        return { id, expect, edges };
+      },
+    );
   const edges = board.edges
     .filter(
       (e) =>
@@ -147,7 +161,10 @@ type Options = {
   onAsk: (item: CanvasItem) => void;
   onDraw: (item: CanvasItem) => void;
   onOpenSource?: (() => void) | undefined;
-  fit: (rects: Rect[]) => void;
+  fit: Parameters<typeof useNavigation>[0]["fit"];
+  fitAll: () => void;
+  focusId: string;
+  focusSeq: number;
 };
 export function useCanvasEdit(o: Options) {
   const {
@@ -169,9 +186,15 @@ export function useCanvasEdit(o: Options) {
   const { stack, pending, undoing } = useSyncExternalStore(subscribe, () =>
     historyFor(key),
   );
-  const permanent = o.readOnly || !!board?.readOnly;
-  const readOnly = permanent || lock || !board || !!board.error;
   const select = (ids: string[]) => setSelection(new Set(ids));
+  const nav = useNavigation({ ...o, selection, select, message: setMessage });
+  const [confirm, setConfirm] = useState<{
+    action: "delete" | "encapsulate";
+    ids: Set<string>;
+    stamp: string;
+  }>();
+  const permanent = o.readOnly || !!board?.readOnly;
+  const readOnly = !!nav.slide || permanent || lock || !board || !!board.error;
   useEffect(() => {
     if (!board) return;
     const ids = new Set(
@@ -190,7 +213,9 @@ export function useCanvasEdit(o: Options) {
     (r: CanvasEditResult) => {
       record(key, r.revision, r.undo);
       reload();
-      if (r.skipped?.length)
+      if (r.warning === "trust_prune_failed")
+        setMessage(t("canvas.edit.trustWarning"));
+      else if (r.skipped?.length)
         setMessage(t("canvas.edit.skipped", { items: r.skipped.join(", ") }));
     },
     [key, reload, t],
@@ -310,8 +335,15 @@ export function useCanvasEdit(o: Options) {
   ) {
     write("edges", { fromNode, fromSide, toNode, toSide });
   }
-  async function remove(ids: Set<string>) {
+  async function remove(ids: Set<string>, confirmed = false) {
     if (!board || !canWrite || !ids.size) return;
+    if (
+      !confirmed &&
+      board.items.some((n) => n.type === "group" && ids.has(n.id))
+    ) {
+      setConfirm({ action: "delete", ids, stamp: board.stamp });
+      return;
+    }
     const body = deleteBody(board, ids);
     const end = beginWrite(key);
     try {
@@ -358,7 +390,13 @@ export function useCanvasEdit(o: Options) {
   function click(e: ReactMouseEvent<HTMLDivElement>) {
     if (drawing || source.active || interactive(e.target as Element)) return;
     const id = targetId(e.target as Element);
-    if (id) toggle(id, e.shiftKey);
+    if (
+      id &&
+      !e.shiftKey &&
+      board?.items.some((n) => n.id === id && n.type === "group" && n.collapsed)
+    )
+      nav.toggleGroup(id);
+    else if (id) toggle(id, e.shiftKey);
     else if (e.target === e.currentTarget) select([]);
   }
   function double(e: ReactMouseEvent<HTMLDivElement>) {
@@ -381,11 +419,7 @@ export function useCanvasEdit(o: Options) {
       e.defaultPrevented
     )
       return;
-    if (
-      (e.ctrlKey || e.metaKey) &&
-      e.key.toLowerCase() === "z" &&
-      !e.shiftKey
-    ) {
+    if ((e.ctrlKey || e.metaKey) && letter(e, "z") && !e.shiftKey) {
       e.preventDefault();
       undo();
     } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -397,9 +431,13 @@ export function useCanvasEdit(o: Options) {
     }
   }
   useEscapeCloses(
-    !drawing && !source.active && !!(menu || selection.size || message),
+    !drawing &&
+      !source.active &&
+      !confirm &&
+      !!(menu || selection.size || message || nav.search || nav.slide),
     () => {
-      if (menu) setMenu(null);
+      if (menu) close();
+      else if (nav.escape()) return;
       else if (message) setMessage("");
       else select([]);
     },
@@ -434,6 +472,7 @@ export function useCanvasEdit(o: Options) {
   const id = menu?.id;
   const item = board?.items.find((n) => n.id === id);
   const line = board?.edges.find((n) => n.id === id);
+  const frame = board?.frames.find((n) => n.id === id);
   const target = item ?? line;
   const chosen = id && !selection.has(id) ? new Set([id]) : selection;
   const menuRow = (name: string, action: () => void) => (
@@ -467,18 +506,54 @@ export function useCanvasEdit(o: Options) {
     } else write("nodes", { type: "file", file: path, ...menu.point });
   }
   function style(value: string | null, attr?: string) {
-    if (!target) return;
+    const styled = target ?? frame;
+    if (!styled) return;
     const change = attr
       ? {
           styleAttributes: { [attr]: value },
           expect: {
-            [`styleAttributes.${attr}`]: target.styleAttributes?.[attr] ?? null,
+            [`styleAttributes.${attr}`]:
+              target?.styleAttributes?.[attr] ?? null,
           },
         }
-      : { color: value, expect: { color: target.color ?? null } };
+      : { color: value, expect: { color: styled.color ?? null } };
     close();
-    const route = item ? "nodes" : "edges";
+    const route = line ? "edges" : "nodes";
     write(route, { [route]: [{ id, ...change }] }, "PATCH");
+  }
+  function organize(action: string, ids: string[]) {
+    write("organize", { action, ids, stamp: board?.stamp }, "POST", (r) => {
+      if (r.id) select([r.id]);
+    });
+  }
+  async function download(format: "svg" | "png", transparent = false) {
+    const el = boardRef.current;
+    if (!el || !board) return;
+    try {
+      const { exportBoard } = await import("./exportBoard");
+      await exportBoard(
+        {
+          ...board,
+          items: board.items
+            .filter((n) => !nav.hidden.has(n.id))
+            .map((n) =>
+              n.collapsed
+                ? nav.peek.has(n.id)
+                  ? { ...n, collapsed: false }
+                  : { ...n, height: 36 }
+                : n,
+            ),
+          frames: board.frames.filter((n) => !nav.hidden.has(n.id)),
+          edges: nav.edges,
+        },
+        el,
+        chosen,
+        format,
+        transparent,
+      );
+    } catch {
+      setMessage(t("canvas.edit.exportFailed"));
+    }
   }
   function rows() {
     if (!menu) return null;
@@ -508,26 +583,58 @@ export function useCanvasEdit(o: Options) {
       );
     if (menu.panel === "style")
       return (
+        <CanvasStylePicker
+          type={
+            line
+              ? "edge"
+              : frame
+                ? "frame"
+                : item?.type === "group"
+                  ? "group"
+                  : "node"
+          }
+          attributes={target?.styleAttributes}
+          change={style}
+        />
+      );
+    if (menu.panel === "export")
+      return (
         <>
-          <div className="canvas-edit-colors">
-            {Object.entries(PRESET_COLORS).map(([v, c]) => (
-              <button
-                type="button"
-                key={v}
-                title={c}
-                aria-label={c}
-                style={{ backgroundColor: c }}
-                onClick={() => style(v)}
-              />
-            ))}
-          </div>
-          {menuRow("clearColor", () => style(null))}
-          {(item
-            ? ["solid", "dashed", "dotted", "invisible"]
-            : ["solid", "dashed", "dotted"]
-          ).map((v) => menuRow(v, () => style(v, item ? "border" : "path")))}
+          {menuRow("svg", () => download("svg"))}
+          {menuRow("png", () => download("png"))}
+          {menuRow("transparent", () => download("png", true))}
         </>
       );
+    if (menu.panel === "connections")
+      return (
+        <>
+          {(["incoming", "outgoing", "both"] as const).map((dir) =>
+            menuRow(dir, () =>
+              select(
+                nav.edges
+                  .filter(
+                    (e) =>
+                      (dir !== "incoming" && chosen.has(e.fromNode)) ||
+                      (dir !== "outgoing" && chosen.has(e.toNode)),
+                  )
+                  .map((e) => e.id),
+              ),
+            ),
+          )}
+        </>
+      );
+    const viewRows = (
+      <>
+        {menuRow("present", () => nav.present(chosen))}
+        <button type="button" onClick={() => panel("export")}>
+          {t(
+            chosen.size ? "canvas.edit.exportSelection" : "canvas.edit.export",
+          )}
+        </button>
+      </>
+    );
+    const nodeIds = [...chosen].filter((k) => rects.has(k));
+    const start = board?.metadata?.startNode;
     if (!id)
       return (
         <>
@@ -550,6 +657,7 @@ export function useCanvasEdit(o: Options) {
               )}
             </>
           ) : null}
+          {viewRows}
           {!permanent
             ? menuRow(lock ? "unlock" : "lock", () => {
                 if (lock) locked.delete(key);
@@ -578,13 +686,90 @@ export function useCanvasEdit(o: Options) {
           </button>
         ) : null}
         {item?.sketch ? menuRow("ask", () => o.onAsk(item)) : null}
-        {rects.has(id)
-          ? menuRow("fit", () =>
-              o.fit([...chosen].flatMap((k) => rects.get(k) ?? [])),
-            )
-          : null}
+        {rects.has(id) ? (
+          <>
+            {menuRow("fit", () => nav.show(nodeIds))}
+            {menuRow(nav.focus ? "unfocus" : "focus", () =>
+              nav.toggleFocus(chosen),
+            )}
+            {menuRow(
+              "copyLink",
+              () =>
+                void copyText(canvasNodeLink(sessionId, file, id)).then((ok) =>
+                  setMessage(
+                    t(ok ? "canvas.edit.copied" : "canvas.edit.copyFailed"),
+                  ),
+                ),
+            )}
+            {item?.file && isCanvasFile(item.file) && !item.note
+              ? menuRow("open", () => openCanvasNode(sessionId, item.file!, ""))
+              : null}
+            <button type="button" onClick={() => panel("connections")}>
+              {t("canvas.edit.connected")}
+            </button>
+          </>
+        ) : null}
+        {viewRows}
         {canWrite ? (
           <>
+            {item?.type === "group"
+              ? menuRow(item.collapsed ? "unfold" : "fold", () =>
+                  patch([
+                    {
+                      id,
+                      collapsed: item.collapsed ? null : true,
+                      expect: { collapsed: item.collapsed ?? null },
+                    },
+                  ]),
+                )
+              : null}
+            {line ? (
+              menuRow("reverse", () =>
+                organize(
+                  "reverse",
+                  [...chosen].filter((k) => !rects.has(k)),
+                ),
+              )
+            ) : (
+              <>
+                {menuRow(start === id ? "clearStart" : "start", () =>
+                  write(
+                    "metadata",
+                    {
+                      startNode: start === id ? null : id,
+                      expect: { startNode: start ?? null },
+                    },
+                    "PATCH",
+                  ),
+                )}
+                {menuRow("around", () => organize("group", nodeIds))}
+                {nodeIds.length === 2
+                  ? menuRow(
+                      board?.items.some(
+                        (n) => n.type === "group" && nodeIds.includes(n.id),
+                      )
+                        ? "swapPositions"
+                        : "swap",
+                      () => organize("swap", nodeIds),
+                    )
+                  : null}
+                {nodeIds.length > 1 ? (
+                  <>
+                    {menuRow("horizontal", () =>
+                      organize("horizontal", nodeIds),
+                    )}
+                    {menuRow("vertical", () => organize("vertical", nodeIds))}
+                  </>
+                ) : null}
+                {menuRow("encapsulate", () =>
+                  setConfirm({
+                    action: "encapsulate",
+                    ids: new Set(nodeIds),
+                    stamp: board!.stamp,
+                  }),
+                )}
+              </>
+            )}
             {target &&
             !target.truncated &&
             !(item?.file && isCanvasPage(item.file))
@@ -608,7 +793,7 @@ export function useCanvasEdit(o: Options) {
                   clone([...chosen].filter((k) => rects.has(k))),
                 )
               : null}
-            {target && !item?.sketch ? (
+            {(target || frame) && !item?.sketch ? (
               <button type="button" onClick={() => panel("style")}>
                 {t("canvas.edit.style")}
               </button>
@@ -621,6 +806,37 @@ export function useCanvasEdit(o: Options) {
   }
   const overlay = (
     <>
+      {nav.overlay}
+      {confirm ? (
+        <ConfirmDialog
+          open
+          container={document.fullscreenElement}
+          ariaLabel={t(`canvas.edit.${confirm.action}`)}
+          title={t(
+            confirm.action === "delete"
+              ? "canvas.edit.confirmDelete"
+              : "canvas.edit.confirmMove",
+          )}
+          confirmLabel={t(`canvas.edit.${confirm.action}`)}
+          variant="danger"
+          onCancel={() => setConfirm(undefined)}
+          onConfirm={() => {
+            setConfirm(undefined);
+            if (!canWrite || !board || board.stamp !== confirm.stamp) {
+              setMessage(t("canvas.edit.stale"));
+              return;
+            }
+            if (confirm.action === "delete") void remove(confirm.ids, true);
+            else
+              write(
+                "encapsulate",
+                { ids: [...confirm.ids], stamp: confirm.stamp },
+                "POST",
+                (r) => select(r.id ? [r.id] : []),
+              );
+          }}
+        />
+      ) : null}
       {menu ? (
         <>
           <div
@@ -656,36 +872,60 @@ export function useCanvasEdit(o: Options) {
         ) : null)}
     </>
   );
-  const toolbar = !drawing ? (
-    <>
-      <button
-        type="button"
-        className="canvas-mode-btn"
-        title={t("canvas.edit.menu")}
-        data-testid="canvas-edit-menu"
-        aria-label={t("canvas.edit.menu")}
-        disabled={source.active || undoing}
-        onClick={menuButton}
-      >
-        ⋯
-      </button>
-      {!readOnly ? (
+  const toolbar =
+    !drawing && !nav.slide ? (
+      <>
         <button
           type="button"
           className="canvas-mode-btn"
-          data-testid="canvas-edit-undo"
-          aria-label={t("canvas.edit.undo")}
-          title={t("canvas.edit.undo")}
-          disabled={!token || !canWrite || pending > 0}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={undo}
+          data-testid="canvas-search"
+          aria-label={t("canvas.edit.search")}
+          title={t("canvas.edit.search")}
+          disabled={source.active}
+          onClick={nav.find}
         >
-          ↶
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth="2"
+            fill="none"
+            aria-hidden="true"
+          >
+            <circle cx="10" cy="10" r="7" />
+            <path d="M15 15L22 22" />
+          </svg>
         </button>
-      ) : null}
-    </>
-  ) : null;
+        <button
+          type="button"
+          className="canvas-mode-btn"
+          title={t("canvas.edit.menu")}
+          data-testid="canvas-edit-menu"
+          aria-label={t("canvas.edit.menu")}
+          disabled={source.active || undoing}
+          onClick={menuButton}
+        >
+          ⋯
+        </button>
+        {!readOnly ? (
+          <button
+            type="button"
+            className="canvas-mode-btn"
+            data-testid="canvas-edit-undo"
+            aria-label={t("canvas.edit.undo")}
+            title={t("canvas.edit.undo")}
+            disabled={!token || !canWrite || pending > 0}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={undo}
+          >
+            ↶
+          </button>
+        ) : null}
+      </>
+    ) : null;
   return {
+    nav,
     saved,
     error,
     select,

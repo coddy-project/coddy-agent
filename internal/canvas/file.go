@@ -55,13 +55,22 @@ func readBoardFile(b *Board) {
 		b.edit.doc = doc
 	}
 	b.fileOK = true
+	b.Metadata = doc.projectedMetadata()
+	_, versioned := editChild(doc.top, "metadata").get("version")
+	ranks := advancedRanks(doc.nodes)
 	pages := 0
-	for _, n := range doc.nodes {
+	for i, n := range doc.nodes {
 		id, typ := n.str("id"), n.str("type")
 		if id == "" || typ == "" {
 			continue
 		}
 		item := nodeItem(n)
+		item.Rank = ranks[i]
+		if typ == NodeGroup {
+			item.Collapsed = advancedCollapsed(n, !versioned)
+			item.Background = groupBackground(b.Workspace, n.str("background"))
+			item.BackgroundStyle = n.str("backgroundStyle")
+		}
 		if typ == NodeFile && webfs.IsHTML(item.File) {
 			if why := pageSlot(id, &pages); why != "" {
 				item.Note = why
@@ -90,8 +99,26 @@ func nodeItem(n object) Item {
 		Sketch: n.str("type") == NodeFile && strings.EqualFold(path.Ext(n.str("file")), ".svg") && n.ext().Sketch,
 		ID:     n.str("id"), Type: n.str("type"), X: n.num("x"), Y: n.num("y"), Width: n.num("width"), Height: n.num("height"),
 		Color: n.str("color"), Text: cut(text, maxItemText), File: n.str("file"),
-		URL: n.str("url"), Label: cut(label, maxReportText),
+		URL: n.str("url"), Label: cut(label, maxReportText), ZIndex: advancedZIndex(n),
 	}
+}
+
+func groupBackground(workspace, name string) string {
+	if name == "" || path.IsAbs(name) || path.Clean(name) != name || strings.ContainsAny(name, "\\:\x00") ||
+		webfs.HasDotSegment(name) || !backgroundImageExtension(name) {
+		return ""
+	}
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = root.Close() }()
+	f, _, err := openNoLinks(root, name)
+	if err != nil {
+		return ""
+	}
+	_ = f.Close()
+	return name
 }
 
 // pageSlot says why a node naming a page cannot run, "" when it takes one of
@@ -132,7 +159,7 @@ func FrameOf(ref Ref, id string) (Frame, error) {
 		return Frame{}, err
 	}
 	pages := 0
-	for _, n := range doc.nodes {
+	for i, n := range doc.nodes {
 		item := nodeItem(n)
 		if item.ID == "" || item.Type != NodeFile || !webfs.IsHTML(item.File) {
 			continue
@@ -144,6 +171,7 @@ func FrameOf(ref Ref, id string) (Frame, error) {
 		if why != "" {
 			return Frame{}, errors.New(why)
 		}
+		item.Rank = advancedRanks(doc.nodes)[i]
 		frame, why := frameFromNode(&b, n, item)
 		if why != "" {
 			return Frame{}, errors.New(why)
@@ -184,7 +212,7 @@ func frameFromNode(b *Board, n object, item Item) (Frame, string) {
 	return Frame{
 		ID: item.ID, Path: page.path, Root: page.root, Workspace: b.Workspace,
 		Title: ext.Title, Device: device, Width: w, Height: h, X: item.X, Y: item.Y,
-		AddedBy: ext.AddedBy, Gen: gen,
+		AddedBy: ext.AddedBy, Gen: gen, Color: item.Color, ZIndex: item.ZIndex, Rank: item.Rank,
 	}, ""
 }
 

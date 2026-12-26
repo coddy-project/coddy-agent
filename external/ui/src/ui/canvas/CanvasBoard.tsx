@@ -48,7 +48,9 @@ import { sketchPrompt } from "./askSketch";
 import type { SketchData } from "./sketch";
 import { resetCanvasEdits, useCanvasEdit } from "./CanvasEdit";
 import { useCanvasGestures } from "./useCanvasGestures";
-import { drawOrder } from "./jsonCanvas";
+import { letter } from "./CanvasNavigation";
+import { interactive } from "./useCanvasGestures";
+import { canvasColor, drawOrder } from "./jsonCanvas";
 import { composeCanvasPrompt, pickLabel, type CanvasPick } from "./pickPrompt";
 
 /** What the bar holds, per chat and file, for the life of the page: closing
@@ -185,7 +187,6 @@ function BoardPane(props: CanvasBoardProps) {
 
   const boardFrames = useMemo(() => board?.frames ?? [], [board]);
   const items = useMemo(() => board?.items ?? [], [board]);
-  const edges = useMemo(() => board?.edges ?? [], [board]);
   const revision = board?.revision ?? 0;
   const stamp = board?.stamp ?? "";
   // Where a node was put down, until the board read after the move says so:
@@ -244,7 +245,7 @@ function BoardPane(props: CanvasBoardProps) {
   const space = useRef(false);
   const fittedFor = useRef<string>("");
   const fittedOnce = useRef(false);
-  const fitTarget = useRef<string>("");
+  const fitTargets = useRef<string[]>([]);
 
   useEffect(() => {
     drafts.set(key, { text, picks, sketch });
@@ -286,53 +287,12 @@ function BoardPane(props: CanvasBoardProps) {
     [camera],
   );
 
-  // Everything the board holds, for Fit: the frames and the other nodes.
-  const everything = useMemo<Rect[]>(
-    () => [...frames, ...nodes],
-    [frames, nodes],
-  );
-  // The board is fitted when it first shows something, and on the frame the
-  // agent's last show points at.
-  useEffect(() => {
-    if (everything.length === 0 || viewport.width <= 0) return;
-    const focus = frames.find((f) => f.id === props.focusFrameId);
-    if (focus) {
-      const k = `${focus.id}:${props.focusSeq}`;
-      if (fittedFor.current === k) return;
-      fittedFor.current = k;
-    } else if (fittedOnce.current) {
-      return;
-    }
-    fittedOnce.current = true;
-    fitTarget.current = focus ? focus.id : "";
-    fitTo(focus ? [focus] : everything);
-  }, [
-    everything,
-    frames,
-    props.focusFrameId,
-    props.focusSeq,
-    viewport.width,
-    fitTo,
-  ]);
-
-  // Until the person moves or zooms the board, it follows the window: a
-  // resize (a phone turned, the window expanded) fits it again.
-  useEffect(() => {
-    if (!camera.fitted() || everything.length === 0 || viewport.width <= 0)
-      return;
-    const focus = frames.find((f) => f.id === fitTarget.current);
-    fitTo(focus ? [focus] : everything);
-    // Only a new size refits; new frames are the effect above's.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewport.width, viewport.height]);
-
-  const everythingRef = useRef(everything);
-  everythingRef.current = everything;
+  const everythingRef = useRef<Rect[]>([]);
   const fitAll = useCallback(() => {
-    fitTarget.current = "";
+    fitTargets.current = [];
     fitTo(everythingRef.current);
   }, [fitTo]);
-
+  const presenting = useRef(false);
   const zoomBy = useCallback(
     (factor: number) => {
       const v = viewportRef.current;
@@ -351,11 +311,12 @@ function BoardPane(props: CanvasBoardProps) {
     const onWheel = (e: WheelEvent) => {
       if (
         (e.target as Element).closest(
-          "textarea,.canvas-edit-menu,.canvas-edit-notice",
+          "textarea,.canvas-edit-menu,.canvas-edit-notice,.canvas-presentation",
         )
       )
         return;
       e.preventDefault();
+      if (presenting.current) return;
       const r = el.getBoundingClientRect();
       const factor = wheelFactor(e.deltaY, e.deltaMode);
       camera.move((c) =>
@@ -449,12 +410,14 @@ function BoardPane(props: CanvasBoardProps) {
       )
     )
       return;
+    if (mode !== "draw" && !edit.active && nav.keyDown(e)) return;
     if (!e.altKey && !e.ctrlKey && !e.metaKey) {
-      if (e.key.toLowerCase() === "f" && document.fullscreenEnabled) {
+      if (letter(e, "f") && document.fullscreenEnabled) {
         e.preventDefault();
         if (!e.repeat) toggleFull();
         return;
       }
+      if (nav.slide) return;
       if (e.key === " ") {
         space.current = true;
         if (e.target === e.currentTarget) e.preventDefault();
@@ -642,8 +605,44 @@ function BoardPane(props: CanvasBoardProps) {
     onAsk: askSketch,
     onDraw: draw,
     onOpenSource: props.onOpenSource,
-    fit: fitTo,
+    fit: (targets) => {
+      fitTargets.current = targets.map((n) => n.id);
+      fitTo(targets);
+    },
+    fitAll,
+    focusId: props.focusFrameId,
+    focusSeq: props.focusSeq,
   });
+  const { nav } = edit;
+  presenting.current = !!nav.slide;
+  const everything = nav.visible;
+  everythingRef.current = everything;
+  useEffect(() => {
+    if (!board || !viewport.width || !everything.length) return;
+    const focus = all.find((n) => n.id === props.focusFrameId);
+    if (focus) {
+      const k = `${focus.id}:${props.focusSeq}`;
+      if (fittedFor.current === k) return;
+      fittedFor.current = k;
+    } else if (fittedOnce.current) return;
+    fittedOnce.current = true;
+    fitTargets.current = focus ? [focus.id] : [];
+    fitTo(focus ? [focus] : everything);
+  }, [
+    board,
+    all,
+    everything,
+    props.focusFrameId,
+    props.focusSeq,
+    viewport.width,
+    fitTo,
+  ]);
+  useEffect(() => {
+    if (!camera.fitted() || !viewport.width) return;
+    const ids = new Set(fitTargets.current);
+    const targets = everything.filter((n) => ids.has(n.id));
+    fitTo(targets.length ? targets : everything);
+  }, [viewport.width, viewport.height]);
   const exitDraw = useCallback(() => {
     setEditing(undefined);
     setMode("interact");
@@ -655,8 +654,13 @@ function BoardPane(props: CanvasBoardProps) {
     closePopover();
   }
   useEscapeCloses(popover !== null, closePopover);
-  useEscapeCloses(popover === null && mode === "comment", () =>
-    setMode("interact"),
+  useEscapeCloses(
+    popover === null &&
+      !nav.search &&
+      !nav.slide &&
+      !edit.selection.size &&
+      mode === "comment",
+    () => setMode("interact"),
   );
   const place = (moves: NodeChange[]) => {
     if (!moves.length) return;
@@ -705,8 +709,35 @@ function BoardPane(props: CanvasBoardProps) {
     () => drawOrder(nodes.filter((n) => !n.sketch)),
     [nodes],
   );
-  const groups = ordered.filter((n) => n.type === "group");
-  const cards = ordered.filter((n) => n.type !== "group");
+  const layers = useMemo(() => {
+    const visible = ordered.filter((n) => !nav.hidden.has(n.id));
+    const rank = (a: CanvasItem, b: CanvasItem) =>
+      (a.rank ?? 0) - (b.rank ?? 0);
+    return {
+      groups: visible.filter((n) => n.type === "group").sort(rank),
+      cards: visible.filter((n) => n.type !== "group").sort(rank),
+    };
+  }, [ordered, nav.hidden]);
+  const { groups, cards } = layers;
+  const displayed = useMemo(() => {
+    if (!board || !items.some((n) => n.collapsed)) return rects;
+    const out = new Map(rects);
+    for (const n of items)
+      if (n.collapsed && !nav.peek.has(n.id))
+        out.set(n.id, { ...rects.get(n.id)!, height: 36 });
+    return out;
+  }, [rects, board, items, nav.peek]);
+  const sketchBoard = useMemo(
+    () =>
+      board && nav.hidden.size
+        ? {
+            ...board,
+            items: board.items.filter((n) => !nav.hidden.has(n.id)),
+            edges: nav.edges,
+          }
+        : board,
+    [board, nav.hidden, nav.edges],
+  );
   const onResize = useCallback(
     (f: Frame, device: CanvasDevice) => {
       edit.patch([
@@ -726,16 +757,27 @@ function BoardPane(props: CanvasBoardProps) {
     [sessionId, file, reload, edit.error],
   );
   function renderNode(n: CanvasItem) {
+    const folded = !!n.collapsed && !nav.peek.has(n.id);
     return (
-      <CanvasNode
-        key={n.id}
-        sessionId={sessionId}
-        item={resize?.id === n.id ? { ...n, ...resize } : n}
-        dx={nodeDrag?.ids.has(n.id) ? nodeDrag.dx : 0}
-        dy={nodeDrag?.ids.has(n.id) ? nodeDrag.dy : 0}
-        version={stamp}
-        dragging={!!nodeDrag?.ids.has(n.id)}
-      />
+      <div key={n.id} className={nav.dim(n.id) ? "canvas-dim" : undefined}>
+        <CanvasNode
+          file={file}
+          folded={folded}
+          onNote={nav.onNote}
+          sessionId={sessionId}
+          item={
+            folded
+              ? { ...n, height: 36 }
+              : resize?.id === n.id
+                ? { ...n, ...resize }
+                : n
+          }
+          dx={nodeDrag?.ids.has(n.id) ? nodeDrag.dx : 0}
+          dy={nodeDrag?.ids.has(n.id) ? nodeDrag.dy : 0}
+          version={stamp}
+          dragging={!!nodeDrag?.ids.has(n.id)}
+        />
+      </div>
     );
   }
 
@@ -787,6 +829,7 @@ function BoardPane(props: CanvasBoardProps) {
         data-testid="canvas-board"
         tabIndex={0}
         onPointerDownCapture={(e) => {
+          if (nav.slide) return;
           gestures.moved.current = false;
           const target = e.target as Element;
           if (
@@ -840,8 +883,9 @@ function BoardPane(props: CanvasBoardProps) {
             if (!edit.active) e.currentTarget.focus({ preventScroll: true });
           }
         }}
-        onPointerDown={onBoardDown}
+        onPointerDown={nav.slide ? undefined : onBoardDown}
         onPointerMove={(e) => {
+          if (nav.slide) return;
           gestures.move(e);
           onBoardMove(e);
         }}
@@ -873,55 +917,96 @@ function BoardPane(props: CanvasBoardProps) {
           }
         }}
         onClick={(e) => {
+          if (nav.slide) {
+            if (
+              !interactive(e.target as Element) &&
+              !(e.target as Element).closest(
+                ".canvas-presentation,[data-frame-id]",
+              )
+            )
+              nav.advance();
+            return;
+          }
           if (!gestures.moved.current) edit.click(e);
           gestures.moved.current = false;
         }}
         onDoubleClick={edit.double}
-        onContextMenu={edit.context}
+        onContextMenu={nav.slide ? undefined : edit.context}
         onKeyDown={onBoardKey}
       >
         <div ref={worldRef} className="canvas-world" data-testid="canvas-world">
           {groups.map(renderNode)}
-          <CanvasEdges edges={edges} rects={rects} selection={edit.selection} />
+          <CanvasEdges
+            edges={nav.edges}
+            rects={displayed}
+            selection={edit.selection}
+            focus={nav.focus}
+          />
           {cards.map(renderNode)}
-          {frames.map((f) =>
-            f.held ? (
-              <CanvasHeldFrame
+          <div
+            className="canvas-frame-layer"
+            style={{
+              ["--canvas-menu-rank" as string]:
+                1 + Math.max(0, ...frames.map((f) => f.rank ?? 0)),
+            }}
+          >
+            {frames.map((f) => (
+              <div
                 key={f.id}
-                frame={f}
-                dx={nodeDrag?.ids.has(f.id) ? nodeDrag.dx : 0}
-                dy={nodeDrag?.ids.has(f.id) ? nodeDrag.dy : 0}
-                policy={trust?.policy}
-                onAsk={ask}
-              />
-            ) : (
-              <CanvasFrameAt
-                key={f.id}
-                sessionId={sessionId}
-                file={file}
-                frame={resize?.id === f.id ? { ...f, ...resize } : f}
-                shift={nodeDrag?.ids.has(f.id) ? nodeDrag : null}
-                readOnly={!edit.canWrite}
-                mode={mode === "comment" ? "comment" : "interact"}
-                focused={f.id === props.focusFrameId}
-                onPick={onPick}
-                onEscape={escapeStep}
-                onResize={onResize}
-                onRemove={onRemove}
-                onLeft={onLeft}
-              />
-            ),
-          )}
+                className={
+                  "canvas-frame-rank" + (nav.dim(f.id) ? " canvas-dim" : "")
+                }
+                style={{
+                  zIndex: f.rank ?? 0,
+                  ["--canvas-frame-color" as string]: canvasColor(f.color),
+                }}
+              >
+                {f.held ? (
+                  nav.hidden.has(f.id) ? null : (
+                    <CanvasHeldFrame
+                      frame={f}
+                      dx={nodeDrag?.ids.has(f.id) ? nodeDrag.dx : 0}
+                      dy={nodeDrag?.ids.has(f.id) ? nodeDrag.dy : 0}
+                      policy={trust?.policy}
+                      onAsk={ask}
+                    />
+                  )
+                ) : (
+                  <CanvasFrameAt
+                    camera={camera}
+                    collapsed={nav.hidden.has(f.id)}
+                    pinned={
+                      f.id === props.focusFrameId || f.id === nav.slide?.id
+                    }
+                    sessionId={sessionId}
+                    file={file}
+                    frame={resize?.id === f.id ? { ...f, ...resize } : f}
+                    shift={nodeDrag?.ids.has(f.id) ? nodeDrag : null}
+                    readOnly={!edit.canWrite}
+                    mode={
+                      !nav.slide && mode === "comment" ? "comment" : "interact"
+                    }
+                    focused={f.id === props.focusFrameId}
+                    onPick={onPick}
+                    onEscape={nav.slide ? () => nav.escape() : escapeStep}
+                    onResize={onResize}
+                    onRemove={onRemove}
+                    onLeft={onLeft}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
           {mode !== "draw" && !edit.active ? gestures.handles : null}
           {gestures.line}
           {edit.editor}
         </div>
         {/* Without sketches, a camera tick must touch only the world and zoom controls. */}
-        {board && (mode === "draw" || items.some((n) => n.sketch)) ? (
+        {sketchBoard && (mode === "draw" || items.some((n) => n.sketch)) ? (
           <CanvasDraw
             sessionId={sessionId}
             file={file}
-            board={board}
+            board={sketchBoard}
             camera={camera}
             active={mode === "draw"}
             {...(editing ? { editing } : {})}
@@ -950,6 +1035,7 @@ function BoardPane(props: CanvasBoardProps) {
         ) : null}
         <div
           className="canvas-mode"
+          hidden={!!nav.slide}
           role="group"
           aria-label={t("canvas.mode")}
           onPointerDown={(e) => e.stopPropagation()}
@@ -1012,9 +1098,11 @@ function BoardPane(props: CanvasBoardProps) {
               {full ? "⊡" : "⛶"}
             </button>
           ) : null}
-          <CanvasZoom camera={camera} onZoom={zoomBy} onFit={fitAll} />
+          {!nav.slide ? (
+            <CanvasZoom camera={camera} onZoom={zoomBy} onFit={fitAll} />
+          ) : null}
         </div>
-        {canHold ? (
+        {canHold && !nav.slide ? (
           <button
             type="button"
             className="canvas-hold"

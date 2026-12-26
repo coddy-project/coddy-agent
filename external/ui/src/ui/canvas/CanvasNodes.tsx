@@ -1,7 +1,6 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import type { CSSProperties } from "react";
 import { useT } from "../i18n/I18nProvider";
-import { Markdown } from "../markdown/Markdown";
 import { workspaceUrl, readWholeText } from "../files/api";
 import {
   acquireObjectUrl,
@@ -11,6 +10,8 @@ import {
 import { openWorkspaceFile } from "../files/fileBus";
 import type { CanvasEdge, CanvasItem } from "./api";
 import type { Rect } from "./camera";
+import { CanvasMarkdown } from "./CanvasMarkdown";
+import { CanvasSilhouette, nodeShape } from "./CanvasSilhouette";
 import {
   canvasColor,
   edgeShape,
@@ -66,7 +67,7 @@ function useNoteTick(on: boolean): number {
   return tick;
 }
 
-function useFileResource(
+export function useFileResource(
   kind: "note" | "image",
   sessionId: string,
   path: string,
@@ -120,6 +121,18 @@ function useFileResource(
     : { value: "", failed: false };
 }
 
+function edgeLineStyle(value: string | undefined): string {
+  switch (value) {
+    case "dashed":
+    case "long-dashed":
+    case "short-dashed":
+    case "dotted":
+      return value;
+    default:
+      return "solid";
+  }
+}
+
 function baseName(path: string): string {
   return path.split("/").pop() || path;
 }
@@ -138,6 +151,9 @@ export interface CanvasNodeProps {
   /** The file's stamp: a new one reads the pictures again. */
   version: string;
   dragging: boolean;
+  file?: string;
+  folded?: boolean;
+  onNote?: (id: string, text: string) => void;
 }
 
 /**
@@ -149,6 +165,10 @@ export interface CanvasNodeProps {
  */
 export const CanvasNode = memo(function CanvasNode(props: CanvasNodeProps) {
   const { item } = props;
+  const clipId = useId();
+  const shape = nodeShape(item.styleAttributes?.shape);
+  const textAlign = item.styleAttributes?.textAlign;
+  const border = item.styleAttributes?.border;
   const color = canvasColor(item.color);
   const style = {
     left: item.x + props.dx,
@@ -158,23 +178,7 @@ export const CanvasNode = memo(function CanvasNode(props: CanvasNodeProps) {
     ...(color ? { "--canvas-node-color": color } : {}),
   } as CSSProperties;
   if (item.type === "group") {
-    return (
-      <div
-        className={
-          "canvas-group" +
-          (color ? " is-colored" : "") +
-          (props.dragging ? " is-dragging" : "")
-        }
-        style={style}
-        data-testid="canvas-group"
-        data-node-id={item.id}
-        data-border={item.styleAttributes?.border}
-      >
-        {item.label ? (
-          <span className="canvas-group-label">{item.label}</span>
-        ) : null}
-      </div>
-    );
+    return <GroupNode {...props} style={style} colored={!!color} />;
   }
   return (
     <div
@@ -187,24 +191,86 @@ export const CanvasNode = memo(function CanvasNode(props: CanvasNodeProps) {
       data-testid="canvas-node"
       data-node-id={item.id}
       data-node-type={item.type}
-      data-border={item.styleAttributes?.border}
+      data-border={border}
+      data-shape={shape}
+      data-text-align={
+        textAlign === "left" || textAlign === "center" || textAlign === "right"
+          ? textAlign
+          : undefined
+      }
     >
-      <div className="canvas-node-body">
-        <NodeBody
-          sessionId={props.sessionId}
-          item={item}
-          version={props.version}
+      {shape !== "rectangle" ? (
+        <CanvasSilhouette
+          shape={shape}
+          width={item.width}
+          height={item.height}
+          clipId={clipId}
         />
+      ) : null}
+      <div
+        className="canvas-node-body"
+        style={
+          shape !== "rectangle" ? { clipPath: `url(#${clipId})` } : undefined
+        }
+      >
+        <NodeBody {...props} />
       </div>
     </div>
   );
 });
 
-function NodeBody(props: {
-  sessionId: string;
-  item: CanvasItem;
-  version: string;
-}) {
+function safeGroupPicture(path: string | undefined): string {
+  if (!path || !isImageFile(path) || /[\\:\u0000-\u001f]/.test(path)) return "";
+  return path.split("/").every((part) => part && !part.startsWith("."))
+    ? path
+    : "";
+}
+
+function GroupNode(
+  props: CanvasNodeProps & { style: CSSProperties; colored: boolean },
+) {
+  const { item, folded } = props;
+  const border = item.styleAttributes?.border;
+  const visible = border !== "invisible";
+  const path = !folded && visible ? safeGroupPicture(item.background) : "";
+  const { value } = useFileResource(
+    "image",
+    props.sessionId,
+    path,
+    props.version,
+  );
+  const mode = item.backgroundStyle;
+  return (
+    <div
+      className={
+        "canvas-group" +
+        (props.colored ? " is-colored" : "") +
+        (props.dragging ? " is-dragging" : "")
+      }
+      style={props.style}
+      data-testid="canvas-group"
+      data-node-id={item.id}
+      data-border={border}
+      data-folded={folded || undefined}
+    >
+      {path && value ? (
+        <div
+          aria-hidden="true"
+          className="canvas-group-background"
+          data-background-style={
+            mode === "repeat" || mode === "ratio" ? mode : "cover"
+          }
+          style={{ backgroundImage: `url("${value}")` }}
+        />
+      ) : null}
+      {item.label && visible ? (
+        <span className="canvas-group-label">{item.label}</span>
+      ) : null}
+    </div>
+  );
+}
+
+function NodeBody(props: CanvasNodeProps) {
   const { item } = props;
   switch (item.type) {
     case "text":
@@ -212,7 +278,11 @@ function NodeBody(props: {
       // note alike (its "Strict line breaks" is off by default).
       return (
         <div className="canvas-node-text">
-          <Markdown text={item.text || ""} breaks />
+          <CanvasMarkdown
+            text={item.text || ""}
+            sessionId={props.sessionId}
+            source={props.file ?? ""}
+          />
         </div>
       );
     case "link":
@@ -221,9 +291,11 @@ function NodeBody(props: {
       return (
         <FileNode
           sessionId={props.sessionId}
+          id={item.id}
           path={item.file || ""}
           note={item.note}
           version={props.version}
+          onNote={props.onNote}
         />
       );
   }
@@ -260,9 +332,11 @@ function LinkCard(props: { url?: string | undefined }) {
 
 function FileNode(props: {
   sessionId: string;
+  id: string;
   path: string;
   note?: string | undefined;
   version: string;
+  onNote?: CanvasNodeProps["onNote"];
 }) {
   const { t } = useT();
   const image = !props.note && isImageFile(props.path);
@@ -279,6 +353,12 @@ function FileNode(props: {
     note ? props.path : "",
     props.version,
   );
+  const { id, onNote } = props;
+  useEffect(() => {
+    if (!note || !text.value || !onNote) return undefined;
+    onNote(id, text.value);
+    return () => onNote(id, "");
+  }, [note, text.value, id, onNote]);
   if (image && picture.value) {
     return (
       <img
@@ -294,7 +374,11 @@ function FileNode(props: {
     return (
       <div className="canvas-node-text canvas-node-note">
         <p className="canvas-node-note-name">{baseName(props.path)}</p>
-        <Markdown text={text.value} breaks />
+        <CanvasMarkdown
+          text={text.value}
+          sessionId={props.sessionId}
+          source={props.path}
+        />
       </div>
     );
   }
@@ -336,10 +420,15 @@ export const CanvasEdges = memo(function CanvasEdges(props: {
   edges: CanvasEdge[];
   rects: ReadonlyMap<string, Rect>;
   selection: ReadonlySet<string>;
+  focus?: boolean;
 }) {
   const shapes = props.edges.flatMap((edge) => {
     const shape = edgeShape(edge, props.rects, 1);
-    return shape ? [{ edge, shape, color: canvasColor(edge.color) }] : [];
+    if (!shape) return [];
+    const dimmed =
+      props.focus &&
+      !(props.selection.has(edge.fromNode) && props.selection.has(edge.toNode));
+    return [{ edge, shape, color: canvasColor(edge.color), dimmed }];
   });
   if (shapes.length === 0) return null;
   return (
@@ -349,7 +438,7 @@ export const CanvasEdges = memo(function CanvasEdges(props: {
         aria-hidden="true"
         data-testid="canvas-edges"
       >
-        {shapes.map(({ edge, shape, color }) => (
+        {shapes.map(({ edge, shape, color, dimmed }) => (
           <g
             key={edge.id}
             data-edge-id={edge.id}
@@ -358,23 +447,60 @@ export const CanvasEdges = memo(function CanvasEdges(props: {
               props.selection.has(edge.fromNode) ||
               props.selection.has(edge.toNode)
             }
-            data-line={edge.styleAttributes?.path}
+            data-line={edgeLineStyle(edge.styleAttributes?.path)}
             style={color ? { color } : undefined}
-            className={color ? "is-colored" : undefined}
+            className={
+              [color && "is-colored", dimmed && "canvas-dim"]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
           >
             <path className="canvas-edge-hit" d={shape.d} />
             <path className="canvas-edge" d={shape.d} />
-            {shape.arrows.map((points, i) => (
-              <polygon key={i} className="canvas-edge-arrow" points={points} />
-            ))}
+            {shape.arrowheads?.map((arrow, i) => {
+              if (arrow.kind === "line") {
+                return (
+                  <polyline
+                    key={i}
+                    className="canvas-edge-arrow"
+                    data-outline
+                    points={arrow.points}
+                  />
+                );
+              }
+              const style = {
+                className: "canvas-edge-arrow",
+                "data-outline": arrow.outline || undefined,
+              };
+              return arrow.kind === "circle" ? (
+                <circle
+                  key={i}
+                  {...style}
+                  cx={arrow.cx}
+                  cy={arrow.cy}
+                  r={arrow.r}
+                />
+              ) : (
+                <polygon key={i} {...style} points={arrow.points} />
+              );
+            }) ??
+              shape.arrows.map((points, i) => (
+                <polygon
+                  key={i}
+                  className="canvas-edge-arrow"
+                  points={points}
+                />
+              ))}
           </g>
         ))}
       </svg>
-      {shapes.map(({ edge, shape }) =>
+      {shapes.map(({ edge, shape, dimmed }) =>
         edge.label ? (
           <span
             key={edge.id}
-            className="canvas-edge-label"
+            className={
+              dimmed ? "canvas-edge-label canvas-dim" : "canvas-edge-label"
+            }
             data-edge-id={edge.id}
             style={{ left: shape.mid.x, top: shape.mid.y }}
           >

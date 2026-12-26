@@ -150,6 +150,9 @@ type Document struct {
 	top   object
 	nodes []object
 	edges []object
+	// advancedWrite requests migration after all node and edge edits succeed.
+	advancedWrite bool
+	migrated      bool
 	// newlineAtEnd says the file ended with a newline. Obsidian ends one at
 	// its closing brace; a file another tool ended with one keeps it.
 	newlineAtEnd bool
@@ -302,6 +305,11 @@ type Item struct {
 	Width           int               `json:"width"`
 	Height          int               `json:"height"`
 	Color           string            `json:"color,omitempty"`
+	ZIndex          *float64          `json:"zIndex,omitempty"`
+	Rank            int               `json:"rank,omitempty"`
+	Collapsed       *bool             `json:"collapsed,omitempty"`
+	Background      string            `json:"background,omitempty"`
+	BackgroundStyle string            `json:"backgroundStyle,omitempty"`
 	Text            string            `json:"text,omitempty"`
 	File            string            `json:"file,omitempty"`
 	URL             string            `json:"url,omitempty"`
@@ -364,13 +372,15 @@ func (d *Document) removeNode(id string) bool {
 }
 
 func (o object) styles() map[string]string {
-	raw, ok := o.get("styleAttributes")
-	if !ok {
-		return nil
-	}
 	var styles map[string]string
-	if json.Unmarshal(raw, &styles) != nil {
-		return nil
+	for _, key := range editChild(o, "styleAttributes") {
+		var value *string
+		if json.Unmarshal(key.Value, &value) == nil && value != nil {
+			if styles == nil {
+				styles = make(map[string]string)
+			}
+			styles[key.Key] = *value
+		}
 	}
 	return styles
 }

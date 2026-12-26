@@ -28,6 +28,7 @@ export function boardFingerprint(b: CanvasBoard, now = Date.now()): string {
     b.current,
     b.revision,
     b.stamp,
+    b.metadata?.startNode,
     b.agentUndo,
     b.readOnly,
     b.error ?? "",

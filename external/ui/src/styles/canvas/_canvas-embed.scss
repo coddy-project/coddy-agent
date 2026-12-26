@@ -1,0 +1,41 @@
+.canvas-embed {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.canvas-markdown-paragraph {
+  display: block;
+}
+
+.canvas-embed img {
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+}
+
+.canvas-embed-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid currentColor;
+}
+
+.canvas-embed-map {
+  display: block;
+  position: relative;
+  width: 240px;
+  max-width: 100%;
+}
+
+.canvas-embed-member {
+  position: absolute;
+  overflow: hidden;
+  border: 1px solid currentColor;
+  font-size: 8px;
+}
+
+.canvas-embed-warning {
+  opacity: 0.7;
+}

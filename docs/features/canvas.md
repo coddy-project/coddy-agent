@@ -66,6 +66,34 @@ On a phone the Files window takes the screen below the top bar, the board takes 
 
 *On a phone: the same board, fitted to the screen.*
 
+## Finding and presenting nodes
+
+Click the magnifier to search. Board shortcuts work outside Draw mode when the board has focus. Press `Ctrl+F` (`Cmd+F` on Mac) to open search. Search covers card text, file names, loaded notes, links, frame titles and edge labels. Choose a result to fit the matching node or edge in the window. A match inside a collapsed group reveals its contents for you without changing the file.
+
+![Search on a board with a collapsed group](../assets/canvas/canvas-search-dark-1280.png)
+
+*Select the search result to see the card inside Archive.*
+
+Click a node and use the arrow keys to move to a nearby visible text card or file. Shift-click to select several nodes. `Shift+2` fits the selection and `Shift+1` fits the board. Right-click or long-press a node for **Focus**, **Select connected edges** and **Copy link**. The link opens the board at `&node=<id>` and requires access to the chat.
+
+In a card or a Markdown note on the board, `[[design/process.canvas#review]]` links to the node `review`. Add `!` before the brackets to show a preview. Embedded pages never run. A second embed inside the preview becomes a link.
+
+Use **Set as start slide** to save the first slide in `metadata.startNode`. Choose **Present** to follow outgoing edges from there, or from the selection if no start slide is set. At a fork, the presentation follows unvisited edges in label order, with unlabelled edges last. Use **Back** to retrace your steps and **End** to stop. Search, focus and the slide history stay out of the file.
+
+![Presentation controls below the current slide](../assets/canvas/canvas-present-dark-390.png)
+
+*The controls show the current slide, the next edge and its destination.*
+
+**Export board** and **Export selection** download an SVG or PNG. Frames and embedded previews appear as placeholders. Coddy removes credentials, query strings and fragments only from the addresses of link nodes, not from ordinary text. Check the text of your cards before sharing the file. PNG files fit within 8192 pixels per side and 16 million pixels in total.
+
+## Organizing a board
+
+Use **Collapse group** to save a group as a label bar. Only nodes strictly inside the group disappear. Click the bar to peek inside, or choose **Expand group** to save it open. A hidden page unloads and loses its local state. Zooming out can also unload small pages. Fit the board or selection to bring them back.
+
+Use the node menu to group a selection or flip the selection's layout. **Swap positions and sizes** exchanges the positions and sizes of two nodes. If either node is a group, **Swap positions** keeps both sizes so the group still contains its members. **Move to new board** creates a sibling `.canvas` file and replaces the selection with a file node. Edges to the rest of the board connect to that node. The move cannot be undone. The new board does not inherit page approvals or wider file access.
+
+Use **Reverse edge direction** to swap the ends of an edge. **Color and line** changes shapes, borders, alignment, line patterns and arrowheads. Coddy reads Advanced Canvas styles and stacking order. The first edit that needs the plugin format upgrades legacy collapse and start flags to version `1.0-1.0`. Undo keeps this upgrade. Open a legacy board with portals in Obsidian first.
+
 ## Editing cards and edges
 
 Double-click an empty spot to add a card. Double-click a card to edit its Markdown, or an edge to edit its label. Click outside to save or press Escape to cancel. If someone else changed the card, your draft stays open. Use **Copy** to take the draft elsewhere or **Keep mine** to replace the current text. A shortened preview cannot be edited in place.

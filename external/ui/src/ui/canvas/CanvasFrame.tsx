@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import { SETTLE_MS, type CameraStore } from "./cameraStore";
 import { useT } from "../i18n/I18nProvider";
 import {
   frameBase,
@@ -66,6 +67,9 @@ interface Props {
   readOnly: boolean;
   mode: "interact" | "comment";
   focused: boolean;
+  collapsed?: boolean;
+  camera?: CameraStore;
+  pinned?: boolean;
   /** An element picked in the page, its rectangle in the page's pixels. */
   onPick: (frame: Frame, element: PickedElement) => void;
   onEscape: () => void;
@@ -107,6 +111,68 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
   const [left, setLeft] = useState(false);
   const [errors, setErrors] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [zoomHidden, setZoomHidden] = useState(false);
+  const zoomHiddenRef = useRef(false);
+  const hidden = props.collapsed
+    ? "collapsed"
+    : zoomHidden && !props.pinned
+      ? "zoom"
+      : undefined;
+
+  useEffect(() => {
+    const camera = props.camera;
+    if (!camera) return;
+    let previous = camera.get().scale;
+    let restoreTimer: number | undefined;
+    let settleTimer: number | undefined;
+    let zoomedOut = false;
+    const update = () => {
+      const scale = camera.get().scale;
+      if (camera.fitted()) zoomedOut = false;
+      else if (scale < previous) zoomedOut = true;
+      else if (scale > previous) zoomedOut = false;
+      previous = scale;
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      if (restoreTimer !== undefined) {
+        window.clearTimeout(restoreTimer);
+        restoreTimer = undefined;
+      }
+      settleTimer = window.setTimeout(() => {
+        settleTimer = undefined;
+        const width = frame.width * camera.get().scale;
+        if (
+          zoomHiddenRef.current &&
+          (camera.fitted() || props.pinned || width >= 384)
+        ) {
+          const delay = props.pinned
+            ? 0
+            : [...frame.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 400;
+          restoreTimer = window.setTimeout(() => {
+            restoreTimer = undefined;
+            zoomHiddenRef.current = false;
+            setZoomHidden(false);
+          }, delay);
+        } else if (
+          !zoomHiddenRef.current &&
+          !props.pinned &&
+          !camera.fitted() &&
+          zoomedOut &&
+          width < 320
+        ) {
+          zoomHiddenRef.current = true;
+          setZoomHidden(true);
+        }
+        zoomedOut = false;
+      }, SETTLE_MS);
+    };
+    const unsubscribe = camera.subscribe(update);
+    update();
+    return () => {
+      unsubscribe();
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      if (restoreTimer !== undefined) window.clearTimeout(restoreTimer);
+    };
+  }, [props.camera, props.pinned, frame.id, frame.width]);
 
   // Bridge bookkeeping, outside React state: messages come fast.
   const bridge = useRef({
@@ -132,6 +198,25 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
   // The address the frame loaded, read by the message handler as it is now.
   const baseRef = useRef("");
   baseRef.current = frameBase(loaded.src);
+
+  useEffect(() => {
+    if (!hidden) return;
+    for (const timer of [loadTimer, leavingTimer]) {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const b = bridge.current;
+    b.dirty = false;
+    b.loadedFlag = false;
+    b.helloed = false;
+    ownReload.current = true;
+    void postReport(props.sessionId, props.file, frame.id, {
+      stamp: frame.stamp,
+      loaded: false,
+      console: [],
+      hidden,
+    });
+  }, [hidden, props.sessionId, props.file, frame.id, frame.stamp]);
 
   // A new stamp, a new generation or an address near its end: reload. A
   // page that left the canvas is not brought back by itself - only Back to
@@ -193,7 +278,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
   useEffect(() => {
     const timer = window.setInterval(() => {
       const b = bridge.current;
-      if (!b.dirty) return;
+      if (hidden || !b.dirty) return;
       b.dirty = false;
       void postReport(props.sessionId, props.file, frame.id, {
         stamp: loaded.stamp,
@@ -203,7 +288,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
       });
     }, REPORT_EVERY_MS);
     return () => window.clearInterval(timer);
-  }, [props.sessionId, props.file, frame.id, loaded.stamp]);
+  }, [props.sessionId, props.file, frame.id, loaded.stamp, hidden]);
 
   // Put away (the window closing, the frame removed): say so, best effort.
   useEffect(() => {
@@ -364,6 +449,8 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     setLeft(false);
   };
 
+  if (props.collapsed) return null;
+
   return (
     <>
       <div
@@ -484,21 +571,29 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
         data-testid="canvas-frame"
         data-frame-id={frame.id}
       >
-        <iframe
-          key={loaded.seq}
-          ref={iframeRef}
-          className="canvas-frame-page"
-          title={frameTitle(frame)}
-          src={loaded.src}
-          sandbox={FRAME_SANDBOX}
-          data-stamp={loaded.stamp}
-          data-gen={loaded.gen}
-          data-seq={loaded.seq}
-          referrerPolicy="no-referrer"
-          allow=""
-          loading="lazy"
-          onLoad={onLoad}
-        />
+        {hidden === "zoom" ? (
+          <div
+            className="canvas-frame-placeholder"
+            data-testid="canvas-frame-placeholder"
+            aria-hidden="true"
+          />
+        ) : (
+          <iframe
+            key={loaded.seq}
+            ref={iframeRef}
+            className="canvas-frame-page"
+            title={frameTitle(frame)}
+            src={loaded.src}
+            sandbox={FRAME_SANDBOX}
+            data-stamp={loaded.stamp}
+            data-gen={loaded.gen}
+            data-seq={loaded.seq}
+            referrerPolicy="no-referrer"
+            allow=""
+            loading="lazy"
+            onLoad={onLoad}
+          />
+        )}
         {left ? (
           <div
             className="canvas-frame-left"

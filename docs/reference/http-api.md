@@ -834,6 +834,9 @@ current canvas: the file a page was last shown on or opened. Every route answers
 | PATCH | `/coddy/sessions/{id}/canvas/nodes` | Changes 1-500 nodes in one write using `{"nodes":[...]}`. Geometry and frame `device` updates remain supported. |
 | POST | `/coddy/sessions/{id}/canvas/edges` | Creates an edge between two nodes. |
 | PATCH | `/coddy/sessions/{id}/canvas/edges` | Changes 1-500 edges in one write using `{"edges":[...]}`. |
+| PATCH | `/coddy/sessions/{id}/canvas/metadata` | Sets or clears the presentation start node with `{"startNode":"<id>","expect":{"startNode":null}}`. To replace it, send `{"startNode":"<new-id>","expect":{"startNode":"<current-id>"}}`. To clear the start node, send `{"startNode":null,"expect":{"startNode":"<current-id>"}}`. A stale expectation returns `409`. |
+| POST | `/coddy/sessions/{id}/canvas/organize` | Applies `action` (`group`, `swap`, `horizontal`, `vertical` or `reverse`) to `ids`, guarded by the board `stamp`. |
+| POST | `/coddy/sessions/{id}/canvas/encapsulate` | Checks the board `stamp` and moves the nodes listed in `ids` to a new board. The new board does not inherit page approvals or wider file access. A `200` response with `warning: "trust_prune_failed"` means the move succeeded but old page approvals on the original board could not be removed. |
 | POST | `/coddy/sessions/{id}/canvas/delete` | Deletes the specified nodes and edges after checking the supplied state. Page frames require their separate DELETE route. |
 | POST | `/coddy/sessions/{id}/canvas/restore` | Restores an edit using `{"undo":"<token>"}`. |
 | POST | `/coddy/sessions/{id}/canvas/sketches` | Saves board-coordinate shapes as an SVG file node, or replaces an existing sketch. |
@@ -841,6 +844,8 @@ current canvas: the file a page was last shown on or opened. Every route answers
 | POST | `/coddy/sessions/{id}/canvas/trust` | Lets the pages the board shows now run: `{"digest"}`, the `trust.digest` of the board the person was shown. Recorded in `${CODDY_HOME}/canvas-trust.json` for this checkout under the project's key, so a linked git worktree shares it. `409` when the board's pages changed since, and nothing is approved; `403` under `tools.canvas.project_trust: deny`; `400` without a digest. Answers the board. |
 | POST | `/coddy/sessions/{id}/canvas/untrust` | Takes back every approval of the board and every page Coddy put on it, in every checkout of the project: its pages wait again, and their addresses answer `403`. Answers the board. |
 | GET / HEAD | `/coddy/canvas/{capability}/{path}` | A file of a frame, `path` relative to its root; `.coddy/bridge.js` is the bridge script. |
+
+The board also exposes `metadata`, node and edge `styleAttributes`, group `collapsed`, and `zIndex` where present. Frame reports may include `hidden` with reason `collapsed` or `zoom`; this differs from `closed`.
 
 **Board edits.** Every new write above requires the `file` query. The body is limited to 1 MiB and the resulting `.canvas` file to 8 MiB. A successful response has `stamp` and `revision`, and, when applicable, `id`, `ids` (old to new IDs for a clone), `added`, `undo`, `file`, `over`, `skipped`, or placement `x` and `y`. `GET` may include `agentUndo`, a token for the latest eligible agent edit at that stamp. Nodes and edges can include `styleAttributes` and `truncated`; a sketch file node can include `sketch: true`. Truncated text or labels are display excerpts, not safe values to write back as complete text.
 

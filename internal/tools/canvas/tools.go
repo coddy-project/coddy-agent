@@ -319,22 +319,46 @@ func executeInspect(ctx context.Context, argsJSON string, env *tooling.Env) (str
 		}
 		stamp := board.Stamp(f.Workspace, f.Root)
 		key := board.NodeKey(b.File, f.ID)
-		rep, fresh := reports.Get(sessionID, key)
-		if fresh {
-			fresh = rep.Stamp == stamp
+		rep, had := reports.Get(sessionID, key)
+		fresh := had && rep.Stamp == stamp
+		collapsed := frameInCollapsedGroup(f, b.Items)
+		live := fresh && rep.Loaded && !rep.Closed && rep.Hidden == ""
+		if collapsed && !live {
+			fmt.Fprintf(&out, "Frame %s: %s (%s)\nThe frame is hidden by a collapsed group.\n", f.ID, f.Path, sizeName(f))
+			continue
 		}
-		if !fresh && args.WaitSeconds > 0 {
+		if fresh && rep.HiddenZoomFresh(time.Now()) {
+			fmt.Fprintf(&out, "Frame %s: %s (%s)\nThe frame is hidden because of zoom.\n", f.ID, f.Path, sizeName(f))
+			continue
+		}
+		if (!fresh || rep.Hidden != "") && args.WaitSeconds > 0 {
 			if left := time.Until(deadline); left > 0 {
 				rep, fresh = reports.Wait(ctx, sessionID, key, stamp, left)
 			}
 		}
-		_, had := reports.Get(sessionID, key)
+		if fresh && rep.HiddenZoomFresh(time.Now()) {
+			fmt.Fprintf(&out, "Frame %s: %s (%s)\nThe frame is hidden because of zoom.\n", f.ID, f.Path, sizeName(f))
+			continue
+		}
+		if rep.Hidden != "" {
+			fresh = false
+		}
+		_, had = reports.Get(sessionID, key)
 		describeReport(&out, f, rep, had, fresh, time.Now())
 	}
 	if waiting {
 		out.WriteString(heldNote(b))
 	}
 	return strings.TrimRight(out.String(), "\n"), nil
+}
+
+func frameInCollapsedGroup(f board.Frame, items []board.Item) bool {
+	for _, group := range items {
+		if group.Type == "group" && group.Collapsed != nil && *group.Collapsed && f.X > group.X && f.Y > group.Y && f.X+f.Width < group.X+group.Width && f.Y+f.Height < group.Y+group.Height {
+			return true
+		}
+	}
+	return false
 }
 
 func describeReport(b *strings.Builder, f board.Frame, rep board.Report, had, fresh bool, now time.Time) {

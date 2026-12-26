@@ -77,3 +77,9 @@ Feature: The agent and the person work on a page on the canvas
     And the person sketches a rectangle over the note
     Then "design/shop.canvas" holds a picture node for the sketch
     And the sketch's svg is in the workspace
+
+  Scenario: A browser reports a frame hidden by a collapsed group
+    Given a chat whose agent is a scripted model, in a workspace with a shop page in "site"
+    And the person asked "show the shop on the canvas"
+    When the browser reports the frame hidden by a collapsed group
+    Then the canvas summary says the frame is hidden by a collapsed group

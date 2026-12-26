@@ -36,6 +36,7 @@ type Report struct {
 	Loaded    bool   `json:"loaded"`
 	// Closed says the browser put the frame away (the canvas closed, the frame
 	// left the board); the rest of the report is what it last saw.
+	Hidden  string         `json:"hidden,omitempty"`
 	Closed  bool           `json:"closed,omitempty"`
 	Error   string         `json:"error,omitempty"`
 	Title   string         `json:"title,omitempty"`
@@ -88,7 +89,7 @@ func (r *Reports) Put(rep Report) {
 	r.mu.Lock()
 	if prev, ok := r.entries[k]; ok && rep.Closed {
 		// A close says only that: what the page did stays readable.
-		prev.Closed, prev.At = true, rep.At
+		prev.Closed, prev.At, prev.Hidden = true, rep.At, ""
 		rep = prev
 	}
 	if _, ok := r.entries[k]; !ok {
@@ -137,8 +138,14 @@ func (r *Reports) Len() int {
 	return len(r.entries)
 }
 
-// Wait returns the frame's report once one for this stamp is in, or what there
-// is when the time runs out or ctx ends; fresh says which.
+// HiddenZoomFresh bounds how long a zoom-hidden report can stand in for a live frame.
+func (rep Report) HiddenZoomFresh(now time.Time) bool {
+	age := now.Sub(rep.At)
+	return rep.Hidden == "zoom" && age >= 0 && age <= 5*time.Second
+}
+
+// Wait returns a live or recently zoom-hidden report for this stamp, or what
+// there is when the time runs out or ctx ends; fresh says which.
 func (r *Reports) Wait(ctx context.Context, session, frame, stamp string, d time.Duration) (rep Report, fresh bool) {
 	deadline := time.NewTimer(d)
 	defer deadline.Stop()
@@ -146,9 +153,9 @@ func (r *Reports) Wait(ctx context.Context, session, frame, stamp string, d time
 	for {
 		r.mu.Lock()
 		rep, ok := r.entries[k]
-		if ok && rep.Stamp == stamp {
+		if ok && rep.Stamp == stamp && (rep.Hidden == "" || rep.HiddenZoomFresh(time.Now())) {
 			r.mu.Unlock()
-			return rep, true
+			return rep, rep.Stamp == stamp
 		}
 		ch := make(chan struct{})
 		r.waiters[k] = append(r.waiters[k], ch)

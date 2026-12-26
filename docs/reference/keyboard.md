@@ -150,6 +150,11 @@ On the [Canvas](../features/canvas.md), board shortcuts leave text fields alone.
 | F | board, where the browser supports full screen | toggle full screen |
 | Space + drag | board, including Draw | pan |
 | Shift+click | board item | add the item to the selection or remove it from the selection |
+| Ctrl+F / Cmd+F | board outside Draw | search nodes and edges |
+| Shift+1 / Shift+2 | board outside Draw | fit the board / fit the selection |
+| Arrow keys | board outside Draw, one node selected | select a neighbouring visible text card or file |
+| ArrowRight / ArrowDown / ArrowUp / PageDown; ArrowLeft / PageUp | presentation | next / previous slide |
+| Escape | search, focus or presentation | leave the active view |
 | Shift+F10 / Context Menu | board | open the board or selection menu |
 | Delete / Backspace | board with a selection | remove the selected items |
 | Ctrl+Z / Cmd+Z | board, outside Draw | undo the last available board edit |

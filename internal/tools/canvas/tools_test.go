@@ -299,3 +299,96 @@ func TestTheToolsSayWhichPagesOfACheckoutsBoardWait(t *testing.T) {
 		t.Fatalf("under allow a page still waits:\n%s", out)
 	}
 }
+
+func TestInspectStaleHiddenWaitsForLiveReport(t *testing.T) {
+	env, bundle := testEnv(t, "site/index.html")
+	if _, err := call(t, ShowTool(), env, map[string]any{"path": "site/index.html"}); err != nil {
+		t.Fatal(err)
+	}
+	b := current(t, env, bundle)
+	f := b.Frames[0]
+	key := board.NodeKey(b.File, f.ID)
+	stamp := board.Stamp(f.Workspace, f.Root)
+	defer board.DefaultReports().Forget("sess_tools", key)
+	for _, tc := range []struct {
+		reason, stamp string
+		at            time.Time
+	}{{"collapsed", stamp, time.Now()}, {"zoom", "old", time.Now()}, {"zoom", stamp, time.Now().Add(-time.Hour)}} {
+		board.DefaultReports().Put(board.Report{SessionID: "sess_tools", FrameID: key, Hidden: tc.reason, Stamp: tc.stamp, At: tc.at})
+		go func() {
+			time.Sleep(40 * time.Millisecond)
+			board.DefaultReports().Put(board.Report{SessionID: "sess_tools", FrameID: key, Stamp: stamp, Loaded: true, Title: "live"})
+		}()
+		out, err := call(t, InspectTool(), env, map[string]any{"wait_seconds": 2})
+		if err != nil || !strings.Contains(out, `title "live"`) {
+			t.Fatalf("%s: %q, %v", tc.reason, out, err)
+		}
+	}
+}
+
+func TestInspectFreshZoomDoesNotWait(t *testing.T) {
+	env, bundle := testEnv(t, "site/index.html")
+	if _, err := call(t, ShowTool(), env, map[string]any{"path": "site/index.html"}); err != nil {
+		t.Fatal(err)
+	}
+	b := current(t, env, bundle)
+	f := b.Frames[0]
+	key := board.NodeKey(b.File, f.ID)
+	defer board.DefaultReports().Forget("sess_tools", key)
+	board.DefaultReports().Put(board.Report{SessionID: "sess_tools", FrameID: key, Stamp: board.Stamp(f.Workspace, f.Root), Hidden: "zoom"})
+	start := time.Now()
+	out, err := call(t, InspectTool(), env, map[string]any{"wait_seconds": 2})
+	if err != nil || !strings.Contains(out, "zoom") || time.Since(start) > time.Second {
+		t.Fatalf("%q, %v", out, err)
+	}
+}
+
+func TestInspectCurrentLiveReportInsideCollapsedGroup(t *testing.T) {
+	env, _ := testEnv(t, "site/index.html")
+	env.CanvasProjectTrust = "allow"
+	doc := `{"nodes":[{"id":"g","type":"group","collapsed":true,"x":0,"y":0,"width":1000,"height":1000},{"id":"f","type":"file","file":"site/index.html","x":10,"y":10,"width":390,"height":844}],"edges":[]}`
+	if err := os.WriteFile(filepath.Join(env.CWD, "design.canvas"), []byte(doc), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(t, ShowTool(), env, map[string]any{"path": "design.canvas"}); err != nil {
+		t.Fatal(err)
+	}
+	b := current(t, env, env.SessionDir)
+	f := b.Frames[0]
+	key := board.NodeKey(b.File, f.ID)
+	defer board.DefaultReports().Forget("sess_tools", key)
+	board.DefaultReports().Put(board.Report{SessionID: "sess_tools", FrameID: key, Stamp: board.Stamp(f.Workspace, f.Root), Loaded: true, Title: "peek"})
+	out, err := call(t, InspectTool(), env, map[string]any{})
+	if err != nil || !strings.Contains(out, `title "peek"`) {
+		t.Fatalf("%q, %v", out, err)
+	}
+}
+
+func TestFrameInCollapsedGroupStrictBounds(t *testing.T) {
+	yes := true
+	group := board.Item{Type: "group", X: 0, Y: 0, Width: 100, Height: 100, Collapsed: &yes}
+	if !frameInCollapsedGroup(board.Frame{X: 1, Y: 1, Width: 98, Height: 98}, []board.Item{group}) {
+		t.Fatal("interior frame should be hidden")
+	}
+	if frameInCollapsedGroup(board.Frame{X: 0, Y: 1, Width: 98, Height: 98}, []board.Item{group}) {
+		t.Fatal("frame touching boundary should not be hidden")
+	}
+}
+
+func TestInspectHeldFrameWinsOverHidden(t *testing.T) {
+	env, _ := testEnv(t, "site/index.html")
+	doc := `{"nodes":[{"id":"g","type":"group","collapsed":true,"x":0,"y":0,"width":1000,"height":1000},{"id":"f","type":"file","file":"site/index.html","x":10,"y":10,"width":390,"height":844}],"edges":[]}`
+	if err := os.WriteFile(filepath.Join(env.CWD, "design.canvas"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(t, ShowTool(), env, map[string]any{"path": "design.canvas"}); err != nil {
+		t.Fatal(err)
+	}
+	key := board.NodeKey("design.canvas", "f")
+	defer board.DefaultReports().Forget("sess_tools", key)
+	board.DefaultReports().Put(board.Report{SessionID: "sess_tools", FrameID: key, Hidden: "zoom"})
+	out, err := call(t, InspectTool(), env, map[string]any{"wait_seconds": 2})
+	if err != nil || !strings.Contains(out, "waits for the person") || strings.Contains(out, "hidden") {
+		t.Fatalf("inspect: %q, %v", out, err)
+	}
+}
