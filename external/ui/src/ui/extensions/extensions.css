@@ -646,7 +646,11 @@
   border-radius: 8px;
   padding: 6px;
 }
+.pv-body {
+  overflow-x: auto;
+}
 .pv-draw {
+  min-width: 40ch;
   position: relative;
   font: 13px/1.6 monospace;
   white-space: pre;
@@ -654,6 +658,7 @@
 }
 .pv-body .pv-draw button,
 .pv-draw span {
+  font: inherit;
   position: absolute;
   padding: 0;
   min-height: 0;

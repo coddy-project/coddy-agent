@@ -740,9 +740,11 @@ var kvLocks sync.Map
 
 func (h *LocalHost) kv(request HostRequest) (json.RawMessage, error) {
 	var body struct {
-		Scope string          `json:"scope"`
-		Key   string          `json:"key"`
-		Value json.RawMessage `json:"value,omitempty"`
+		Scope     string          `json:"scope"`
+		Key       string          `json:"key"`
+		Versioned bool            `json:"versioned"`
+		IfMatch   *string         `json:"if_match"`
+		Value     json.RawMessage `json:"value,omitempty"`
 	}
 	if err := json.Unmarshal(request.Data, &body); err != nil || body.Key == "" || len(body.Key) > 256 {
 		return nil, errors.New("kv requires a nonempty key of at most 256 bytes")
@@ -800,8 +802,15 @@ func (h *LocalHost) kv(request HostRequest) (json.RawMessage, error) {
 		if len(value) == 0 {
 			value = json.RawMessage("null")
 		}
+		if body.Versioned {
+			return json.Marshal(map[string]any{"value": value, "version": fmt.Sprintf("%x", sha256.Sum256(values[body.Key]))})
+		}
 		return json.Marshal(map[string]any{"value": value})
 	case "kv.put":
+		// Compare under both locks, before replacing the scope file.
+		if body.IfMatch != nil && *body.IfMatch != fmt.Sprintf("%x", sha256.Sum256(values[body.Key])) {
+			return json.RawMessage(`{"ok":false,"conflict":true}`), nil
+		}
 		if len(body.Value) > 64<<10 || !json.Valid(body.Value) {
 			return nil, errors.New("kv value must be JSON of at most 64 KiB")
 		}

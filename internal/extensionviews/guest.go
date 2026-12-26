@@ -68,7 +68,10 @@ func (g *guest) load(ctx context.Context, pred bool) error {
 	if err = g.vm.SetInterruptBudget(ctx, 100); err != nil {
 		return err
 	}
-	return g.vm.Eval(ctx, bridge+"\n"+string(src)+"\n;"+init, true)
+	// Keep the package's top-level JS on its original startup budget.
+	setup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return g.vm.Eval(setup, bridge+"\n"+string(src)+"\n;"+init, true)
 }
 
 type reply struct {
@@ -94,7 +97,9 @@ func (g *guest) invoke(ctx context.Context, op string, p map[string]any) (reply,
 	var err error
 	if g.h.Kind == "js" {
 		if g.vm == nil {
-			loadCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			// Cold compilation of the QuickJS reactor can take several seconds
+			// under instrumentation. Guest callbacks keep their own short deadline.
+			loadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			err = g.load(loadCtx, pred)
 			cancel()
 			if err != nil {

@@ -224,6 +224,9 @@ export const messagesRu: Record<string, string> = {
   "extensions.viewDiscard": "Удалить запись",
   "extensions.viewStop": "Остановить запись",
   "extensions.viewInstall": "Установите {name} в расширениях",
+  "extensions.viewRetry": "Повторить",
+  "extensions.viewUnsent":
+    "Панель изменилась или ответ не подтверждён. Скопируйте текст перед закрытием.",
   "extensions.viewDismiss": "Скрыть",
   "extensions.install": "Установить ZIP",
   "extensions.refresh": "Обновить список",

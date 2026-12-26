@@ -211,6 +211,9 @@ export const messagesEn: Record<string, string> = {
   "extensions.viewDiscard": "Discard",
   "extensions.viewStop": "Stop recording",
   "extensions.viewInstall": "Install {name} in Extensions",
+  "extensions.viewRetry": "Retry",
+  "extensions.viewUnsent":
+    "Panel changed or reply unconfirmed. Copy your text before dismissing.",
   "extensions.viewDismiss": "Dismiss",
   "extensions.install": "Install ZIP",
   "extensions.refresh": "Refresh",

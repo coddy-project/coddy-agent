@@ -4,10 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 )
@@ -37,9 +41,9 @@ func probe(t *testing.T, home, action, target string) extensions.Entry {
 	for name, src := range map[string]string{
 		"manifest.json": `{
     "api":5,"id":"probe","name":"Probe","version":"1",
-    "permissions":["views.render","views.recommend","usage.read","workspace.read","changes.read"],
+    "permissions":["views.render","views.recommend","views.commands","usage.read","workspace.read","changes.read"],
     "views":{"entry":"probe.js","panels":[{
-      "id":"main","title":"Probe","placement":"right",
+      "id":"main","title":"Probe","command":"show","placement":"right",
       "events":["usage.changed","file.editApplied"],
       "renderer":{"kind":"js","handler":"main","uses":["usage.read","workspace.read","changes.read"]}
     }],"recommendations":[{
@@ -262,6 +266,155 @@ func TestCompiledExamplesEmbedded(t *testing.T) {
 	Publish(home, "session", "turn.ended", nil)
 	got := frames(t, h, &Input{Key: tree.Key, Revision: tree.Revision, Action: Action{ID: "select", RowKey: "folder/"}})
 	if got[0].View.Children[0].Children[0].Text != "/folder" || len(got) != 2 || got[1].Offer == nil {
+		t.Fatal(got)
+	}
+}
+
+func TestRecommendationRequiresCompleteTurnAndVisibleTarget(t *testing.T) {
+	home := t.TempDir()
+	e := probe(t, home, "run", "probe")
+	h := New(home, "s", home, "web")
+	defer h.Close()
+	h.CaptureSources([]string{"browser"})
+	frames(t, h, nil)
+	start := func() { Publish(home, "s", "turn.started", nil); Edit(home, "s", home, "chat.tsx", "a", "b") }
+	finish := func() []Frame { Publish(home, "s", "turn.ended", nil); return frames(t, h, nil) }
+	start()
+	frames(t, h, nil)
+	Publish(home, "s", "turn.started", nil)
+	for range 512 {
+		Publish(home, "s", "tool.started", nil)
+	}
+	if len(finish()) != 1 {
+		t.Fatal("old UI change triggered an offer")
+	}
+	start()
+	if len(finish()) != 2 {
+		t.Fatal("missing offer")
+	}
+	off := false
+	check(t, extensions.NewStore(home).SetViewPreference(e.ID, e.SHA256, "main", "web", &off))
+	if len(frames(t, h, nil)) != 0 {
+		t.Fatal("offer survived hiding its command")
+	}
+	start()
+	if len(finish()) != 0 {
+		t.Fatal("recommended a hidden command")
+	}
+}
+
+func TestCompiledExamplesNavigationAndOffers(t *testing.T) {
+	home, wd := t.TempDir(), t.TempDir()
+	for _, id := range []string{"filetree", "capture"} {
+		b, err := os.ReadFile(catalogZIP(t, id))
+		check(t, err)
+		install(t, home, b)
+	}
+	probe(t, home, "run", "filetree") // FileTree does not declare the command "show".
+	check(t, os.WriteFile(filepath.Join(wd, "empty.md"), nil, 0600))
+	check(t, os.Mkdir(filepath.Join(wd, "folder"), 0700))
+	h := New(home, "s", wd, "web")
+	defer h.Close()
+	h.CaptureSources([]string{"browser"})
+	tree := frames(t, h, nil)[0]
+	act := func(id, row string) {
+		t.Helper()
+		tree = frames(t, h, &Input{Key: tree.Key, Revision: tree.Revision, Action: Action{ID: id, RowKey: row}})[0]
+	}
+	act("select", "empty.md")
+	if tree.View.Children[2].Type != "code" {
+		t.Fatal("empty file did not open")
+	}
+	act("close", "")
+	check(t, os.Rename(filepath.Join(wd, "folder"), filepath.Join(wd, "other")))
+	act("select", "folder/")
+	if tree.Warning == "" || tree.View == nil {
+		t.Fatal("stale directory did not retain the current screen")
+	}
+	act("refresh", "")
+	if tree.Warning != "" || tree.View.Children[2].Children[1].Key != "other/" {
+		t.Fatal("refresh failed")
+	}
+	Publish(home, "s", "turn.started", nil)
+	Edit(home, "s", wd, "chat.tsx", "a", "b")
+	Publish(home, "s", "turn.ended", nil)
+	if f := frames(t, h, nil); len(f) != 3 || f[2].Key != "capture/record-demo" {
+		t.Fatal(f)
+	}
+	h.CaptureSources(nil)
+	if len(frames(t, h, nil)) != 2 {
+		t.Fatal("capture without a source")
+	}
+	h.CaptureSources([]string{"browser"})
+	Publish(home, "s", "turn.started", nil)
+	Edit(home, "s", wd, "chat.tsx", "a", "b")
+	Publish(home, "s", "turn.ended", nil)
+	if len(frames(t, h, nil)) != 2 {
+		t.Fatal("run targeted a missing command")
+	}
+}
+
+func TestCompiledExamplesTasks(t *testing.T) {
+	home := t.TempDir()
+	b, err := os.ReadFile(catalogZIP(t, "human-tasks"))
+	check(t, err)
+	entry := install(t, home, b)
+	rt, err := extensions.RuntimeForHome(home)
+	check(t, err)
+	local := &extensions.LocalHost{Home: home}
+	// Both guests read the same initial value before either can write.
+	var reads atomic.Int32
+	both := make(chan struct{})
+	// Compile outside the deadline that protects the two-reader barrier.
+	check(t, rt.PrepareView(t.Context(), entry))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	host := extensions.HostFunc(func(ctx context.Context, r extensions.HostRequest) (json.RawMessage, error) {
+		value, err := local.Call(ctx, r)
+		if r.Operation == "kv.get" {
+			if reads.Add(1) == 2 {
+				close(both)
+			}
+			select {
+			case <-both:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return value, err
+	})
+	call := func(tool, title string) string {
+		data, err := rt.InvokeSession(ctx, entry, "tool.call", extensions.SessionContext{ID: "s"}, map[string]any{"tool": "human_tasks_" + tool, "arguments": map[string]string{"title": title}}, host)
+		if err != nil {
+			return err.Error()
+		}
+		return string(data)
+	}
+	results := make(chan string, 2)
+	for _, title := range []string{"one", "two"} {
+		go func() { results <- call("assign", title) }()
+	}
+	for range 2 {
+		if result := <-results; !strings.Contains(result, "Open tasks:") {
+			t.Error(result)
+		}
+	}
+	list := call("list", "")
+	if !strings.Contains(list, "one") || !strings.Contains(list, "two") {
+		t.Fatal(list)
+	}
+	for _, title := range []string{"two", "three", "four", "five"} {
+		if got := call("assign", title); !strings.Contains(got, title) {
+			t.Fatal(got)
+		}
+	}
+	if got := call("assign", "six"); !strings.Contains(got, `"is_error":true`) {
+		t.Fatal(got)
+	}
+	if got := call("withdraw", "two"); strings.Contains(got, "two") || !strings.Contains(got, "five") {
+		t.Fatal(got)
+	}
+	if got := call("assign", "six"); !strings.Contains(got, "six") {
 		t.Fatal(got)
 	}
 }

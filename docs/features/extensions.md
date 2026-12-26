@@ -10,7 +10,11 @@ Start with [Your first JavaScript extension](../tutorials/first-extension.md) fo
 
 A package can provide a single view for the interactive console and Web UI. Use `views.surfaces` to allow `["web","cli"]` or one of them. A panel or recommendation can narrow that set and use `default_surfaces` to start on just one client. Operators can override the default per contribution in Settings or with `/extensions filetree/main web off`. Use `reset` to restore the manifest default. The preferences follow the installation.
 
-Run `coddy extensions validate ZIP` and `coddy extensions install ZIP`, review the digest and permissions, then use `coddy extensions enable ID SHA256`. In the console type `/extensions` to inspect visibility. The [seven example packages and API reference](https://github.com/coddy-project/coddy-extentions/blob/9955f093ed9aeec3a3b1ba8de8ac7087c57d8c42/api-v5/README.md) cover JavaScript controllers, WASM drawing and virtual rows, interactive tasks, edit history and card predicates.
+Run `coddy extensions validate ZIP` and `coddy extensions install ZIP`, review the digest and permissions, then use `coddy extensions enable ID SHA256`. In the console type `/extensions` to inspect visibility. The [seven example packages and API reference](https://github.com/coddy-project/coddy-extentions/blob/0352fb81145b30f0cd95e6ea9935afb91a2f494f/api-v5/README.md) cover JavaScript controllers, WASM drawing and virtual rows, interactive tasks, edit history and card predicates.
+
+When the console connects to a local `coddy serve`, the service runs its panels so they receive edits from the same session. With `--remote`, the console only receives turn, tool and usage updates. If a folder moves, refresh its parent. After a panel error, focus the panel and press Enter to retry or use Retry in the Web UI.
+
+For concurrent updates, send `versioned: true` with `kv.get`. Pass the returned `version` as `if_match` in `kv.put`. If another writer has changed the value, the host returns `{"ok":false,"conflict":true}` and leaves the stored value intact. Read it again before retrying.
 
 ## Install and enable
 
@@ -985,7 +989,7 @@ A package on API 1 or 2 that declares one of them is refused at installation, an
 
 ## Extensions API v4
 
-Set `"api": 4` for synchronous WASM hooks, editor execution and context attached to one submission. API 1 through 3 packages continue to work. If `api` exceeds 4, installation reports the requested API and the supported range. The web client also checks the API before loading styles, themes or JavaScript from a newer server. The UI SDK keeps `coddy.api` at `1`. Use `required_features` to check specific capabilities.
+Set `"api": 4` for synchronous WASM hooks, editor execution and context attached to one submission. API 1 through 3 packages continue to work. If `api` exceeds 5, installation reports the requested API and the supported range. The web client also checks the API before loading styles, themes or JavaScript from a newer server. The UI SDK keeps `coddy.api` at `1`. Use `required_features` to check specific capabilities.
 
 ### Workspace and submission context
 

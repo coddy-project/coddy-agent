@@ -46,6 +46,7 @@ type Frame = {
   revision: number;
   view?: VNode;
   error?: string;
+  warning?: string;
   offer?: Offer;
   command?: string;
 };
@@ -57,7 +58,21 @@ type Input = {
   y?: number;
   value?: string;
 };
-type Send = (action: Input) => void;
+type Send = (action: Input, done?: (ok: boolean) => void) => void;
+type Field = {
+  scope: string;
+  session: string;
+  label: string;
+  text: string;
+  pending?: boolean;
+  failed?: boolean;
+};
+type Fields = {
+  scope: string;
+  session: string;
+  values: Record<string, Field>;
+  save: (id: string, value?: Field) => void;
+};
 const json = { "Content-Type": "application/json" };
 
 export function ViewPreferences({ entry }: { entry: ExtensionEntry }) {
@@ -378,7 +393,9 @@ function ViewNode({
   send,
   rowKey = "",
   draft,
+  fields,
 }: {
+  fields: Fields;
   node: VNode;
   send: Send;
   rowKey?: string;
@@ -391,6 +408,7 @@ function ViewNode({
       send={send}
       rowKey={node.key ?? rowKey}
       draft={draft}
+      fields={fields}
     />
   ));
   switch (n.type) {
@@ -400,19 +418,23 @@ function ViewNode({
           {n.label}
         </button>
       );
-    case "input":
+    case "input": {
+      const id = JSON.stringify([fields.scope, rowKey, n.action]);
+      const field = fields.values[id];
       return (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            const input = e.currentTarget.elements.namedItem(
-              "answer",
-            ) as HTMLInputElement;
-            if (input.value.trim()) {
-              if (n.draft) draft("Reply (" + n.label + "): " + input.value);
-              send({ id: n.action!, rowKey, value: input.value });
-              input.value = "";
-            }
+            if (!field?.text.trim() || field.pending) return;
+            fields.save(id, { ...field, pending: true });
+            send({ id: n.action!, rowKey, value: field.text }, (ok) => {
+              if (ok && n.draft)
+                draft("Reply (" + n.label + "): " + field.text);
+              fields.save(
+                id,
+                ok ? undefined : { ...field, pending: false, failed: true },
+              );
+            });
           }}
         >
           <input
@@ -420,10 +442,28 @@ function ViewNode({
             name="answer"
             maxLength={1024}
             placeholder={n.label}
+            value={field?.text ?? ""}
+            disabled={field?.pending ?? false}
+            onChange={(e) =>
+              fields.save(
+                id,
+                e.target.value
+                  ? {
+                      scope: fields.scope,
+                      session: fields.session,
+                      label: n.label!,
+                      text: e.target.value,
+                    }
+                  : undefined,
+              )
+            }
           />
-          <button type="submit">↵</button>
+          <button type="submit" disabled={field?.pending ?? false}>
+            ↵
+          </button>
         </form>
       );
+    }
     case "sparkline":
       return (
         <span>
@@ -580,10 +620,26 @@ export function usePortableViews(
   const enabled = context?.entries?.some(
     (e) => e.api === 5 && e.enabled && e.views,
   );
-  const [state, set] = useState<{ session: string; frames: Frame[] } | null>(
-    null,
-  );
-  const dispatch = useRef<(frame: Frame, input: Input) => void>(() => {});
+  const [state, set] = useState<{
+    session: string;
+    token: string;
+    frames: Frame[];
+  } | null>(null);
+  const [values, setValues] = useState<Record<string, Field>>({});
+  const save: Fields["save"] = (id, value) =>
+    setValues((old) => {
+      const next = { ...old };
+      if (value) next[id] = value;
+      else delete next[id];
+      return next;
+    });
+  const latestDraft = useRef(draft);
+  useEffect(() => {
+    latestDraft.current = draft;
+  }, [draft]);
+  const dispatch = useRef<
+    (frame: Frame, input: Input, done?: (ok: boolean) => void) => void
+  >(() => {});
   const { t } = useT();
   useEffect(() => {
     set(null);
@@ -591,10 +647,15 @@ export function usePortableViews(
     let token = "",
       dead = false,
       running = false;
-    const queue: { frame: Frame; input: Input }[] = [];
+    const queue: {
+      frame: Frame;
+      input: Input;
+      done?: (ok: boolean) => void;
+    }[] = [];
+    let retryAfter = 0;
     const controller = new AbortController();
     const poll = async () => {
-      if (running || dead) return;
+      if (running || dead || Date.now() < retryAfter) return;
       running = true;
       const job = queue.shift();
       try {
@@ -618,11 +679,13 @@ export function usePortableViews(
           }),
         });
         const data = await response.json();
+        job?.done?.(!dead && data.accepted === true);
         if (!dead) {
           token = data.token;
           const frames: Frame[] = data.frames;
           set((old) =>
             old?.session === session &&
+            old.token === token &&
             old.frames.length === frames.length &&
             frames.every(
               (frame, i) =>
@@ -630,28 +693,32 @@ export function usePortableViews(
                 frame.revision === old.frames[i]?.revision,
             )
               ? old
-              : { session, frames },
+              : { session, token, frames },
           );
         }
-      } catch {
+      } catch (err) {
+        if (err instanceof Error && "status" in err && err.status === 503)
+          retryAfter = Date.now() + 5000;
         token = "";
-        queue.length = 0;
+        job?.done?.(false);
+        for (const item of queue.splice(0)) item.done?.(false);
         if (!dead) set(null);
       } finally {
         running = false;
         if (queue.length) void poll();
       }
     };
-    dispatch.current = (frame, input) => {
-      if (queue.length < 8) {
-        queue.push({ frame, input });
+    dispatch.current = (frame, input, done) => {
+      if (!dead && queue.length < 8) {
+        queue.push({ frame, input, ...(done ? { done } : {}) });
         void poll();
-      }
+      } else done?.(false);
     };
     void poll();
     const timer = window.setInterval(() => void poll(), 1000);
     return () => {
       dead = true;
+      for (const item of queue.splice(0)) item.done?.(false);
       controller.abort();
       window.clearInterval(timer);
       if (token)
@@ -662,13 +729,16 @@ export function usePortableViews(
         }).catch(() => {});
     };
   }, [session, enabled]);
-  if (!enabled || !state || state.session !== session) return [];
-  return state.frames.map((frame) => {
-    const send = (input: Input) => dispatch.current(frame, input);
+  if (!session) return [];
+  const frames = enabled && state?.session === session ? state.frames : [];
+  const scope = (frame: Frame) =>
+    JSON.stringify([session, state?.token, frame.key, frame.revision]);
+  const tabs: PortableTab[] = frames.map((frame) => {
+    const send: Send = (input, done) => dispatch.current(frame, input, done);
     const offer = frame.offer;
     const destination =
       offer &&
-      state.frames.find(
+      frames.find(
         (f) =>
           f.key.split("/")[0] === offer.action.target &&
           f.command === offer.action.command &&
@@ -683,9 +753,22 @@ export function usePortableViews(
       row,
       portable: (
         <div className="pv-body">
-          {frame.error && <span role="alert">{frame.error}</span>}
+          {frame.warning && <span role="alert">{frame.warning}</span>}
+          {frame.error && (
+            <div role="alert">
+              {frame.error}{" "}
+              <button type="button" onClick={() => send({ id: "$retry" })}>
+                {t("extensions.viewRetry")}
+              </button>
+            </div>
+          )}
           {frame.view && (
-            <ViewNode node={frame.view} send={send} draft={draft} />
+            <ViewNode
+              node={frame.view}
+              send={send}
+              draft={(message) => latestDraft.current(message)}
+              fields={{ session, scope: scope(frame), values, save }}
+            />
           )}
           {offer && (
             <div className="pv-card">
@@ -746,4 +829,26 @@ export function usePortableViews(
       ),
     };
   });
+  // Never bind a reply to a different task that reused the same action ID.
+  for (const [id, value] of Object.entries(values)) {
+    if (
+      value.session !== session ||
+      value.pending ||
+      (!value.failed && frames.some((f) => scope(f) === value.scope))
+    )
+      continue;
+    tabs.push({
+      row: { key: "unsent:" + id, title: value.label, slot: "composer.before" },
+      portable: (
+        <div className="pv-body" role="alert">
+          {t("extensions.viewUnsent")} {value.label}
+          <input readOnly aria-label={value.label} value={value.text} />
+          <button type="button" onClick={() => save(id)}>
+            {t("extensions.viewDismiss")}
+          </button>
+        </div>
+      ),
+    });
+  }
+  return tabs;
 }

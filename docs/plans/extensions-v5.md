@@ -1,6 +1,6 @@
 # Extensions API v5 for the console and Web UI
 
-**Status** Initial implementation on top of API 4 at `586762712`. See the [example packages and implementation notes](https://github.com/coddy-project/coddy-extentions/blob/9955f093ed9aeec3a3b1ba8de8ac7087c57d8c42/api-v5/README.md) for the current contract and [portable SDK types](https://github.com/coddy-project/coddy-extentions/blob/9955f093ed9aeec3a3b1ba8de8ac7087c57d8c42/api-v5/sdk.d.ts) for callback signatures. Sections 1–7 describe the full target. The following table distinguishes the running features from the remaining work.
+**Status** Initial implementation on top of API 4 at `586762712`. See the [example packages and implementation notes](https://github.com/coddy-project/coddy-extentions/blob/0352fb81145b30f0cd95e6ea9935afb91a2f494f/api-v5/README.md) for the current contract and [portable SDK types](https://github.com/coddy-project/coddy-extentions/blob/0352fb81145b30f0cd95e6ea9935afb91a2f494f/api-v5/sdk.d.ts) for callback signatures. Sections 1–7 describe the full target. The following table distinguishes the running features from the remaining work.
 
 | Area | Available | Remaining |
 | --- | --- | --- |

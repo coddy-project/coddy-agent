@@ -21,17 +21,18 @@ import (
 
 // Host belongs to one interactive client. Its owner serializes Step and Close.
 type Host struct {
-	key                feedKey
-	surface, cwd       string
-	f                  *feed
-	read               bool
-	mounts             map[string]*mount
-	sequence, revision uint64
-	changes, uiFiles   int
-	offer              *Frame
-	offerDigest        string
-	tested             map[string]time.Time
-	sources            []string
+	key                      feedKey
+	surface, cwd             string
+	f                        *feed
+	read                     bool
+	mounts                   map[string]*mount
+	sequence, revision, turn uint64
+	incomplete               bool
+	changes, uiFiles         int
+	offer                    *Frame
+	offerDigest              string
+	tested                   map[string]time.Time
+	sources                  []string
 }
 type mount struct {
 	g                    guest
@@ -101,15 +102,22 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	if err != nil {
 		return nil, err
 	}
+	if in != nil {
+		in.Handled = false
+	}
 	events := h.f.since(h.sequence)
 	for _, e := range events {
-		h.sequence = e.Sequence
-		switch e.Type {
-		case "turn.started":
-			h.changes = 0
-			h.uiFiles = 0
+		if e.Turn != h.turn || e.Type == "turn.started" {
+			h.turn = e.Turn
+			h.changes, h.uiFiles = 0, 0
 			h.offer = nil
-		case "file.editApplied":
+			h.incomplete = e.Type != "turn.started"
+		}
+		if e.Sequence != h.sequence+1 && e.Type != "turn.started" {
+			h.incomplete = true
+		}
+		h.sequence = e.Sequence
+		if e.Type == "file.editApplied" {
 			h.changes++
 			switch strings.ToLower(filepath.Ext(e.path)) {
 			case ".tsx", ".html", ".css", ".scss", ".vue", ".jsx", ".svelte":
@@ -119,6 +127,7 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	}
 	if in != nil && h.offer != nil && in.Key == h.offer.Key && in.Revision == h.offer.Revision && in.ID == "dismiss" {
 		h.offer = nil
+		in.Handled = true
 	}
 	frames := []Frame{}
 	visible := map[string]bool{}
@@ -134,7 +143,11 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 			key := entry.ID + "/" + p.ID
 			visible[key] = true
 			m := h.mounts[key]
-			if m != nil && m.g.entry.SHA256 != entry.SHA256 {
+			retry := m != nil && m.frame.Error != "" && in != nil && in.Key == key && in.Revision == m.frame.Revision && in.ID == "$retry"
+			if retry {
+				in.Handled = true
+			}
+			if m != nil && (m.g.entry.SHA256 != entry.SHA256 || retry) {
 				m.g.close()
 				m = nil
 			}
@@ -148,7 +161,7 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 				w = min(width/3, 48)
 			}
 			if m.frame.Error == "" {
-				if err := m.update(ctx, h, w, height, events, in); err != nil {
+				if err := m.update(ctx, h, w, height, w != width, events, in); err != nil {
 					m.g.close()
 					m.frame.View = nil
 					m.actions = nil
@@ -161,27 +174,34 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 			}
 			frames = append(frames, m.frame)
 		}
+	}
+	// Validate commands against the final mounted frames, including panels
+	// owned by packages that sort after the recommendation's owner.
+	completed := slices.ContainsFunc(events, func(e Event) bool { return e.Type == "turn.completed" && e.Turn == h.turn })
+	keep := false
+	for _, entry := range entries {
+		if !entry.Enabled || entry.Views == nil || !compatible(entry) {
+			continue
+		}
 		for _, r := range entry.Views.Recommendations {
 			if !prefs.Visible(entry.ID, r.ViewTarget, h.surface) || !supported(r.Required) {
 				continue
 			}
 			key := entry.ID + "/" + r.ID
-			visible[key] = true
-			if h.offer != nil && h.offer.Key == key && h.offerDigest != entry.SHA256 {
-				h.offer = nil
-			}
-			if h.offer != nil || time.Since(h.tested[key]) < time.Duration(r.Cooldown)*time.Second {
+			if h.offer != nil {
+				if h.offer.Key == key && h.offerDigest == entry.SHA256 && h.actionAvailable(r, frames, entries, prefs, true) {
+					keep = true
+				}
 				continue
 			}
-			if len(events) > 0 && slices.ContainsFunc(events, func(e Event) bool { return e.Type == "turn.completed" && e.Turn == events[len(events)-1].Turn }) {
-				if h.recommend(ctx, entry, r, entries) {
-					if store.CheckEnabled(entry.ID, entry.SHA256) != nil {
-						continue
-					}
-					h.offerDigest = entry.SHA256
-					h.tested[key] = time.Now()
-					h.offer = &Frame{Key: key, Title: r.Title, Placement: "afterTurn", Revision: h.next(), Offer: &r}
-				}
+			if !completed || h.incomplete && slices.Contains(entry.Permissions, "changes.read") || time.Since(h.tested[key]) < time.Duration(r.Cooldown)*time.Second {
+				continue
+			}
+			if h.actionAvailable(r, frames, entries, prefs, false) && h.recommend(ctx, entry, r, entries) && store.CheckEnabled(entry.ID, entry.SHA256) == nil {
+				h.offerDigest = entry.SHA256
+				h.tested[key] = time.Now()
+				h.offer = &Frame{Key: key, Title: r.Title, Placement: "afterTurn", Revision: h.next(), Offer: &r}
+				keep = true
 			}
 		}
 	}
@@ -193,7 +213,7 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	}
 	h.setReader(reader)
 	if h.offer != nil {
-		if visible[h.offer.Key] {
+		if keep {
 			frames = append(frames, *h.offer)
 		} else {
 			h.offer = nil
@@ -260,6 +280,35 @@ func safeText(s string, limit int) string {
 	}, s)
 	return string([]rune(s)[:min(limit, utf8.RuneCountInString(s))])
 }
+func (h *Host) actionAvailable(r extensions.Recommendation, frames []Frame, entries []extensions.Entry, prefs extensions.ViewPreferences, pending bool) bool {
+	a := r.Action
+	capture := a.Target == "capture" && a.Command == "record"
+	if capture && (h.surface != "web" || !slices.Contains(h.sources, "browser")) {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.ID != a.Target {
+			continue
+		}
+		if !entry.Enabled {
+			// An install card must survive the disabled, awaiting-approval phase.
+			return pending && a.Type == "installAndRun"
+		}
+		if entry.Views == nil || !compatible(entry) {
+			return false
+		}
+		if capture {
+			return slices.ContainsFunc(entry.Views.Recommendations, func(t extensions.Recommendation) bool {
+				return t.ID == "record-demo" && t.Action.Type == "run" && t.Action.Target == entry.ID && t.Action.Command == "record" && supported(t.Required) && prefs.Visible(entry.ID, t.ViewTarget, h.surface)
+			})
+		}
+		return slices.ContainsFunc(frames, func(f Frame) bool {
+			return strings.HasPrefix(f.Key, entry.ID+"/") && f.Command == a.Command && f.Error == "" && f.View != nil
+		})
+	}
+	return a.Type == "installAndRun"
+}
+
 func (h *Host) recommend(ctx context.Context, e extensions.Entry, r extensions.Recommendation, entries []extensions.Entry) bool {
 	if r.When.Outcome != "" && r.When.Outcome != "completed" {
 		return false
@@ -294,7 +343,7 @@ func (h *Host) recommend(ctx context.Context, e extensions.Entry, r extensions.R
 func (m *mount) canReadEdits() bool {
 	return slices.Contains(m.panel.Events, "file.editApplied") && slices.Contains(m.g.h.Uses, "workspace.read") && slices.Contains(m.g.h.Uses, "changes.read")
 }
-func (m *mount) update(ctx context.Context, h *Host, w, height int, events []Event, in *Input) error {
+func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool, events []Event, in *Input) error {
 	g := &m.g
 	first := m.frame.View == nil
 	dirty := first || w != m.width || height != m.height
@@ -320,19 +369,29 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, events []Eve
 		dirty = true
 		if in.ID == "$scroll" {
 			m.start = min(max(0, in.Start), 10000000)
+			in.Handled = true
 		} else if target := m.actions[in.Action]; target != nil && len(in.Value) <= 4096 && clean(in.Value) {
 			p := b.payload(target)
 			p["input"] = in
+			previous := target.state
 			result, err := target.invoke(ctx, "view.input", p)
 			if err != nil {
 				return err
 			}
+			in.Handled = true
+			m.frame.Warning = ""
 			canBrowse := slices.Contains(target.h.Uses, "workspace.read") && slices.Contains(g.h.Uses, "workspace.read") && h.cwd != ""
 			if result.Directory != nil && canBrowse {
-				m.dir = *result.Directory
-				m.start = 0
-				m.files = nil
-				m.preview = ""
+				files, err := directory(h.cwd, *result.Directory)
+				if err != nil {
+					target.state = previous
+					m.frame.Warning = safeText(err.Error(), 180)
+				} else {
+					m.dir = *result.Directory
+					m.start = 0
+					m.files = files
+					m.preview = ""
+				}
 			} else if result.Preview && canBrowse && slices.Contains(m.files, in.RowKey) {
 				m.preview = previewFile(h.cwd, m.dir, in.RowKey)
 			}
@@ -379,6 +438,17 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, events []Eve
 	}
 	if result.View == nil {
 		return fmt.Errorf("%s returned no view", g.h.Handler)
+	}
+	b.root = result.View
+	b.lineLimit = InlineLines
+	if sidebar {
+		b.lineLimit = SidebarLines
+	}
+	if m.panel.Command != "" && m.panel.Placement != "abovePrompt" {
+		b.lineLimit--
+	}
+	if m.frame.Warning != "" {
+		b.lineLimit--
 	}
 	if err = b.walk(result.View, 0, "", g); err != nil {
 		return err

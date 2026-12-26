@@ -48,6 +48,7 @@ function Screen() {
   return (
     <>
       {slots.region("workspace.left")}
+      {slots.region("composer.before")}
       {slots.region("chat.after")}
     </>
   );
@@ -240,4 +241,65 @@ test("a recommendation installs only the selected ZIP and requires digest approv
       }),
     ),
   );
+});
+
+test("a stale reply stays available without binding to the next task", async () => {
+  let revision = 1;
+  request.mockImplementation(async (_path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (body.input) revision++;
+    return Response.json({
+      token: "lease",
+      accepted: false,
+      frames: [
+        {
+          key: "tasks/main",
+          title: "Tasks",
+          placement: "left",
+          revision,
+          view: { type: "input", action: "reply", label: "Task " + revision },
+        },
+      ],
+    });
+  });
+  render(<Screen />);
+  const input = await screen.findByLabelText("Task 1");
+  fireEvent.change(input, { target: { value: "manual reply" } });
+  fireEvent.submit(input.closest("form")!);
+  expect(
+    ((await screen.findByLabelText("Task 2")) as HTMLInputElement).value,
+  ).toBe("");
+  expect(
+    (screen.getByDisplayValue("manual reply") as HTMLInputElement).readOnly,
+  ).toBe(true);
+});
+
+test("clears a reply only after the server confirms the action", async () => {
+  let accept: (r: Response) => void = () => {};
+  const lease = {
+    token: "lease",
+    frames: [
+      {
+        key: "tasks/main",
+        title: "Tasks",
+        placement: "left",
+        revision: 1,
+        view: { type: "input", action: "reply", label: "Answer" },
+      },
+    ],
+  };
+  request.mockImplementation(async (_path: string, init: RequestInit) => {
+    if (JSON.parse(String(init.body)).input)
+      return new Promise<Response>((resolve) => {
+        accept = resolve;
+      });
+    return Response.json(lease);
+  });
+  render(<Screen />);
+  const input = (await screen.findByLabelText("Answer")) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "pending" } });
+  fireEvent.submit(input.closest("form")!);
+  expect(input.value).toBe("pending");
+  accept(Response.json({ ...lease, accepted: true }));
+  await waitFor(() => expect(input.value).toBe(""));
 });

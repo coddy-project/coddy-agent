@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
@@ -20,7 +21,42 @@ type panelJob struct {
 	reload        bool
 }
 
+type panelHost interface {
+	Step(context.Context, int, int, *views.Input) ([]views.Frame, error)
+	Close()
+}
+
+type panelService interface {
+	PortableViews(context.Context, string, string, int, int, *views.Input, bool) ([]views.Frame, string, error)
+}
+
+type attachedPanels struct {
+	service        panelService
+	session, token string
+}
+
+func (p *attachedPanels) Step(ctx context.Context, w, height int, in *views.Input) ([]views.Frame, error) {
+	frames, token, err := p.service.PortableViews(ctx, p.session, p.token, w, height, in, false)
+	if err != nil {
+		p.Close()
+	} else {
+		p.token = token
+	}
+	return frames, err
+}
+
+func (p *attachedPanels) Close() {
+	if p.token == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _, _ = p.service.PortableViews(ctx, p.session, p.token, 0, 0, nil, true)
+	p.token = ""
+}
+
 type consolePanels struct {
+	unsent   map[string][]string
 	frames   []views.Frame
 	active   string
 	selected int
@@ -39,9 +75,11 @@ func (a *App) startPanels(ctx context.Context) {
 	a.panelCancel = func() { cancel(); <-done }
 	jobs := make(chan panelJob, 16)
 	a.panels.jobs = jobs
+	service, _ := a.mgr.(panelService)
+	attached := a.attachedLocal && service != nil
 	go func() {
 		defer close(done)
-		var h *views.Host
+		var h panelHost
 		defer func() {
 			if h != nil {
 				h.Close()
@@ -61,7 +99,11 @@ func (a *App) startPanels(ctx context.Context) {
 					if h != nil {
 						h.Close()
 					}
-					h = views.New(home, j.session, j.cwd, "cli")
+					if attached {
+						h = &attachedPanels{service: service, session: j.session}
+					} else {
+						h = views.New(home, j.session, j.cwd, "cli")
+					}
 					previous = nil
 				}
 				prev = j
@@ -70,7 +112,8 @@ func (a *App) startPanels(ctx context.Context) {
 				if err != nil {
 					problem = tui.StripTerminalSequences(err.Error())
 				}
-				if lastErr == problem && slices.EqualFunc(frames, previous, func(l, r views.Frame) bool { return l.Key == r.Key && l.Revision == r.Revision }) {
+				recoverText := j.input != nil && !j.input.Drafted && j.input.Value != "" && !j.input.Handled
+				if !recoverText && lastErr == problem && slices.EqualFunc(frames, previous, func(l, r views.Frame) bool { return l.Key == r.Key && l.Revision == r.Revision }) {
 					continue
 				}
 				previous = frames
@@ -81,6 +124,9 @@ func (a *App) startPanels(ctx context.Context) {
 				case <-a.closed:
 					return
 				case a.updatesCh <- updateMsg{update: uiCall(func() {
+					if recoverText {
+						a.recoverPanelInput(j.session, j.input.Value)
+					}
 					if j.session != a.sessionID {
 						return
 					}
@@ -108,15 +154,42 @@ func (a *App) startPanels(ctx context.Context) {
 
 // Only forward remote telemetry already delivered to this console.
 func (a *App) remoteViewEvent(kind string, data map[string]any) {
-	if a.panels.jobs != nil && a.serviceBacked() {
+	if a.panels.jobs != nil && a.remoteURL != "" {
 		views.Publish(a.config().Paths.Home, a.sessionID, kind, data)
 	}
+}
+
+// Keep failed replies separate from the conversation. A form may have no
+// permission to put text in the composer, and its action may now mean something else.
+func (a *App) recoverPanelInput(session, text string) {
+	if a.panels.unsent == nil {
+		a.panels.unsent = make(map[string][]string)
+	}
+	a.panels.unsent[session] = append(a.panels.unsent[session], text)
+	a.showPanelRecovery()
+}
+
+func (a *App) showPanelRecovery() {
+	queue := a.panels.unsent[a.sessionID]
+	if len(queue) == 0 || a.modal != nil {
+		return
+	}
+	text := queue[0]
+	if len(queue) == 1 {
+		delete(a.panels.unsent, a.sessionID)
+	} else {
+		a.panels.unsent[a.sessionID] = queue[1:]
+	}
+	modal := newValuePromptModal(a.theme, "Unconfirmed panel reply", "The panel changed or did not confirm the action. Copy your text before closing.", text, a.screen.RequestRender)
+	modal.OnDone = func(string, bool) { a.closeModal() }
+	a.openModal(modal)
 }
 
 func (a *App) pollPanels(input *views.Input, reload bool) {
 	if a.panels.jobs == nil || a.sessionID == "" {
 		return
 	}
+	a.showPanelRecovery()
 	cwd := a.headerCWD
 	if a.remoteURL != "" {
 		cwd = ""
@@ -130,7 +203,11 @@ func (a *App) pollPanels(input *views.Input, reload bool) {
 	case a.panels.jobs <- job:
 	default:
 		if input != nil {
-			a.appendStatus(roleWarning, "Extension busy")
+			if input.Value != "" && !input.Drafted {
+				a.recoverPanelInput(a.sessionID, input.Value)
+			} else {
+				a.appendStatus(roleWarning, "Extension busy")
+			}
 		}
 	}
 }
@@ -266,18 +343,18 @@ func controls(n *views.Node, row string, out *[]viewControl) {
 		controls(&n.Children[i], row, out)
 	}
 }
-func listStart(n *views.Node) int {
+func listWindow(n *views.Node) (int, int) {
 	if n != nil {
 		if n.Type == "list" {
-			return n.Start
+			return n.Start, len(n.Children)
 		}
 		for i := range n.Children {
-			if s := listStart(&n.Children[i]); s >= 0 {
-				return s
+			if start, size := listWindow(&n.Children[i]); size > 0 {
+				return start, size
 			}
 		}
 	}
-	return -1
+	return 0, 0
 }
 func (a *App) panelKey(key string) bool {
 	p := &a.panels
@@ -296,13 +373,9 @@ func (a *App) panelKey(key string) bool {
 	case "shift+tab", "up", "left":
 		p.selected = (p.selected + max(1, len(choices)) - 1) % max(1, len(choices))
 	case "pgdown", "pagedown", "pgup", "pageup":
-		start := listStart(f.View)
-		if start < 0 {
+		start, delta := listWindow(f.View)
+		if delta == 0 {
 			return true
-		}
-		delta := min(16, max(2, a.term.Rows()-12))
-		if a.term.Columns() < 100 {
-			delta = min(delta, 8)
 		}
 		if strings.HasSuffix(key, "up") {
 			delta = -delta
@@ -311,6 +384,11 @@ func (a *App) panelKey(key string) bool {
 		in.Start = max(0, start+delta)
 		a.pollPanels(in, false)
 	case "enter":
+		if f.Error != "" {
+			in.ID = "$retry"
+			a.pollPanels(in, false)
+			return true
+		}
 		if p.selected >= len(choices) {
 			return true
 		}
@@ -321,18 +399,20 @@ func (a *App) panelKey(key string) bool {
 			modal := newValuePromptModal(a.theme, f.Title, c.prompt, "", a.screen.RequestRender)
 			modal.OnDone = func(text string, ok bool) {
 				a.closeModal()
-				if !ok || session != a.sessionID || strings.TrimSpace(text) == "" {
+				if !ok || strings.TrimSpace(text) == "" {
 					return
 				}
-				if frame := p.current(); frame == nil || frame.Revision != f.Revision || frame.Key != f.Key {
+				if frame := p.current(); session != a.sessionID || frame == nil || frame.Revision != f.Revision || frame.Key != f.Key {
+					a.recoverPanelInput(session, text)
 					return
 				}
 				in.Action = c.action
 				in.Value = text
-				a.pollPanels(in, false)
 				if c.draft {
 					a.editor.InsertPaste("Reply (" + f.Title + ") " + c.prompt + ": " + text)
+					in.Drafted = true
 				}
+				a.pollPanels(in, false)
 			}
 			a.openModal(modal)
 			return true
@@ -402,7 +482,7 @@ func nodeLines(n views.Node, width int, selected int, index *int) []string {
 }
 func (p *consolePanels) lines(f views.Frame, width int) []string {
 	if f.Error != "" {
-		return []string{tui.TruncateToWidth(f.Title+" · "+f.Error, width, "…")}
+		return []string{tui.TruncateToWidth("Enter: retry · "+f.Title+" · "+f.Error, width, "…")}
 	}
 	if f.Offer != nil {
 		action := f.Offer.Action
@@ -422,6 +502,9 @@ func (p *consolePanels) lines(f views.Frame, width int) []string {
 		selected = p.selected
 	}
 	lines := nodeLines(*f.View, width, selected, &index)
+	if f.Warning != "" {
+		lines = append([]string{f.Warning}, lines...)
+	}
 	if f.Command != "" && f.Placement != "abovePrompt" {
 		title := "/" + f.Command + " · " + f.Title
 		if selected >= 0 {
@@ -490,7 +573,7 @@ func (c *panelArea) Render(width int) []string {
 			side = &p.frames[i]
 			continue
 		}
-		lines = append(lines, fitPanel(p.lines(f, width), 12)...)
+		lines = append(lines, fitPanel(p.lines(f, width), views.InlineLines)...)
 	}
 	if c.chat == nil {
 		return lines
@@ -502,7 +585,7 @@ func (c *panelArea) Render(width int) []string {
 	cw := width - sw - 3
 	chat := c.chat.Render(cw)
 	sidebar := p.lines(*side, sw)
-	sidebar = fitPanel(sidebar, 20)
+	sidebar = fitPanel(sidebar, views.SidebarLines)
 	count := max(len(chat), len(sidebar))
 	out := make([]string, count)
 	for i := range count {

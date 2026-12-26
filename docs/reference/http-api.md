@@ -30,7 +30,10 @@ The [JavaScript extensions guide](../features/extensions.md) describes package c
 | Method and route | Behavior |
 | --- | --- |
 | `GET /coddy/extensions` | `{items: [...]}` with manifests (including `permissions`, `required_features`, `engines.coddy` and `ui.compat_styles`), enabled state, package `sha256` and `entry_sha256`. |
-| `POST /coddy/extensions` | Raw `application/zip` body, at most 32 MiB. Returns the disabled entry with `201`; `400` invalid package, `409` existing id, `413` oversized body. |
+| `POST /coddy/extensions` | Raw `application/zip` body, at most 32 MiB. Returns the disabled entry with `201`; `400` invalid package, `409` existing id, `413` oversized body. With `?expected_id=ID` the server checks the ID and requires an API 5 package with views before writing anything. A mismatch returns `400`. |
+| `POST /coddy/extensions/views` | Open with `{session,width,height,browser}`. Reuse the returned `token` for the same client and session. Optional `input` names the frame `key`, `revision` and action `id`. The response includes `frames` and `accepted` for that action. Send `close:true` with the token to release the client (`204`). An expired token returns `409`. When all slots are in use, `503` includes `Retry-After`. |
+| `GET /coddy/extensions/views/preferences` | Returns visibility overrides keyed by `id/contribution/surface`. |
+| `PUT /coddy/extensions/views/preferences` | Send `{id,sha256,contribution,surface,visible}` for an enabled package. Use `cli` or `web` and a boolean, or `null` to restore the default. Returns `204` on success or `409` for an unavailable target. |
 | `PUT /coddy/extensions/{id}` | JSON `{sha256, enabled, accept_risk}`. Enabling requires `accept_risk: true`; `409` if the package digest changed. Returns the current entry. |
 | `DELETE /coddy/extensions/{id}` | Removes the package, `204`. Reload affected browsers to revoke code already executed. |
 | `GET /coddy/extensions/{id}/assets/{file}?sha256=...` | Bytes from the exact enabled bundle, fetched as attachments with `no-store` and a sandbox CSP; `409` for a disabled or changed bundle. The browser SDK exposes this as `assets.text()` and `assets.bytes()`; the latter feeds `WebAssembly.instantiate` directly. |

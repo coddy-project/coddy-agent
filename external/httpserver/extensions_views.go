@@ -16,11 +16,11 @@ import (
 )
 
 type viewClient struct {
-	mu                 sync.Mutex
-	host               *extensionviews.Host
-	session, home, cwd string
-	auth               [32]byte
-	expires            *time.Timer
+	mu                          sync.Mutex
+	host                        *extensionviews.Host
+	session, home, cwd, surface string
+	auth                        [32]byte
+	expires                     *time.Timer
 }
 
 // A lease belongs to one browser tab. Each refresh drains that session's
@@ -55,6 +55,10 @@ func (s *Server) registerViewRoutes() {
 			http.Error(w, errorJSON("invalid view request"), http.StatusBadRequest)
 			return
 		}
+		surface := "web"
+		if _, ok := r.Context().Value(localConsoleCWDKey{}).(string); ok {
+			surface = "cli"
+		}
 		home := s.activeCfg().Paths.Home
 		auth := sha256.Sum256([]byte(r.Header.Get("Authorization") + "\x00" + r.Header.Get("Cookie")))
 		token := req.Token
@@ -70,14 +74,21 @@ func (s *Server) registerViewRoutes() {
 		cwd := state.GetCWD()
 		mu.Lock()
 		c := clients[token]
-		if token == "" && !req.Close && req.Input == nil && len(clients) < 32 {
+		opening := token == "" && !req.Close && req.Input == nil
+		if opening {
+			if len(clients) >= 32 {
+				mu.Unlock()
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, errorJSON("view capacity reached"), http.StatusServiceUnavailable)
+				return
+			}
 			token = rand.Text()
-			c = &viewClient{host: extensionviews.New(home, req.Session, cwd, "web"), auth: auth, session: req.Session, home: home, cwd: cwd}
+			c = &viewClient{host: extensionviews.New(home, req.Session, cwd, surface), surface: surface, auth: auth, session: req.Session, home: home, cwd: cwd}
 			clients[token] = c
 			c.expires = time.AfterFunc(90*time.Second, func() { drop(token, c) })
 		}
 		mu.Unlock()
-		if c == nil || c.auth != auth || c.home != home || c.session != req.Session || c.cwd != cwd {
+		if c == nil || c.auth != auth || c.home != home || c.session != req.Session || c.cwd != cwd || c.surface != surface {
 			http.Error(w, errorJSON("view expired"), http.StatusConflict)
 			return
 		}
@@ -87,11 +98,23 @@ func (s *Server) registerViewRoutes() {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		published := false
+		if opening {
+			defer func() {
+				if !published || r.Context().Err() != nil {
+					c.expires.Stop()
+					drop(token, c)
+				}
+			}()
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.expires.Reset(90 * time.Second)
+		if r.Context().Err() != nil {
+			return
+		}
 		sources := []string{}
-		if req.Browser {
+		if req.Browser && surface == "web" {
 			sources = append(sources, "browser")
 		}
 		c.host.CaptureSources(sources)
@@ -101,7 +124,11 @@ func (s *Server) registerViewRoutes() {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"token": token, "frames": frames})
+		if r.Context().Err() != nil {
+			return
+		}
+		err = json.NewEncoder(w).Encode(map[string]any{"token": token, "frames": frames, "accepted": req.Input != nil && req.Input.Handled})
+		published = err == nil
 	})
 	s.mux.HandleFunc("GET /coddy/extensions/views/preferences", func(w http.ResponseWriter, r *http.Request) {
 		prefs, err := extensions.NewStore(s.activeCfg().Paths.Home).ViewPreferences()

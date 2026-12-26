@@ -300,3 +300,38 @@ func TestWorkspaceWriteEventsCarryMetadataOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionKVConditionalWrite(t *testing.T) {
+	host := &LocalHost{Home: t.TempDir()}
+	call := func(op string, args map[string]any) map[string]any {
+		t.Helper()
+		args["scope"] = "session"
+		args["key"] = "view"
+		data, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := host.Call(t.Context(), HostRequest{SessionID: "s", Extension: "demo", Operation: op, Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err = json.Unmarshal(raw, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	version := call("kv.get", map[string]any{"versioned": true})["version"]
+	if version == nil {
+		t.Fatal("missing initial version")
+	}
+	if call("kv.put", map[string]any{"value": "first", "if_match": version})["ok"] != true {
+		t.Fatal("initial write")
+	}
+	if call("kv.put", map[string]any{"value": "second", "if_match": version})["conflict"] != true {
+		t.Fatal("stale write accepted")
+	}
+	if value := call("kv.get", map[string]any{}); value["value"] != "first" || len(value) != 1 {
+		t.Fatal(value)
+	}
+}

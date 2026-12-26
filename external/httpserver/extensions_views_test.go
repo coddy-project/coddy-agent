@@ -5,7 +5,11 @@ package httpserver
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
+	"log/slog"
 	"net/http/httptest"
 	"testing"
 
@@ -23,8 +27,8 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	for name, src := range map[string]string{
-		"manifest.json": `{"api":5,"id":"test-view","name":"test","version":"1","permissions":["views.render"],"views":{"entry":"test.js","panels":[{"id":"demo","title":"Demo","placement":"right","renderer":{"kind":"js","handler":"demo"}}]}}`,
-		"test.js":       `export function activate({views,ui}){views.register("demo",()=>({render(){return ui.Text("OK")}}))}`,
+		"manifest.json": `{"api":5,"id":"test-view","name":"test","version":"1","permissions":["views.render","changes.read","workspace.read"],"views":{"entry":"test.js","panels":[{"id":"demo","title":"Demo","placement":"right","events":["file.editApplied"],"renderer":{"kind":"js","handler":"demo","uses":["changes.read","workspace.read"]}}]}}`,
+		"test.js":       `export function activate({views,ui}){views.register("demo",()=>{let text="OK";return {onEvent(e){text=e.data.patch},render(){return ui.Text(text)}}})}`,
 	} {
 		f, e := z.Create(name)
 		if e != nil {
@@ -87,4 +91,94 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 	body["close"] = true
 	request("POST", "", "", body, 204)
 	request("POST", "", "", body, 409)
+
+	// The local service runs the console's views against its own event feed.
+	cwd := mgr.SessionByID(res.SessionID).GetCWD()
+	ipc, cleanup, err := LocalHandler(t.Context(), Options{Cfg: s.activeCfg(), Mgr: mgr, Log: slog.Default(), DefaultCWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	delete(body, "token")
+	delete(body, "close")
+	poll := func() {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", "/coddy/extensions/views", bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(localipc.ConsoleCWDHeader, base64.RawURLEncoding.EncodeToString([]byte(cwd)))
+		w := httptest.NewRecorder()
+		ipc.ServeHTTP(w, req)
+		if w.Code == 204 && body["close"] == true {
+			return
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || len(result.Frames) != 1 || result.Frames[0].View == nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		body["token"] = result.Token
+	}
+	poll()
+	extensionviews.Edit(s.activeCfg().Paths.Home, res.SessionID, cwd, "a.tsx", "a", "b")
+	poll()
+	if got := result.Frames[0].View.Text; got != "- a\n+ b\n" {
+		t.Fatal(got)
+	}
+	body["close"] = true
+	poll()
+}
+
+type interruptedViewWriter struct {
+	*httptest.ResponseRecorder
+	cancel context.CancelFunc
+}
+
+func (w interruptedViewWriter) Write([]byte) (int, error) {
+	w.cancel()
+	return 0, context.Canceled
+}
+
+func TestViewLeaseCapacity(t *testing.T) {
+	mgr, s, _ := testHTTPServerPersist(t)
+	res, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(token string, interrupt bool) *httptest.ResponseRecorder {
+		t.Helper()
+		data, _ := json.Marshal(map[string]any{"session": res.SessionID, "token": token, "close": token != ""})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		req := httptest.NewRequestWithContext(ctx, "POST", "/coddy/extensions/views", bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		if interrupt {
+			s.mux.ServeHTTP(interruptedViewWriter{w, cancel}, req)
+		} else {
+			s.mux.ServeHTTP(w, req)
+		}
+		return w
+	}
+	for range 33 {
+		post("", true)
+	}
+	var leases []string
+	for range 32 {
+		w := post("", false)
+		var lease struct{ Token string }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &lease) != nil || lease.Token == "" {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		leases = append(leases, lease.Token)
+	}
+	if w := post("", false); w.Code != 503 || w.Header().Get("Retry-After") == "" {
+		t.Fatal(w.Code)
+	}
+	for _, token := range leases {
+		if w := post(token, false); w.Code != 204 {
+			t.Fatal(w.Code)
+		}
+	}
 }

@@ -49,6 +49,8 @@ type Action struct {
 	RowKey string `json:"rowKey,omitempty"`
 }
 type Input struct {
+	Drafted  bool   `json:"-"`
+	Handled  bool   `json:"-"`
 	Key      string `json:"key"`
 	Revision uint64 `json:"revision"`
 	Action
@@ -58,6 +60,7 @@ type Input struct {
 	Start int    `json:"start,omitempty"`
 }
 type Frame struct {
+	Warning   string                     `json:"warning,omitempty"`
 	Key       string                     `json:"key"`
 	Title     string                     `json:"title"`
 	Placement string                     `json:"placement"`
@@ -75,7 +78,34 @@ func name(s string) bool { return s != "" && len(s) <= 256 && clean(s) && !strin
 
 var errTree = errors.New("invalid or oversized view")
 
+// Console limits include static header, controls and status rows around a list.
+const (
+	InlineLines  = 12
+	SidebarLines = 20
+)
+
+func staticLines(n *Node) int {
+	switch n.Type {
+	case "list":
+		return 0
+	case "column", "box":
+		count := 0
+		for i := range n.Children {
+			count += staticLines(&n.Children[i])
+		}
+		return count
+	case "row":
+		return 1
+	case "draw":
+		return min(64, max(1, n.Height))
+	default:
+		return 1 + strings.Count(n.Text, "\n")
+	}
+}
+
 type builder struct {
+	root                  *Node
+	lineLimit             int
 	ctx                   context.Context
 	m                     *mount
 	surface               string
@@ -161,8 +191,12 @@ func (b *builder) walk(n *Node, depth int, row string, g *guest) error {
 			return errTree
 		}
 		b.list = true
-		n.Start = min(max(0, b.m.start), max(0, n.Count-b.height))
-		end := min(n.Count, n.Start+b.height)
+		page := b.height
+		if b.surface == "cli" && b.root != nil {
+			page = min(page, max(1, b.lineLimit-staticLines(b.root)))
+		}
+		n.Start = min(max(0, b.m.start), max(0, n.Count-page))
+		end := min(n.Count, n.Start+page)
 		p := b.payload(g)
 		p["range"] = map[string]int{"start": n.Start, "end": end}
 		p["listId"] = n.ID
