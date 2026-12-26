@@ -45,11 +45,10 @@
 .canvas-board .canvas-mode {
   z-index: 7;
 }
-.canvas-board .canvas-hold,
 .canvas-board .canvas-popover {
   z-index: 8;
 }
-.canvas-board.is-drawing :is(.canvas-hold, .canvas-empty) {
+.canvas-board.is-drawing .canvas-empty {
   display: none;
 }
 .canvas-board .canvas-trust {

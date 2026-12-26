@@ -33,7 +33,13 @@ import type { PickedElement } from "./bridgeProtocol";
 import { boundsOf, fitCamera, pan, zoomAt, type Rect } from "./camera";
 import { CameraStore } from "./cameraStore";
 import { CanvasFrame, sizeLabel } from "./CanvasFrame";
-import { CanvasPromptBar } from "./CanvasPromptBar";
+import {
+  CanvasPromptBar,
+  clearCanvasDrafts,
+  canvasDraft,
+} from "./CanvasPromptBar";
+import type { QueueMode } from "../chat/Composer";
+import { environmentKey, getEnv } from "../env/remoteEnv";
 import { CanvasEdges, CanvasNode } from "./CanvasNodes";
 import { CanvasHeldFrame, CanvasTrustDialog } from "./CanvasTrust";
 import { useCanvasBoard } from "./useCanvasBoard";
@@ -44,7 +50,6 @@ import type { PermissionResolvedState } from "../chat/permissionTypes";
 import type { QuestionResolvedState } from "../chat/questionTypes";
 import { CanvasDraw } from "./CanvasDraw";
 import { leaveDraw } from "./drawGuard";
-import { sketchPrompt } from "./askSketch";
 import type { SketchData } from "./sketch";
 import { resetCanvasEdits, useCanvasEdit } from "./CanvasEdit";
 import { useCanvasGestures } from "./useCanvasGestures";
@@ -52,40 +57,15 @@ import { letter } from "./CanvasNavigation";
 import { arrowStep, useCanvasNudge } from "./useCanvasNudge";
 import { interactive } from "./useCanvasGestures";
 import { canvasColor, drawOrder } from "./jsonCanvas";
-import { composeCanvasPrompt, pickLabel, type CanvasPick } from "./pickPrompt";
-
-/** What the bar holds, per chat and file, for the life of the page: closing
- *  the window to read the transcript does not lose a half-written request. */
-type Chip = { item: CanvasItem; data?: SketchData };
-type Draft = { text: string; picks: CanvasPick[]; sketch?: Chip | undefined };
-const drafts = new Map<string, Draft>();
-const draftListeners = new Map<string, (d: Draft) => void>();
+import { pickLabel, type CanvasPick } from "./pickPrompt";
 
 function draftKey(sessionId: string, file: string): string {
-  return `${sessionId}\n${file}`;
+  return JSON.stringify([environmentKey(getEnv()), sessionId, file]);
 }
 
-/** Forgets every draft (tests only). */
 export function resetCanvasDraftsForTests(): void {
-  drafts.clear();
+  clearCanvasDrafts();
   resetCanvasEdits();
-}
-
-/** Puts a request the server never took back in the bar it came from, ahead
- *  of anything written since, whether or not the canvas is open now. */
-function giveBackDraft(key: string, sent: Draft): void {
-  const cur = drafts.get(key) ?? { text: "", picks: [] };
-  const text =
-    !cur.text.trim() || cur.text.trim() === sent.text.trim()
-      ? sent.text
-      : `${sent.text}\n\n${cur.text}`;
-  const picks = [
-    ...sent.picks,
-    ...cur.picks.filter((p) => !sent.picks.some((s) => s.id === p.id)),
-  ];
-  const next = { text, picks, sketch: cur.sketch ?? sent.sketch };
-  drafts.set(key, next);
-  draftListeners.get(key)?.(next);
 }
 
 export type CanvasPrompt = Extract<
@@ -106,6 +86,7 @@ export interface CanvasChatProps {
     text: string,
     giveBack: (reason?: string) => void,
     files?: File[],
+    mode?: QueueMode,
   ) => void;
   multimodal?: boolean;
   onStop: () => void;
@@ -150,16 +131,14 @@ interface Popover {
   at: Rect;
 }
 
-let pickSeq = 0;
-
 /**
  * A .canvas file as the Files window shows it: the board of live frames and
  * the file's other nodes and edges, the prompts the turn waits for and a
- * prompt bar under it. Everything on the board stands at its own size in one
+ * composer over it. Everything on the board stands at its own size in one
  * world layer the camera moves and scales as a whole, so a pan or a zoom draws
  * nothing again; the wheel zooms at the pointer, dragging the empty board pans
  * it. Interact hands the pointer to the pages, Comment picks elements, which
- * become chips of the bar and, sent, a prompt of the chat.
+ * become inline references and, sent, a prompt of the chat.
  */
 export function CanvasBoard(props: CanvasBoardProps) {
   return <BoardPane key={draftKey(props.sessionId, props.file)} {...props} />;
@@ -235,33 +214,16 @@ function BoardPane(props: CanvasBoardProps) {
   const [popover, setPopover] = useState<Popover | null>(null);
   const [note, setNote] = useState("");
   const key = draftKey(sessionId, file);
-  const initial = drafts.get(key) ?? { text: "", picks: [] };
-  const [sendError, setSendError] = useState("");
-  const [text, setText] = useState(initial.text);
-  const [picks, setPicks] = useState<CanvasPick[]>(initial.picks);
-  const [sketch, setSketch] = useState<Chip | undefined>(initial.sketch);
+  const draft = useMemo(() => canvasDraft(key), [key]);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [highlight, setHighlight] = useState<CanvasPick>();
   const [editing, setEditing] = useState<CanvasItem>();
-  const sending = useRef(false);
   const paneRef = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
   const space = useRef(false);
   const fittedFor = useRef<string>("");
   const fittedOnce = useRef(false);
   const fitTargets = useRef<string[]>([]);
-
-  useEffect(() => {
-    drafts.set(key, { text, picks, sketch });
-  }, [key, text, picks, sketch]);
-  useEffect(() => {
-    draftListeners.set(key, (d) => {
-      setText(d.text);
-      setPicks(d.picks);
-      setSketch(d.sketch);
-    });
-    return () => {
-      draftListeners.delete(key);
-    };
-  }, [key]);
 
   useLayoutEffect(() => {
     const el = boardRef.current;
@@ -521,73 +483,16 @@ function BoardPane(props: CanvasBoardProps) {
 
   const addPick = () => {
     if (!popover) return;
-    pickSeq += 1;
-    setPicks((list) => [
-      ...list,
-      {
-        id: `pick-${pickSeq}`,
-        frameId: popover.frame.id,
-        page: popover.frame.path,
-        size: sizeLabel(popover.frame),
-        element: popover.element,
-        note,
-      },
-    ]);
+    draft.add({
+      frameId: popover.frame.id,
+      page: popover.frame.path,
+      size: sizeLabel(popover.frame),
+      element: popover.element,
+      note,
+    });
     closePopover();
   };
 
-  const send = async () => {
-    if (sending.current || (sketch && (!board || board.error || readError)))
-      return;
-    const sent = { text, picks, sketch };
-    let prompt = composeCanvasPrompt(picks, text);
-    let files: File[] | undefined;
-    if (sketch && board) {
-      sending.current = true;
-      try {
-        const rendered = await sketchPrompt(
-          sessionId,
-          board,
-          board.items.find(
-            (item) =>
-              item.sketch &&
-              item.id === sketch.item.id &&
-              item.file === sketch.item.file,
-          ) ?? sketch.item,
-          sketch.data,
-          !!props.multimodal,
-        );
-        const latest = drafts.get(key);
-        if (
-          !paneRef.current ||
-          latest?.text !== text ||
-          latest.picks !== picks ||
-          latest.sketch !== sketch
-        )
-          return;
-        prompt = [prompt, rendered.text].filter(Boolean).join("\n\n");
-        files = rendered.files;
-      } catch (err) {
-        setSendError(String(err));
-        return;
-      } finally {
-        sending.current = false;
-      }
-    }
-    if (!prompt) return;
-    setSendError("");
-    setText("");
-    setPicks([]);
-    setSketch(undefined);
-    drafts.set(key, { text: "", picks: [] });
-    const restore = (reason?: string) => {
-      giveBackDraft(key, sent);
-      if (reason) setSendError(reason);
-    };
-    if (files) props.onSend(prompt, restore, files);
-    else props.onSend(prompt, restore);
-    if (mode === "comment") setMode("interact");
-  };
   function toggleFull() {
     const el = paneRef.current;
     if (!el || !document.fullscreenEnabled) return;
@@ -595,7 +500,7 @@ function BoardPane(props: CanvasBoardProps) {
       document.fullscreenElement === el
         ? document.exitFullscreen()
         : el.requestFullscreen()
-    ).catch((err: unknown) => setSendError(String(err)));
+    ).catch((err: unknown) => draft.change({ error: String(err) }));
   }
   useEffect(() => {
     const changed = () =>
@@ -615,18 +520,17 @@ function BoardPane(props: CanvasBoardProps) {
   useEscapeCloses(full, toggleFull);
   const all = useMemo(() => [...frames, ...nodes], [frames, nodes]);
   const positions = useMemo(() => new Map(all.map((n) => [n.id, n])), [all]);
-  const removed = useCallback(
-    (id: string) => setPicks((list) => list.filter((p) => p.frameId !== id)),
-    [],
+  const removed = useCallback((id: string) => draft.removeFrame(id), [draft]);
+  const askSketch = useCallback(
+    (item: CanvasItem, data?: SketchData) => {
+      draft.change({ sketch: data ? { item, data } : { item } });
+      setComposerOpen(true);
+    },
+    [draft],
   );
-  const askSketch = useCallback((item: CanvasItem, data?: SketchData) => {
-    setSketch(data ? { item, data } : { item });
-    paneRef.current
-      ?.querySelector<HTMLTextAreaElement>(".canvas-bar textarea")
-      ?.focus();
-  }, []);
   const draw = useCallback(
     (item?: CanvasItem) => {
+      setComposerOpen(false);
       setEditing(item);
       setMode("draw");
       closePopover();
@@ -698,7 +602,8 @@ function BoardPane(props: CanvasBoardProps) {
   }
   useEscapeCloses(popover !== null, closePopover);
   useEscapeCloses(
-    popover === null &&
+    !composerOpen &&
+      popover === null &&
       !nav.search &&
       !nav.slide &&
       !edit.selection.size &&
@@ -1035,6 +940,11 @@ function BoardPane(props: CanvasBoardProps) {
                       !nav.slide && mode === "comment" ? "comment" : "interact"
                     }
                     focused={f.id === props.focusFrameId}
+                    highlight={
+                      highlight?.frameId === f.id && highlight.page === f.path
+                        ? highlight.element
+                        : undefined
+                    }
                     onPick={onPick}
                     onEscape={nav.slide ? () => nav.escape() : escapeStep}
                     onResize={onResize}
@@ -1150,18 +1060,6 @@ function BoardPane(props: CanvasBoardProps) {
             <CanvasZoom camera={camera} onZoom={zoomBy} onFit={fitAll} />
           ) : null}
         </div>
-        {canHold && !nav.slide ? (
-          <button
-            type="button"
-            className="canvas-hold"
-            data-testid="canvas-hold"
-            title={t("canvas.holdTitle")}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={hold}
-          >
-            {t("canvas.hold")}
-          </button>
-        ) : null}
         {asking && trust && held.length > 0 ? (
           <CanvasTrustDialog
             sessionId={sessionId}
@@ -1266,24 +1164,20 @@ function BoardPane(props: CanvasBoardProps) {
       ) : null}
 
       <CanvasPromptBar
-        {...(sketch
-          ? {
-              sketchName: sketch.item.file ?? sketch.item.id,
-              onRemoveSketch: () => setSketch(undefined),
-            }
-          : {})}
-        error={sendError}
-        text={text}
-        onText={setText}
-        picks={picks}
-        onRemovePick={(id) =>
-          setPicks((list) => list.filter((p) => p.id !== id))
-        }
-        busy={props.busy}
-        onSend={send}
-        onStop={props.onStop}
+        onHold={canHold && !nav.slide && mode !== "draw" ? hold : undefined}
+        onStop={props.busy ? props.onStop : undefined}
+        sessionId={sessionId}
+        draft={draft}
+        board={readError ? null : board}
+        open={composerOpen}
+        setOpen={setComposerOpen}
+        onHighlight={setHighlight}
+        onSend={props.onSend}
+        onSent={() => {
+          if (mode === "comment") setMode("interact");
+        }}
+        multimodal={!!props.multimodal}
         onChat={props.onClose}
-        touchOnly={touchOnly}
       />
     </div>
   );

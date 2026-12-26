@@ -5,12 +5,14 @@
 /* ----- Canvas -----
    A .canvas file as a tab of the Files window: the board of live frames and
    the file's other nodes and edges, the prompts the turn waits for, then the
-   prompt bar. Everything on the board stands at its own size in one world
+   chat composer on demand. Everything on the board stands at its own size in one world
    layer the camera moves and scales as a whole (.canvas-world); the frames'
    title bars keep their size by scaling back (--canvas-inv). The mode switch
    floats at the board's top left, the zoom controls at its top right.
    DESIGN.md, Canvas. */
 .canvas-pane {
+  position: relative;
+  min-width: 0;
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -387,28 +389,6 @@
   color: var(--coddy-danger);
 }
 
-/* Holds the pages of the board again: at the board's bottom left corner, out
-   of the way of the mode switch and the zoom. */
-.canvas-hold {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
-  z-index: 3;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid var(--coddy-glass-panel-border);
-  background: color-mix(in srgb, var(--text) 5%, var(--bg));
-  color: var(--text);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.canvas-hold:hover {
-  background: color-mix(in srgb, var(--text) 10%, var(--bg));
-}
-
 /* The page at its own size; the world layer scales it with the board. */
 .canvas-frame-page {
   position: absolute;
@@ -482,8 +462,7 @@
   overflow-wrap: anywhere;
 }
 
-.canvas-popover-note,
-.canvas-bar-field {
+.canvas-popover-note {
   width: 100%;
   box-sizing: border-box;
   resize: none;
@@ -503,34 +482,161 @@
   gap: 6px;
 }
 
-/* The foot of the window. It never takes more than its share of the pane,
-   however many picks it holds: the picks scroll, the field and Send stay
-   (issue #569). */
+// A board keeps its camera and viewport while the composer comes forward.
 .canvas-bar {
-  flex: 0 1 auto;
+  position: absolute;
+  inset: auto 10px 12px;
+  z-index: 6;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  max-height: 85%;
   min-height: 0;
-  max-height: 60%;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px 12px;
-  border-top: 1px solid mix-text(6%);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  gap: 6px;
+  color: var(--text);
 }
 
-.canvas-picks {
-  flex: 0 1 auto;
-  /* Keep one chip row visible; the bar itself scrolls when the pane is too
-     short for that row and the prompt field together. */
-  min-height: 26px;
-  max-height: 90px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+.canvas-bar.is-open {
+  width: min(760px, calc(100% - 20px));
+}
+
+.canvas-compose-tools {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  align-self: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 3px;
+  border: 1px solid var(--coddy-glass-panel-border);
+  border-radius: 20px;
+  padding: 3px;
+  background: color-mix(in srgb, var(--text) 5%, var(--bg));
+  box-shadow: var(--coddy-glass-panel-shadow);
+}
+
+.canvas-compose-tools > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 32px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  &:hover {
+    background: mix-text(10%);
+  }
+  &.canvas-hold,
+  &.composer-send-stop {
+    width: 32px;
+    padding: 0;
+    flex: none;
+  }
+  &.composer-send-stop {
+    color: var(--coddy-danger);
+  }
+  &.canvas-compose-open {
+    background: var(--accent);
+    color: var(--coddy-on-accent-fg);
+    font-weight: 500;
+    &:hover {
+      background: color-mix(in srgb, var(--accent) 88%, var(--text));
+    }
+  }
+}
+
+.canvas-compose-count {
+  min-width: 19px;
+  padding-inline: 3px;
+  border-radius: 10px;
+  line-height: 19px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+
+// These menus are portalled to body. Only lift them above the Files window
+// (up to layer 85 on a phone) while the composer is on the board.
+body:has(.composer-wrap-canvas) {
+  > .slash-sheet-backdrop {
+    z-index: 86;
+  }
+  > :is(.slash-menu--portal, .slash-menu--sheet, .context-breakdown-menu) {
+    z-index: 87;
+  }
+}
+
+// Only the input scrolls. A scroll container here would clip the tooltips.
+.canvas-compose-target {
+  container-type: inline-size;
+  .composer-context-tip-host .composer-context-tip.rail-tip {
+    left: auto;
+    right: -48px;
+    max-width: calc(100cqi - 40px);
+    transform: none;
+  }
+  border-radius: var(--coddy-glass-panel-radius);
+  box-shadow: var(--coddy-glass-panel-shadow);
+  .composer-wrap {
+    padding: 0;
+  }
+  .composer-card {
+    background: color-mix(in srgb, var(--text) 4%, var(--bg));
+    box-shadow: none;
+  }
+  textarea#composer {
+    max-height: min(22dvh, 185px);
+    min-height: min(76px, 16dvh);
+  }
+  .composer-mirror:has(.canvas-token) {
+    z-index: 2;
+  }
+}
+
+// Keep exactly the advance width of the corresponding text in the textarea.
+.canvas-token {
+  pointer-events: auto;
+  user-select: none;
+  background: var(--coddy-skill-chip-bg);
+  color: var(--coddy-skill-chip-text);
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--coddy-skill-chip-bd);
+  &:hover,
+  &:focus-within {
+    background: color-mix(in srgb, var(--accent) 18%, var(--bg));
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  button {
+    appearance: none;
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    cursor: pointer;
+    &:hover {
+      color: var(--coddy-danger);
+    }
+  }
+}
+
+// Permission and question cards must stay in front of the page and reachable.
+.canvas-pane:has(.canvas-prompts) .canvas-bar {
+  position: relative;
+  inset: auto;
+  max-height: 36%;
+  margin-block: 4px;
 }
 
 .canvas-pick {
@@ -550,14 +656,6 @@
   white-space: nowrap;
 }
 
-.canvas-pick-note {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-}
-
 .canvas-pick-remove {
   width: 20px;
   height: 20px;
@@ -566,19 +664,6 @@
   background: transparent;
   color: inherit;
   cursor: pointer;
-}
-
-.canvas-bar-row {
-  flex: none;
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.canvas-bar-field {
-  flex: 1 1 auto;
-  min-width: 0;
-  max-height: 160px;
 }
 
 /* What the turn waits for, shown over the prompt bar: the window covers the
@@ -603,70 +688,10 @@
 
 /* The canvas's fields take the focus as the app's other fields do: their
    border in the accent, never the browser's ring around them. */
-.canvas-bar-field:focus,
 .canvas-popover-note:focus {
   outline: none;
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
-}
-
-.canvas-bar-chat {
-  flex: none;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
-  background: transparent;
-  color: color-mix(in srgb, var(--text) 78%, transparent);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.canvas-bar-chat:hover {
-  color: var(--text);
-  background: color-mix(in srgb, var(--text) 9%, transparent);
-}
-
-.canvas-bar-send {
-  flex: none;
-  width: 34px;
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  border: 0;
-  background: var(--accent);
-  color: var(--coddy-on-accent-fg);
-  cursor: pointer;
-}
-
-.canvas-bar-send:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-/* Stop and Queue are the composer's (.composer-send-stop,
-   .composer-run-icon--queue); the bar's own ground above would cover them. */
-.canvas-bar-send.composer-send-stop {
-  background: rgba(239, 68, 68, 0.22);
-  border: 1px solid rgba(248, 113, 113, 0.4);
-  color: rgba(255, 250, 250, 0.95);
-}
-
-.canvas-bar-send.composer-send-stop:hover {
-  background: rgba(239, 68, 68, 0.32);
-}
-
-.canvas-bar-send.composer-run-icon--queue {
-  background: color-mix(in srgb, var(--accent) 82%, var(--coddy-blend-base));
-}
-
-[data-theme="light"] .canvas-bar-send.composer-send-stop {
-  background: rgba(220, 38, 38, 0.92);
-  border-color: rgba(185, 28, 28, 0.45);
-  color: #ffffff;
 }
 
 .canvas-card-open {
@@ -912,7 +937,26 @@ a.canvas-node-url {
     padding: 0 8px;
   }
 
-  .canvas-bar-field {
+  .canvas-popover-note {
     font-size: 16px;
+  }
+}
+
+// At keyboard height, keep Send on screen alongside a scrollable field.
+@media (max-height: 460px) {
+  .canvas-bar.is-open {
+    bottom: 3px;
+    max-height: calc(100% - 6px);
+    gap: 2px;
+    .canvas-compose-tools {
+      padding-block: 0;
+    }
+    textarea#composer {
+      min-height: 44px;
+      max-height: 44px;
+    }
+    .composer-bar {
+      padding-block: 2px;
+    }
   }
 }

@@ -6,6 +6,14 @@
 
 In an existing parent chat, the local `/canvas` command opens the current board in Files and appears in slash autocomplete. Only the bare command after trimming, without attachments, is intercepted; added words or attachments go as an ordinary message. It creates no board or frame.
 
+### Canvas composer
+
+The board registers a target through `CanvasComposerProvider`; the chat's one `Composer` portals into that target while the board composer is open. The board draft is separate from the chat draft and retained per chat and file for the life of the page. The usual mode, model, attachments, send and queue controls remain available. On refusal the board draft restores its text, files and picks, including when a newer draft exists.
+
+**Message Coddy** (`canvas.compose.open`) opens the composer. Its counter shows the number of Comment picks; several **Add** actions can precede opening it. With a saved draft and no picks the launcher reads **Continue writing**. The toolbar stays centered in both states. In order, it offers **Chat** to return to the conversation, the lock when pages can be held, and the button to open or minimize the composer. Only the field scrolls. Its tooltips stay inside the panel width and the context breakdown and picker portals open above Files, even when expanded. **Ask Coddy** on a sketch, or **Send** while drawing, opens the composer immediately with the sketch as a separate removable attachment.
+
+Each pick is an inline marker, removed as a unit with Backspace, Delete or its ×. Hovering anywhere on the marker or focusing its × with the keyboard highlights the corresponding element when available. On send the draft's text and expanded pick context are interleaved in order; markers are not external links. The context includes the page, size, selector, HTML snippet when present, and note.
+
 ### Follow-up suggestion
 
 The finished turn's suggestion appears as the empty composer's placeholder. Tab, Right, a double-click or a double-tap copies it into the draft without sending it. A gesture never replaces a draft or accepts a suggestion while a turn is generating.

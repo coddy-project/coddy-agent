@@ -13,6 +13,9 @@ func TestCanvasWebUIFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "canvas-web-ui",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			sc.Step(`^the chat composer opens over the board with removable inline picks$`, func() error {
+				return runVitestScenario("src/ui/canvas/CanvasPromptBar.test.tsx", "one composer opens with inline picks and sends only the remaining element")
+			})
 			sc.Step(`^a mouse pan keeps the browser from dragging selected text$`, func() error {
 				return runVitestScenario(file, "primary mouse down on the empty board prevents native dragging")
 			})

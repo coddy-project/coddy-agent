@@ -37,6 +37,7 @@ import {
 } from "./chat/promptSuggestion";
 import { useStableHandler } from "./components/useStableHandler";
 import type { QueuedMessage, QueueMode } from "./chat/Composer";
+import { CanvasComposerProvider } from "./chat/CanvasComposer";
 import { normalizeClipboardImageFile } from "./chat/clipboardImageFile";
 import { fileFromDataUrl } from "./chat/dataUrlFile";
 import {
@@ -10143,7 +10144,7 @@ export function App() {
                 activeComposerSidRef.current.has(sessionId.trim())
               ),
               multimodal: llmModelMultimodal,
-              onSend: (text, giveBack, files = []) => {
+              onSend: (text, giveBack, files = [], mode) => {
                 const sid = sessionId.trim();
                 if (!sid || subagentTranscript) {
                   giveBack();
@@ -10157,7 +10158,7 @@ export function App() {
                 ) {
                   handleQueueMessage(
                     text,
-                    queueMode ?? "after_turn",
+                    mode ?? queueMode ?? "after_turn",
                     files,
                     "canvas",
                     giveBack,
@@ -10590,7 +10591,9 @@ export function App() {
   );
   return (
     <PanelHelpContext.Provider value={localDocs && openDocsAt}>
-      <UpdateProvider>{shell}</UpdateProvider>
+      <UpdateProvider>
+        <CanvasComposerProvider>{shell}</CanvasComposerProvider>
+      </UpdateProvider>
     </PanelHelpContext.Provider>
   );
 }

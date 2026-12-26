@@ -13,3 +13,6 @@ Feature: Navigate a board and position cards
 
   Scenario: Present the path from the saved start slide
     Then the reader can follow the edges to the last slide and go back without a write
+
+  Scenario: Refer to several page elements in one message
+    Then the chat composer opens over the board with removable inline picks

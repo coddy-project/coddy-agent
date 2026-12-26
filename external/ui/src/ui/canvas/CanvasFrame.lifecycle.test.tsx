@@ -233,3 +233,141 @@ test("a blocked address does not revoke the frame and a valid reload recovers", 
     window.location.origin + frame.url,
   );
 });
+
+const picked = {
+  selector: "#checkout",
+  tag: "button",
+  id: "checkout",
+  classes: [],
+  text: "Checkout",
+  html: "<button>Checkout</button>",
+  rect: { x: 0, y: 0, width: 20, height: 15 },
+  styles: {},
+};
+
+function bridgeMessage(
+  source: Window,
+  type: string,
+  fields: Record<string, unknown> = {},
+) {
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: "null",
+        source,
+        data: { proto: "coddy-canvas/1", type, ...fields },
+      }),
+    );
+  });
+}
+
+function frameBridge() {
+  const iframe = screen.getByTitle("Shop") as HTMLIFrameElement;
+  const win = iframe.contentWindow!;
+  const send = vi.spyOn(win, "postMessage");
+  const highlights = () =>
+    send.mock.calls.filter(([data]) => data.type === "highlight");
+  const ready = (href = iframe.src) => {
+    bridgeMessage(win, "ready");
+    const hello = send.mock.calls
+      .filter(([data]) => data.type === "hello")
+      .at(-1)![0];
+    const identity = { gen: hello.gen, frame: hello.frame };
+    bridgeMessage(win, "location", { ...identity, href });
+    bridgeMessage(win, "loaded", identity);
+    return identity;
+  };
+  return { win, highlights, ready };
+}
+
+function highlightMessage(
+  identity: { gen: number; frame: string },
+  selector: string,
+) {
+  return [
+    { proto: "coddy-canvas/1", type: "highlight", ...identity, selector },
+    "*",
+  ];
+}
+
+test("highlights a picked element only after verification, then clears on prop removal", () => {
+  const view = render(<CanvasFrame {...props} highlight={picked} />);
+  const { win, highlights, ready } = frameBridge();
+  expect(highlights()).toEqual([]);
+  bridgeMessage(window, "ready");
+  bridgeMessage(win, "ready");
+  bridgeMessage(win, "location", {
+    gen: 1,
+    frame: "another",
+    href: window.location.origin + frame.url,
+  });
+  bridgeMessage(win, "loaded", { gen: 1, frame: frame.id });
+  expect(highlights()).toEqual([]);
+  const identity = ready();
+  expect(highlights()).toContainEqual(
+    highlightMessage(identity, picked.selector),
+  );
+  view.rerender(<CanvasFrame {...props} />);
+  expect(highlights().at(-1)).toEqual(highlightMessage(identity, ""));
+});
+
+test("clears on navigation and never highlights a different document under the same root", () => {
+  render(<CanvasFrame {...props} highlight={picked} />);
+  const { win, highlights, ready } = frameBridge();
+  const identity = ready();
+  expect(highlights()).toContainEqual(
+    highlightMessage(identity, picked.selector),
+  );
+  bridgeMessage(win, "leaving", identity);
+  expect(highlights().at(-1)).toEqual(highlightMessage(identity, ""));
+  const count = highlights().length;
+  ready(window.location.origin + frame.url.replace("index.html", "other.html"));
+  expect(highlights()).toHaveLength(count);
+});
+
+test("clears on page replacement and frame removal", () => {
+  const view = render(<CanvasFrame {...props} highlight={picked} />);
+  const first = frameBridge();
+  const identity = first.ready();
+  expect(first.highlights()).toContainEqual(
+    highlightMessage(identity, picked.selector),
+  );
+  const replacement = {
+    ...frame,
+    path: "site/other.html",
+    url: frame.url.replace("index.html", "other.html"),
+  };
+  view.rerender(<CanvasFrame {...props} frame={replacement} />);
+  expect(first.highlights().at(-1)).toEqual(highlightMessage(identity, ""));
+  const next = frameBridge();
+  const nextIdentity = next.ready();
+  expect(next.highlights()).toEqual([]);
+  view.rerender(
+    <CanvasFrame {...props} frame={replacement} highlight={picked} />,
+  );
+  expect(next.highlights()).toContainEqual(
+    highlightMessage(nextIdentity, picked.selector),
+  );
+  view.unmount();
+  expect(next.highlights().at(-1)).toEqual(highlightMessage(nextIdentity, ""));
+});
+
+test("clears on a new stamp even when the frame keeps the same address", () => {
+  const view = render(<CanvasFrame {...props} highlight={picked} />);
+  const first = frameBridge();
+  const identity = first.ready();
+  expect(first.highlights()).toContainEqual(
+    highlightMessage(identity, picked.selector),
+  );
+  view.rerender(
+    <CanvasFrame
+      {...props}
+      frame={{ ...frame, stamp: "s2" }}
+      highlight={picked}
+    />,
+  );
+  expect(first.highlights().at(-1)).toEqual(highlightMessage(identity, ""));
+  const next = frameBridge();
+  next.ready();
+  expect(next.highlights()).toEqual([]);
+});
