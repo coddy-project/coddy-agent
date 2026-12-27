@@ -17,9 +17,11 @@ export function providerApiKeyFieldPlaceholder(
   providerType = "",
   providerMode = "",
 ): string {
-  if (providerType === "kimi" && providerMode !== "platform")
-    return translate("kimiAuth.apiKeyPlaceholder");
   const env = providerAPIKeyEnvVarName(providerName);
+  if (providerType === "kimi" && providerMode !== "platform" && env)
+    return translate("kimiAuth.apiKeyPlaceholder", {
+      env: "$" + "{" + env + "}",
+    });
   if (env) {
     // Build "${ENV}" with string concat so minifiers never treat "${...}" as a template slot.
     return translate("settings.field.apiKeyPlaceholder", {

@@ -214,39 +214,60 @@ describe("ProviderPickerDialog", () => {
   it.each([
     ["api_key", "saved-key", "en"],
     ["api_key_command", "get-key", "ru"],
-  ] as const)(
-    "refuses Kimi subscription when %s is saved (%s)",
-    async (field, value, locale) => {
-      initLocale(locale);
-      baseProviders.push({
-        name: "kimi",
-        type: "kimi",
-        mode: "platform",
-        [field]: value,
-      });
-      baseConfigDelay = 100;
-      const before = structuredClone(baseProviders);
-      const onSaved = renderPicker();
-      fireEvent.click(screen.getByTestId("provider-card-kimi"));
-      await screen.findByText(
-        locale === "ru"
-          ? "Используются учётные данные Kimi CLI"
-          : "Using Kimi CLI credentials",
-      );
-      fireEvent.click(await screen.findByTestId("provider-save"));
-      const error = await screen.findByTestId("provider-error");
-      expect(error.textContent).toContain(locale === "ru" ? "ключ" : "key");
+  ] as const)("keeps Kimi Code %s saved (%s)", async (field, value, locale) => {
+    initLocale(locale);
+    baseProviders.push({
+      name: "kimi",
+      type: "kimi",
+      mode: "platform",
+      [field]: value,
+    });
+    renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-kimi"));
+    await screen.findByText(
+      locale === "ru"
+        ? "Используются учётные данные Kimi CLI"
+        : "Using Kimi CLI credentials",
+    );
+    fireEvent.click(await screen.findByTestId("provider-save"));
+    await waitFor(() =>
       expect(
         fetchMock.mock.calls.some(
-          ([url, init]) =>
-            (url === "/coddy/config/validate" && init?.method === "POST") ||
-            (url === "/coddy/config" && init?.method === "PUT"),
+          ([url, init]) => url === "/coddy/config" && init?.method === "PUT",
         ),
-      ).toBe(false);
-      expect(onSaved).not.toHaveBeenCalled();
-      expect(baseProviders).toEqual(before);
-    },
-  );
+      ).toBe(true),
+    );
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/coddy/config" && init?.method === "PUT",
+    );
+    const body = JSON.parse(String(put?.[1]?.body));
+    expect(
+      body.providers.find(
+        (row: Record<string, unknown>) => row.name === "kimi",
+      )[field],
+    ).toBe(value);
+  });
+
+  it("saves a typed Kimi Code API key", async () => {
+    const onSaved = renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-kimi"));
+    await screen.findByTestId("provider-sign-in");
+    const key = await screen.findByTestId("provider-api-key");
+    fireEvent.change(key, { target: { value: "code-key" } });
+    fireEvent.click(await screen.findByTestId("provider-save"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/coddy/config" && init?.method === "PUT",
+    );
+    const body = JSON.parse(String(put?.[1]?.body));
+    expect(body.providers).toContainEqual(
+      expect.objectContaining({
+        name: "kimi",
+        mode: "subscription",
+        api_key: "code-key",
+      }),
+    );
+  });
 
   it("retries an initial configuration read without losing the selected provider", async () => {
     let reads = 0;
@@ -579,14 +600,16 @@ describe("ProviderPickerDialog", () => {
     fireEvent.click(screen.getByTestId("provider-card-kimi"));
     const choice = screen.getByTestId("kimi-variant") as HTMLSelectElement;
     expect(choice.value).toBe("subscription:global");
-    expect(screen.queryByTestId("provider-api-key")).toBeNull();
+    expect(screen.getByTestId("provider-api-key")).toBeTruthy();
     expect(await screen.findByTestId("kimi-auth-field")).toBeTruthy();
     fireEvent.change(choice, { target: { value: "platform:china" } });
     fireEvent.change(screen.getByTestId("provider-api-key"), {
       target: { value: "test-key" },
     });
     fireEvent.change(choice, { target: { value: "subscription:china" } });
-    expect(screen.queryByTestId("provider-api-key")).toBeNull();
+    expect(
+      (screen.getByTestId("provider-api-key") as HTMLInputElement).value,
+    ).toBe("test-key");
     fireEvent.change(choice, { target: { value: "platform:china" } });
     expect(
       (screen.getByTestId("provider-api-key") as HTMLInputElement).value,

@@ -43,6 +43,27 @@ func TestKimiDiscoveryUsesPlatformProxy(t *testing.T) {
 	}
 }
 
+func TestKimiDiscoverySubscriptionAPIKeyUsesCodingEndpoint(t *testing.T) {
+	hits := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits <- r.Method + " " + r.Host
+		http.Error(w, "test", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	_, err := ListModels(context.Background(), ProviderInput{Type: "kimi", Mode: "subscription", Region: "global", APIKey: "secret", ProxyURL: proxy.URL})
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatalf("expected safe proxy error, got %v", err)
+	}
+	select {
+	case got := <-hits:
+		if got != "CONNECT api.kimi.ai:443" {
+			t.Fatalf("unexpected proxy request %q", got)
+		}
+	default:
+		t.Fatal("proxy not reached")
+	}
+}
+
 func TestKimiDiscoveryCredentialSelection(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("KIMI_CODE_HOME", home)

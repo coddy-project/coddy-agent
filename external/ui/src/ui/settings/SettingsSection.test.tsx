@@ -3725,7 +3725,7 @@ test("a deleted and recreated Kimi row never receives the old login identity", a
   expect(screen.queryByDisplayValue("1234")).toBeNull();
 });
 
-test("Kimi subscription retains visible credential fields until explicitly cleared", async () => {
+test("Kimi subscription accepts visible credential fields", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(
@@ -3757,6 +3757,11 @@ test("Kimi subscription retains visible credential fields until explicitly clear
   expect(
     (screen.getByLabelText("API key command") as HTMLInputElement).value,
   ).toBe("get-key");
+  expect(
+    screen.queryByText(
+      "Clear the existing API key and key command before saving Kimi Code. They are not removed automatically.",
+    ),
+  ).toBeNull();
   const row = onDoc.mock.lastCall?.[0].providers[0];
   expect(
     buildSettingsSearchIndex({

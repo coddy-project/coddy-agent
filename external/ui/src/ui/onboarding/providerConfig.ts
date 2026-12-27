@@ -275,7 +275,6 @@ export function buildOnboardingConfig(input: {
     if (input.kimiIdentity) provider.kimi_identity = input.kimiIdentity;
   }
   const keyless =
-    (preset.providerType === "kimi" && input.kimiMode !== "platform") ||
     preset.providerType === "codex" ||
     // An ACP agent is a program this machine runs and signs itself in; the
     // row carries its command, never a key.

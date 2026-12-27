@@ -27,16 +27,17 @@ func newKimiLazyProvider(in ProviderInput) (Provider, error) {
 	var selected *KimiSubscriptionSource
 	if in.Mode == "" || in.Mode == "subscription" {
 		if strings.TrimSpace(in.APIKey) != "" {
-			return nil, fmt.Errorf("kimi: subscription does not accept an API key")
-		}
-		var err error
-		selected, err = kimiInputSource(in)
-		if err != nil {
-			return nil, err
-		}
-		source = func(ctx context.Context) (string, error) {
-			token, _, err := selected.AccessToken(ctx)
-			return token, err
+			source = func(context.Context) (string, error) { return in.APIKey, nil }
+		} else {
+			var err error
+			selected, err = kimiInputSource(in)
+			if err != nil {
+				return nil, err
+			}
+			source = func(ctx context.Context) (string, error) {
+				token, _, err := selected.AccessToken(ctx)
+				return token, err
+			}
 		}
 	} else {
 		if strings.TrimSpace(in.APIKey) == "" {

@@ -204,12 +204,12 @@ func kimiProxyE2EParent(t *testing.T, region string) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := map[string]int{"POST " + auth + "/api/oauth/device_authorization": 1, "POST " + auth + "/api/oauth/token": 1, "GET " + platform + "/v1/models": 1, "POST " + platform + "/v1/chat/completions": 1}
+	want := map[string]int{"POST " + auth + "/api/oauth/device_authorization": 1, "POST " + auth + "/api/oauth/token": 1, "GET " + platform + "/v1/models": 1, "POST " + platform + "/v1/chat/completions": 1, "GET " + api + "/coding/v1/models": 1, "POST " + api + "/coding/v1/chat/completions": 1}
 	if KimiRefreshSupported() {
 		want["POST "+auth+"/api/oauth/token"] = 2
-		want["GET "+api+"/coding/v1/models"] = 1
+		want["GET "+api+"/coding/v1/models"] = 2
 		want["GET "+api+"/coding/v1/usages"] = 1
-		want["POST "+api+"/coding/v1/chat/completions"] = 1
+		want["POST "+api+"/coding/v1/chat/completions"] = 2
 	}
 	for k, n := range want {
 		if requests[k] != n {
@@ -219,10 +219,10 @@ func kimiProxyE2EParent(t *testing.T, region string) {
 	if len(requests) != len(want) {
 		t.Errorf("unexpected upstream routes: %v", requests)
 	}
-	hosts := map[string]int{auth + ":443": 2, platform + ":443": 2}
+	hosts := map[string]int{auth + ":443": 2, platform + ":443": 2, api + ":443": 2}
 	if KimiRefreshSupported() {
 		hosts[auth+":443"] = 3
-		hosts[api+":443"] = 3
+		hosts[api+":443"] = 5
 	}
 	for host, n := range hosts {
 		if connections[host] != n {
@@ -306,6 +306,14 @@ func kimiProxyE2EChild(t *testing.T) {
 		if err != nil || response.Content != "stand-answer" {
 			t.Fatalf("%s inference %#v: %v", mode, response, err)
 		}
+	}
+	provider, err := NewProvider(ProviderInput{Type: "kimi", Mode: "subscription", Region: region, ProxyURL: proxy, Model: "model-test", APIKey: access, RetryDisabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := provider.Complete(ctx, []Message{{Role: RoleUser, Content: "hello"}}, nil)
+	if err != nil || response.Content != "stand-answer" {
+		t.Fatalf("subscription API-key provider response %#v: %v", response, err)
 	}
 	if KimiRefreshSupported() {
 		usage, err := FetchKimiUsage(ctx, region, access, proxy)

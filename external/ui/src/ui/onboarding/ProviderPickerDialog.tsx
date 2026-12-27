@@ -207,7 +207,6 @@ function ScopedProviderPickerDialog(props: {
         !String(row.answer).trim(),
     );
   const keyless =
-    (preset.providerType === "kimi" && kimiMode === "subscription") ||
     preset.providerType === "codex" ||
     // An ACP agent is a program this machine runs and signs itself in; the
     // row carries its command, never a key.
@@ -429,25 +428,6 @@ function ScopedProviderPickerDialog(props: {
         base = await loadBaseDoc();
         setBaseDoc(base);
       }
-      if (preset.providerType === "kimi" && kimiMode === "subscription") {
-        const existing = Array.isArray(base.providers)
-          ? base.providers.find(
-              (row: unknown) =>
-                row !== null &&
-                typeof row === "object" &&
-                !Array.isArray(row) &&
-                (row as Record<string, unknown>).name === preset.providerName,
-            )
-          : undefined;
-        if (
-          existing &&
-          (String(existing.api_key ?? "").trim() ||
-            String(existing.api_key_command ?? "").trim())
-        ) {
-          setError(t("onboarding.kimi.existingKey"));
-          return;
-        }
-      }
       // Save learns the catalog when nothing fetched it before. An endpoint the
       // operator brought would start on the preset's default, which it may
       // not serve at all. A provider that cannot answer is not an error here
@@ -477,6 +457,7 @@ function ScopedProviderPickerDialog(props: {
         preset.providerType === "kimi" &&
         catalog.length === 0 &&
         kimiMode === "subscription" &&
+        !apiKey.trim() &&
         managedLogin &&
         !!kimiIdentity;
       if (
@@ -680,9 +661,7 @@ function ScopedProviderPickerDialog(props: {
   // credential and does not want the account flow, so the action goes back to
   // Save. An explicit key wins over a stored login everywhere else too.
   const signInKey =
-    apiKey.trim() &&
-    !(selected === "kimi" && kimiMode === "subscription") &&
-    !(selected === "neuraldeep" && signInAction?.pending)
+    apiKey.trim() && !(selected === "neuraldeep" && signInAction?.pending)
       ? null
       : signInAction;
 
@@ -784,25 +763,28 @@ function ScopedProviderPickerDialog(props: {
                 </select>
               </label>
               {kimiMode === "subscription" && baseDoc ? (
-                <KimiAuthField
-                  providerName={preset.providerName}
-                  mode={kimiMode}
-                  region={kimiRegion}
-                  proxy={proxy}
-                  identity={kimiIdentity}
-                  onIdentity={(id, expected) => {
-                    if (kimiIdentity !== expected) return false;
-                    setKimiIdentity(id);
-                    return true;
-                  }}
-                  action={setSignInAction}
-                  onReadyChange={setManagedLogin}
-                  hideAction
-                  accountOnly
-                />
-              ) : kimiMode === "platform" ? (
+                <>
+                  {keyField}
+                  <KimiAuthField
+                    providerName={preset.providerName}
+                    mode={kimiMode}
+                    region={kimiRegion}
+                    proxy={proxy}
+                    identity={kimiIdentity}
+                    onIdentity={(id, expected) => {
+                      if (kimiIdentity !== expected) return false;
+                      setKimiIdentity(id);
+                      return true;
+                    }}
+                    action={setSignInAction}
+                    onReadyChange={setManagedLogin}
+                    hideAction
+                    accountOnly
+                  />
+                </>
+              ) : (
                 keyField
-              ) : null}
+              )}
             </>
           ) : preset.commandTyped ? null : selected === "codex" ? (
             <CodexAuthField

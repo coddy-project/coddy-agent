@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,11 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 		if err == nil && state == llm.KimiCredentialMissing && cliLogin && (provider.Mode == "" || provider.Mode == "subscription") {
 			cliToken, cliErr = llm.ReadKimiCLIAccessToken(provider.Mode, provider.Region, false)
 		}
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%v\x00%+v\x00%t\x00%s\x00%v", provider.KimiIdentity, authPath, provider.Mode, provider.Region, provider.Proxy, state, err, cred, cliLogin, cliToken, cliErr)))
+		envKey := ""
+		if env := config.ProviderAPIKeyEnvVarName(provider.Name); env != "" {
+			envKey = strings.TrimSpace(os.Getenv(env))
+		}
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%v\x00%+v\x00%t\x00%s\x00%v", provider.KimiIdentity, authPath, provider.Mode, provider.Region, provider.Proxy, provider.APIKey, provider.APIKeyCommand, envKey, state, err, cred, cliLogin, cliToken, cliErr)))
 		return fmt.Sprintf("%x", sum)
 	case "openai":
 		return llm.OpenAIUsageFingerprint(provider)
@@ -94,6 +99,16 @@ func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.P
 		}
 		return mapDevinUsage(u, provider.Name, m.usageNow()), "", nil
 	case "kimi":
+		if provider.Mode != "platform" {
+			if key := provider.EffectiveAPIKeyContext(ctx); key != "" {
+				fingerprint := providerUsageFingerprint(provider, authPath, cliLogin)
+				u, err := llm.FetchKimiUsage(ctx, provider.Region, key, provider.Proxy)
+				if err != nil {
+					return acp.ProviderUsageUpdate{}, fingerprint, err
+				}
+				return mapKimiUsage(u, provider.Name, m.usageNow()), fingerprint, nil
+			}
+		}
 		if provider.KimiIdentity != "" && authPath == "" {
 			return acp.ProviderUsageUpdate{}, "", errors.New("kimi usage: invalid credential identity")
 		}

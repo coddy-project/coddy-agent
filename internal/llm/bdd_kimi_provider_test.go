@@ -167,6 +167,22 @@ func (s *kimiBDDState) ask() error {
 	return err
 }
 
+func (s *kimiBDDState) askAPIKey() error {
+	provider, err := newKimiLazyProvider(ProviderInput{Type: "kimi", Mode: "subscription", Model: "kimi-stand", APIKey: kimiBDDToken, ProxyURL: "none"})
+	if err != nil {
+		return err
+	}
+	built, err := provider.(*kimiLazyProvider).build("kimi")
+	if err != nil {
+		return err
+	}
+	chat := built.(*kimiChatProvider)
+	chat.transport.endpoint = s.server.URL + "/chat/completions"
+	chat.transport.client = s.server.Client()
+	s.answer, err = chat.Complete(context.Background(), []Message{{Role: RoleUser, Content: "Hello"}}, nil)
+	return err
+}
+
 func (s *kimiBDDState) toolProvider() *kimiChatProvider {
 	return newKimiChatProvider(&KimiInferenceTransport{
 		endpoint: s.server.URL + "/chat/completions", client: s.server.Client(),
@@ -395,7 +411,7 @@ func TestKimiProviderFeature(t *testing.T) {
 	paths := []string{"../../features/kimi_provider.feature"}
 	if !KimiRefreshSupported() {
 		// The scenarios that need no managed credential store.
-		paths = []string{"../../features/kimi_provider.feature:15", "../../features/kimi_provider.feature:30"}
+		paths = []string{"../../features/kimi_provider.feature:15", "../../features/kimi_provider.feature:20", "../../features/kimi_provider.feature:35"}
 	}
 	suite := godog.TestSuite{
 		Name:    "kimi-provider",
@@ -409,6 +425,7 @@ func TestKimiProviderFeature(t *testing.T) {
 			ctx.Step(`^the subscription model catalog uses that credential$`, state.catalog)
 			ctx.Step(`^the subscription usage contains its independent limits$`, state.usage)
 			ctx.Step(`^Coddy sends a model request with its stored credential$`, state.ask)
+			ctx.Step(`^Coddy sends a model request with a Kimi Code API key$`, state.askAPIKey)
 			ctx.Step(`^the model answers with the stand's response$`, state.answered)
 			ctx.Step(`^Coddy sends a model request for a model row that configures a temperature$`, state.askConfiguredTemperature)
 			ctx.Step(`^the subscription request carries no temperature and the model answers$`, state.answeredWithoutTemperature)

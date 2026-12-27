@@ -1,6 +1,6 @@
 # Kimi
 
-Use a Kimi Code subscription or a Kimi Platform API key as a model provider for Coddy.
+Use a Kimi Code API key or subscription, or a Kimi Platform API key, as a model provider for Coddy.
 
 ![Kimi Code in the provider picker](../assets/web-ui/kimi-onboarding-dark-1280.png)
 
@@ -22,7 +22,7 @@ providers:
     region: global
 ```
 
-For Platform, set `mode: platform` and supply `api_key` or `api_key_command`. Subscription mode rejects `api_key`, `api_key_command` and `api_base`. A Platform key is not a Kimi Code OAuth token.
+For Platform, set `mode: platform`. Both modes accept `api_key`, `api_key_command` and the row's `NAME_API_KEY` variable. For Kimi Code, an explicit key takes precedence over managed and CLI account credentials; without a key, Coddy uses account sign-in. Subscription mode rejects `api_base`. Kimi Code and Platform keys are different credentials.
 
 | Region | Kimi Code authorization | Kimi Code API | Platform API |
 | --- | --- | --- | --- |
@@ -35,13 +35,13 @@ Kimi Code accepts only temperature 1 and refuses any other value with HTTP 400, 
 
 ## Sign-in and CLI fallback
 
-Kimi Code uses OAuth device authorization. Run `coddy providers login kimi` or sign in from the provider form. Follow the verification link and enter the displayed code. For an unsaved provider in the web UI, save the settings after signing in so the provider retains its identity. Platform mode uses a key and does not use this flow.
+Without a Kimi Code API key, Coddy uses OAuth device authorization. Run `coddy providers login kimi` or sign in from the provider form. Follow the verification link and enter the displayed code. For an unsaved provider in the web UI, save the settings after signing in so the provider retains its identity. Platform mode uses a key and does not use this flow.
 
-When no Coddy-managed credential exists, an eligible subscription row can read a Kimi CLI access token for the selected region. The eligible row is the only Kimi row, or the row named `kimi` when several exist. An invalid or uncertain managed credential does not fall back to the CLI account. Coddy reads the CLI credential without refreshing, modifying or deleting it. If the token expires or the server rejects it with HTTP 401, renew the login in Kimi CLI or sign in through Coddy. A token whose expiry is unknown is tried until the server rejects it. When CLI is the only source, sign out from Kimi CLI itself.
+When no API key or Coddy-managed credential exists, an eligible subscription row can read a Kimi CLI access token for the selected region. The eligible row is the only Kimi row, or the row named `kimi` when several exist. An invalid or uncertain managed credential does not fall back to the CLI account. Coddy reads the CLI credential without refreshing, modifying or deleting it. If the token expires or the server rejects it with HTTP 401, renew the login in Kimi CLI or sign in through Coddy. A token whose expiry is unknown is tried until the server rejects it. When CLI is the only source, sign out from Kimi CLI itself.
 
 The CLI credential directory is `KIMI_CODE_HOME`, or `~/.kimi-code` when unset. The global and China credentials occupy separate files under its `credentials` directory.
 
-For inference, Coddy uses the device ID saved at sign-in. With a CLI token it reads `device_id` from the CLI directory. If the CLI file is missing or invalid, Coddy uses its own process-local ID and leaves the file alone.
+For inference with account sign-in, Coddy uses the device ID saved at sign-in. With a CLI token it reads `device_id` from the CLI directory. With an API key, or if the CLI file is missing or invalid, Coddy uses its own process-local ID and leaves CLI files alone.
 
 ## Streamed tool calls
 

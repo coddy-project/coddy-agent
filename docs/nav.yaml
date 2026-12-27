@@ -141,7 +141,7 @@ groups:
         summary: Call tools offered on the current turn from sandboxed JavaScript and return one JSON result to the model.
       - path: features/kimi.md
         title: Kimi
-        summary: Kimi Code subscription and Platform configuration, regional endpoints, CLI credentials, usage and security.
+        summary: Kimi Code API keys and subscription, Platform configuration, regional endpoints, CLI credentials, usage and security.
       - path: features/grok.md
         title: Grok
         summary: xAI Grok subscription through the Grok CLI login, the client version header, and where that login token is sent.

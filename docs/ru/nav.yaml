@@ -48,10 +48,10 @@ groups:
 pages:
   features/kimi.md:
     title: "Kimi"
-    summary: "Настройка подписки Kimi Code и Platform, региональные эндпоинты, учётные данные CLI, лимиты и безопасность."
+    summary: "Настройка API-ключей и подписки Kimi Code, Platform, региональных эндпоинтов, учётных данных CLI, лимитов и безопасности."
     en:
       title: "Kimi"
-      summary: "Kimi Code subscription and Platform configuration, regional endpoints, CLI credentials, usage and security."
+      summary: "Kimi Code API keys and subscription, Platform configuration, regional endpoints, CLI credentials, usage and security."
   features/grok.md:
     title: "Grok"
     summary: "Подписка xAI Grok через вход Grok CLI, заголовок версии клиента и куда уходит токен этого входа."

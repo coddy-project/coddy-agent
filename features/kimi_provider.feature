@@ -12,6 +12,11 @@ Feature: Kimi Code credentials serve Coddy's agent
     When Coddy sends a model request with its stored credential
     Then the model answers with the stand's response
 
+  Scenario: A Kimi Code API key answers a model request
+    Given a Kimi subscription stand in the global region
+    When Coddy sends a model request with a Kimi Code API key
+    Then the model answers with the stand's response
+
   Scenario: A model row's temperature stays out of a subscription request
     Given a Kimi subscription stand in the global region
     When Coddy sends a model request for a model row that configures a temperature

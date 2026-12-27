@@ -268,7 +268,7 @@ func (p *ProviderConfig) TakesAPIKey() bool {
 	case "codex", "acp", CursorProviderType:
 		return false
 	}
-	return p.Type != "kimi" || p.Mode == "platform"
+	return true
 }
 
 // EffectiveAPIKey returns the key to pass to LLM clients. Resolution order:
@@ -394,20 +394,12 @@ func (p *ProviderConfig) Validate() error {
 		default:
 			return fmt.Errorf("providers[%s].region: must be global or china", p.Name)
 		}
-		if p.Mode != "platform" {
-			if p.APIBase != "" {
-				return fmt.Errorf("providers[%s].api_base: not allowed for kimi subscription", p.Name)
-			}
-			if p.APIKey != "" {
-				return fmt.Errorf("providers[%s].api_key: not allowed for kimi subscription", p.Name)
-			}
-			if p.APIKeyCommand != "" {
-				return fmt.Errorf("providers[%s].api_key_command: not allowed for kimi subscription", p.Name)
-			}
+		if p.Mode != "platform" && p.APIBase != "" {
+			return fmt.Errorf("providers[%s].api_base: not allowed for kimi subscription", p.Name)
 		}
-		// A platform row's key is checked at runtime through EffectiveAPIKey
-		// (readiness), like every other provider: loading a config must not
-		// require the key or the credential helper to be present.
+		// Both Kimi modes resolve a key at runtime through EffectiveAPIKey.
+		// Kimi Code falls back to managed or CLI OAuth when no key is set;
+		// loading a config must not require either credential to be present.
 	}
 	if p.UserAgent != "" && p.UserAgent != "openai" && p.UserAgent != "anthropic" && p.UserAgent != "coddy" {
 		return fmt.Errorf("providers[%s]: user_agent must be openai, anthropic or coddy", p.Name)

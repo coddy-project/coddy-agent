@@ -23,6 +23,25 @@ describe("Kimi onboarding", () => {
       }),
     ]);
   });
+  it("saves a Kimi Code API key", () => {
+    const preset = PROVIDER_PRESETS.find((p) => p.id === "kimi")!;
+    const doc = buildOnboardingConfig({
+      preset,
+      apiKey: "test-key",
+      apiBase: "",
+      proxy: "",
+      modelId: "",
+      baseDoc: {},
+      catalog: [],
+      managedLogin: false,
+      kimiMode: "subscription",
+      kimiRegion: "global",
+    });
+    expect(doc.providers).toEqual([
+      expect.objectContaining({ mode: "subscription", api_key: "test-key" }),
+    ]);
+  });
+
   it("offers Kimi and saves each mode and region", () => {
     const preset = PROVIDER_PRESETS.find((item) => item.id === "kimi");
     expect(preset).toBeDefined();

@@ -122,13 +122,14 @@ providers:
   #   type: codex
   #   # usage_limits_panel: false
 
-  # Kimi Code subscription. The default region is global (kimi.ai); use
-  # region: china for kimi.com. A provider proxy applies to sign-in, refresh,
-  # model discovery, usage, and inference.
+  # Kimi Code API key or subscription. The default region is global (kimi.ai);
+  # use region: china for kimi.com. An explicit key wins over account sign-in.
+  # A provider proxy applies to sign-in, refresh, model discovery, usage, and inference.
   # - name: kimi
   #   type: kimi
   #   mode: subscription
   #   region: global
+  #   # api_key: "${KIMI_API_KEY}"
   #   # proxy: "http://127.0.0.1:8888"
   #
   # Kimi Platform uses an API key and separate endpoints, not the subscription.

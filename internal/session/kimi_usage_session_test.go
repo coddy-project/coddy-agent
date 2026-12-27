@@ -119,6 +119,28 @@ func TestKimiUsageUsesProviderProxy(t *testing.T) {
 	}
 }
 
+func TestKimiUsageAPIKeySkipsOAuthStore(t *testing.T) {
+	requests := make(chan string, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.Host
+		http.Error(w, "test proxy", http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	p := config.ProviderConfig{Name: "kimi", Type: "kimi", APIKey: "secret", KimiIdentity: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Proxy: proxy.URL}
+	_, err := (&Manager{}).fetchProviderUsage(context.Background(), p, "", false)
+	if err == nil {
+		t.Fatal("expected proxy failure")
+	}
+	select {
+	case got := <-requests:
+		if got != "CONNECT api.kimi.ai:443" {
+			t.Fatalf("proxy request: %s", got)
+		}
+	default:
+		t.Fatal("API-key usage request did not reach proxy")
+	}
+}
+
 func TestKimiCachedUsageHidesChangedCredential(t *testing.T) {
 	if !llm.KimiRefreshSupported() {
 		t.Skip("managed Kimi storage requires secure durable locking")

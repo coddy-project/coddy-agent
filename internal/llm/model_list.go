@@ -344,19 +344,20 @@ func listKimiProviderModels(ctx context.Context, in ProviderInput) ([]ModelEntry
 	var err error
 	if in.Mode == "" || in.Mode == "subscription" {
 		if strings.TrimSpace(in.APIKey) != "" {
-			return nil, fmt.Errorf("kimi: subscription does not accept an API key")
-		}
-		source, err := kimiInputSource(in)
-		if err != nil {
-			return nil, err
-		}
-		_, _, err = source.WithCredential(ctx, func(token string) error {
-			var e error
-			models, e = ListKimiModels(ctx, in.Mode, in.Region, token, in.ProxyURL)
-			return e
-		})
-		if err != nil {
-			return nil, err
+			models, err = ListKimiModels(ctx, in.Mode, in.Region, in.APIKey, in.ProxyURL)
+		} else {
+			source, err := kimiInputSource(in)
+			if err != nil {
+				return nil, err
+			}
+			_, _, err = source.WithCredential(ctx, func(token string) error {
+				var e error
+				models, e = ListKimiModels(ctx, in.Mode, in.Region, token, in.ProxyURL)
+				return e
+			})
+			if err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		models, err = ListKimiModels(ctx, in.Mode, in.Region, in.APIKey, in.ProxyURL)

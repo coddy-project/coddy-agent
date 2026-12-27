@@ -619,14 +619,6 @@ function providerFieldOverride(
                   ]
             }
           />
-          {mode &&
-          rowText(ctx.parentObj, "mode") !== "platform" &&
-          (rowText(ctx.parentObj, "api_key").trim() ||
-            rowText(ctx.parentObj, "api_key_command").trim()) ? (
-            <p className="settings-error">
-              {translate("kimiAuth.removePlatformCredentials")}
-            </p>
-          ) : null}
         </div>
         {mode && rowText(ctx.parentObj, "mode") !== "platform" ? (
           <KimiAuthField
