@@ -48,7 +48,7 @@ type mount struct {
 
 func New(home, session, cwd, surface string) *Host {
 	k := feedKey{home, session}
-	h := &Host{key: k, cwd: cwd, surface: surface, mounts: map[string]*mount{}, tested: map[string]time.Time{}, sources: []string{}}
+	h := &Host{key: k, incomplete: true, cwd: cwd, surface: surface, mounts: map[string]*mount{}, tested: map[string]time.Time{}, sources: []string{}}
 	h.f = watch(k)
 	h.f.mu.Lock()
 	h.sequence = h.f.sequence
@@ -106,6 +106,13 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 		in.Handled = false
 	}
 	events := h.f.since(h.sequence)
+	// Detect eviction before filtering by panel subscriptions. A client
+	// joining a live session may also have missed the start of its first turn.
+	gap := false
+	if len(events) > 0 {
+		first := events[0]
+		gap = first.Sequence != h.sequence+1 || (h.sequence == 0 && first.Type != "turn.started")
+	}
 	for _, e := range events {
 		if e.Turn != h.turn || e.Type == "turn.started" {
 			h.turn = e.Turn
@@ -128,6 +135,10 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	if in != nil && h.offer != nil && in.Key == h.offer.Key && in.Revision == h.offer.Revision && in.ID == "dismiss" {
 		h.offer = nil
 		in.Handled = true
+	}
+	if gap {
+		first := events[0]
+		events = append([]Event{{Type: "history.gap", Sequence: first.Sequence - 1, Turn: first.Turn, Time: first.Time, Data: map[string]any{}}}, events...)
 	}
 	frames := []Frame{}
 	visible := map[string]bool{}
@@ -194,7 +205,7 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 				}
 				continue
 			}
-			if !completed || h.incomplete && slices.Contains(entry.Permissions, "changes.read") || time.Since(h.tested[key]) < time.Duration(r.Cooldown)*time.Second {
+			if !completed || h.incomplete || time.Since(h.tested[key]) < time.Duration(r.Cooldown)*time.Second {
 				continue
 			}
 			if h.actionAvailable(r, frames, entries, prefs, false) && h.recommend(ctx, entry, r, entries) && store.CheckEnabled(entry.ID, entry.SHA256) == nil {
@@ -364,6 +375,22 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 			}
 		}
 		events = nil
+		// Newly mounted panels have no state for events already consumed.
+		if h.sequence > 0 && slices.Contains(m.panel.Events, "history.gap") {
+			events = []Event{{Type: "history.gap", Sequence: h.sequence, Turn: h.turn, Time: time.Now().UnixMilli(), Data: map[string]any{}}}
+		}
+	}
+	if h.cwd != "" && slices.Contains(g.h.Uses, "kv") {
+		data, err := (&extensions.LocalHost{Home: h.key.home}).Call(ctx, extensions.HostRequest{Extension: g.entry.ID, SessionID: h.key.session, Operation: "kv.get", Data: json.RawMessage(`{"scope":"session","key":"view","versioned":true}`)})
+		if err != nil {
+			return err
+		}
+		if string(data) != m.kv {
+			dirty = true
+			m.kv = string(data)
+			// The input refers to the rendered storage snapshot.
+			in = nil
+		}
 	}
 	if in != nil && in.Key == m.frame.Key && in.Revision == m.frame.Revision {
 		dirty = true
@@ -413,16 +440,6 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 			return err
 		}
 		dirty = true
-	}
-	if h.cwd != "" && slices.Contains(g.h.Uses, "kv") {
-		data, err := (&extensions.LocalHost{Home: h.key.home}).Call(ctx, extensions.HostRequest{Extension: g.entry.ID, SessionID: h.key.session, Operation: "kv.get", Data: json.RawMessage(`{"scope":"session","key":"view"}`)})
-		if err != nil {
-			return err
-		}
-		if string(data) != m.kv {
-			dirty = true
-			m.kv = string(data)
-		}
 	}
 	if !dirty {
 		return nil

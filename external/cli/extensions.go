@@ -19,6 +19,7 @@ type panelJob struct {
 	width, height int
 	input         *views.Input
 	generation    uint64
+	lease         string
 }
 
 type panelHost interface {
@@ -57,6 +58,7 @@ func (p *attachedPanels) Close() {
 
 type consolePanels struct {
 	generation uint64
+	lease      string
 	unsent     map[string][]string
 	frames     []views.Frame
 	active     string
@@ -70,6 +72,7 @@ type consolePanels struct {
 // even when a session is reopened before the previous poll reaches the UI.
 func (p *consolePanels) reset() {
 	p.generation++
+	p.lease = ""
 	p.frames = nil
 	p.active = ""
 	p.focus = false
@@ -91,6 +94,7 @@ func (a *App) startPanels(ctx context.Context) {
 	go func() {
 		defer close(done)
 		var h panelHost
+		var remote *attachedPanels
 		defer func() {
 			if h != nil {
 				h.Close()
@@ -111,20 +115,32 @@ func (a *App) startPanels(ctx context.Context) {
 						h.Close()
 					}
 					if attached {
-						h = &attachedPanels{service: service, session: j.session}
+						remote = &attachedPanels{service: service, session: j.session}
+						h = remote
 					} else {
 						h = views.New(home, j.session, j.cwd, "cli")
 					}
 					previous = nil
+					lastErr = ""
 				}
 				prev = j
-				frames, err := h.Step(ctx, j.width, j.height, j.input)
+				// A service restart can reuse the same panel key and revision.
+				// Never replay an action queued for the lost connection.
+				input := j.input
+				if remote != nil && input != nil && (j.lease == "" || j.lease != remote.token) {
+					input = nil
+				}
+				frames, err := h.Step(ctx, j.width, j.height, input)
+				lease := ""
+				if remote != nil {
+					lease = remote.token
+				}
 				problem := ""
 				if err != nil {
 					problem = tui.StripTerminalSequences(err.Error())
 				}
-				recoverText := j.input != nil && !j.input.Drafted && j.input.Value != "" && !j.input.Handled
-				if !recoverText && lastErr == problem && slices.EqualFunc(frames, previous, func(l, r views.Frame) bool { return l.Key == r.Key && l.Revision == r.Revision }) {
+				hasText := j.input != nil && j.input.Value != ""
+				if !hasText && j.lease == lease && lastErr == problem && slices.EqualFunc(frames, previous, func(l, r views.Frame) bool { return l.Key == r.Key && l.Revision == r.Revision }) {
 					continue
 				}
 				previous = frames
@@ -135,12 +151,18 @@ func (a *App) startPanels(ctx context.Context) {
 				case <-a.closed:
 					return
 				case a.updatesCh <- updateMsg{update: uiCall(func() {
-					if recoverText {
-						a.recoverPanelInput(j.session, j.input.Value)
+					currentMount := j.session == a.sessionID && j.generation == a.panels.generation
+					if hasText {
+						if !currentMount || a.switching || input == nil || !input.Handled || err != nil || j.lease != lease {
+							a.recoverPanelInput(j.session, j.input.Value)
+						} else if input.DraftPrefix != "" {
+							a.editor.InsertPaste(input.DraftPrefix + input.Value)
+						}
 					}
-					if j.session != a.sessionID || j.generation != a.panels.generation {
+					if !currentMount {
 						return
 					}
+					a.panels.lease = lease
 					a.panels.frames = frames
 					if current := a.panels.current(); current != nil {
 						var available []viewControl
@@ -212,12 +234,12 @@ func (a *App) pollPanels(input *views.Input, reload bool) {
 	if a.term.Columns() < 100 {
 		height = min(8, height)
 	}
-	job := panelJob{a.sessionID, cwd, a.term.Columns(), height, input, a.panels.generation}
+	job := panelJob{a.sessionID, cwd, a.term.Columns(), height, input, a.panels.generation, a.panels.lease}
 	select {
 	case a.panels.jobs <- job:
 	default:
 		if input != nil {
-			if input.Value != "" && !input.Drafted {
+			if input.Value != "" {
 				a.recoverPanelInput(a.sessionID, input.Value)
 			} else {
 				a.appendStatus(roleWarning, "Extension busy")
@@ -229,6 +251,16 @@ func (a *App) pollPanels(input *views.Input, reload bool) {
 func (a *App) panelCommand(fields []string) bool {
 	cmd := strings.TrimPrefix(fields[0], "/")
 	if cmd == "extensions" {
+		if len(fields) == 3 && fields[1] == "focus" {
+			for _, frame := range a.panels.frames {
+				if frame.Key == fields[2] && frame.Offer == nil {
+					a.panels.focusPanel(frame.Key, false)
+					return true
+				}
+			}
+			a.appendStatus(roleWarning, "Extension panel unavailable")
+			return true
+		}
 		if len(fields) == 2 && fields[1] == "dismiss" {
 			for _, frame := range a.panels.frames {
 				if frame.Offer != nil {
@@ -288,7 +320,7 @@ func (a *App) panelCommand(fields []string) bool {
 					a.appendStatus(roleError, tui.StripTerminalSequences(err.Error()))
 					return
 				}
-				a.appendStatus(roleDim, "/extensions <id/panel> cli|web on|off|reset · /extensions reload")
+				a.appendStatus(roleDim, "/extensions <id/panel> cli|web on|off|reset · /extensions focus <id/panel> · /extensions reload")
 				for _, line := range lines {
 					a.appendStatus(roleDim, line)
 				}
@@ -304,21 +336,22 @@ func (a *App) panelCommand(fields []string) bool {
 		if cmd == f.Command && slices.ContainsFunc(a.slashServer, func(s tui.AutocompleteItem) bool { return s.Value == cmd }) {
 			return false
 		}
-		p := &a.panels
-		p.active = f.Key
-		p.selected = 0
-		p.focus = true
-		if p.hidden == nil {
-			p.hidden = map[string]bool{}
-		}
-		p.hidden[f.Key] = len(fields) > 1 && fields[1] == "close"
-		if p.hidden[f.Key] {
-			p.focus = false
-		}
+		a.panels.focusPanel(f.Key, len(fields) > 1 && fields[1] == "close")
 		return true
 	}
 	return false
 }
+
+func (p *consolePanels) focusPanel(key string, hide bool) {
+	p.active = key
+	p.selected = 0
+	p.focus = !hide
+	if p.hidden == nil {
+		p.hidden = map[string]bool{}
+	}
+	p.hidden[key] = hide
+}
+
 func (p *consolePanels) current() *views.Frame {
 	for i, f := range p.frames {
 		if f.Key == p.active && !p.hidden[f.Key] {
@@ -411,22 +444,21 @@ func (a *App) panelKey(key string) bool {
 		c := choices[p.selected]
 		if c.prompt != "" {
 			p.focus = false
-			session, generation := a.sessionID, p.generation
+			session, generation, lease := a.sessionID, p.generation, p.lease
 			modal := newValuePromptModal(a.theme, f.Title, c.prompt, "", a.screen.RequestRender)
 			modal.OnDone = func(text string, ok bool) {
 				a.closeModal()
 				if !ok || strings.TrimSpace(text) == "" {
 					return
 				}
-				if frame := p.current(); a.switching || session != a.sessionID || generation != p.generation || frame == nil || frame.Revision != f.Revision || frame.Key != f.Key {
+				if frame := p.current(); a.switching || session != a.sessionID || generation != p.generation || lease != p.lease || frame == nil || frame.Revision != f.Revision || frame.Key != f.Key {
 					a.recoverPanelInput(session, text)
 					return
 				}
 				in.Action = c.action
 				in.Value = text
 				if c.draft {
-					a.editor.InsertPaste("Reply (" + f.Title + ") " + c.prompt + ": " + text)
-					in.Drafted = true
+					in.DraftPrefix = "Reply (" + f.Title + ") " + c.prompt + ": "
 				}
 				a.pollPanels(in, false)
 			}

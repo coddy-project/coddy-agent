@@ -50,10 +50,10 @@ type Action struct {
 	RowKey string `json:"rowKey,omitempty"`
 }
 type Input struct {
-	Drafted  bool   `json:"-"`
-	Handled  bool   `json:"-"`
-	Key      string `json:"key"`
-	Revision uint64 `json:"revision"`
+	DraftPrefix string `json:"-"`
+	Handled     bool   `json:"-"`
+	Key         string `json:"key"`
+	Revision    uint64 `json:"revision"`
 	Action
 	Value string `json:"value,omitempty"`
 	X     int    `json:"x,omitempty"`

@@ -14,7 +14,11 @@ func TestV5Manifest(t *testing.T) {
 	if err := parseView(base); err != nil {
 		t.Fatal(err)
 	}
+	if err := parseView(strings.Replace(base, "Weather", strings.Repeat("я", 128), 1)); err != nil {
+		t.Fatal(err)
+	}
 	for _, pair := range [][2]string{
+		{"Weather", strings.Repeat("я", 129)},
 		{`"api":5`, `"api":4`},
 		{`"cli"`, `"desktop"`},
 		{`"surfaces"`, `"surface"`},

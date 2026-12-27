@@ -447,3 +447,132 @@ func TestCompiledExamplesReplayGap(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestCompiledExamplesRejectWithdrawnTask(t *testing.T) {
+	home := t.TempDir()
+	data, err := os.ReadFile(catalogZIP(t, "human-tasks"))
+	check(t, err)
+	entry := install(t, home, data)
+	rt, err := extensions.RuntimeForHome(home)
+	check(t, err)
+	call := func(tool, title string) {
+		b, err := rt.InvokeSession(t.Context(), entry, "tool.call", extensions.SessionContext{ID: "s"}, map[string]any{"tool": "human_tasks_" + tool, "arguments": map[string]string{"title": title}}, &extensions.LocalHost{Home: home})
+		check(t, err)
+		if !strings.Contains(string(b), "Open tasks:") {
+			t.Fatal(string(b))
+		}
+
+	}
+	call("assign", "Approve")
+	call("assign", "Reject")
+	h := New(home, "s", home, "web")
+	defer h.Close()
+	f := frames(t, h, nil)[0]
+
+	in := Input{Key: f.Key, Revision: f.Revision, Action: Action{ID: f.View.Children[1].Action}, Value: "Yes"}
+	call("withdraw", "Approve")
+	f = frames(t, h, &in)[0]
+	if f.View.Children[1].Action == in.ID || !strings.Contains(f.View.Children[1].Label, "Reject") {
+		t.Fatal("ambiguous action after withdrawal")
+	}
+	if in.Handled {
+		t.Error("accepted a reply to the withdrawn task")
+	}
+}
+
+func TestCompiledExamplesReplayEvictedEdit(t *testing.T) {
+	home := t.TempDir()
+	data, err := os.ReadFile(catalogZIP(t, "replay-theater"))
+	check(t, err)
+	install(t, home, data)
+	h := New(home, "s", home, "web")
+	defer h.Close()
+	frames(t, h, nil)
+	Publish(home, "s", "turn.started", nil)
+	frames(t, h, nil)
+	Edit(home, "s", home, "one.go", "a", "b")
+	for range 512 {
+		Publish(home, "s", "tool.started", nil)
+	}
+	Edit(home, "s", home, "two.go", "a", "b")
+	Publish(home, "s", "turn.ended", nil)
+	v := frames(t, h, nil)[0].View
+	if v.Type != "text" || !strings.Contains(v.Text, "incomplete") {
+		t.Errorf("a gap inside one turn showed %q instead of an incomplete history", v.Text)
+	}
+}
+
+func TestRecommendationWaitsForObservedTurnStart(t *testing.T) {
+	home := t.TempDir()
+	probe(t, home, "run", "probe")
+	for _, existing := range []bool{false, true} {
+		if existing {
+			watcher := New(home, "s", home, "cli")
+			defer watcher.Close()
+		}
+		Publish(home, "s", "turn.started", nil)
+		h := New(home, "s", home, "web")
+		defer h.Close()
+		h.CaptureSources([]string{"browser"})
+		frames(t, h, nil)
+		Edit(home, "s", home, "chat.tsx", "a", "b")
+		Publish(home, "s", "turn.ended", nil)
+		for _, f := range frames(t, h, nil) {
+			if f.Offer != nil {
+				t.Errorf("offer %s on turn=%d incomplete=%v without seen turn.started", f.Key, h.turn, h.incomplete)
+			}
+		}
+
+		Publish(home, "s", "turn.started", nil)
+		Edit(home, "s", home, "chat.tsx", "b", "c")
+		Publish(home, "s", "turn.ended", nil)
+		if len(frames(t, h, nil)) != 2 {
+			t.Fatal("complete turn did not trigger an offer")
+		}
+	}
+}
+
+func TestCompiledExamplesFlightdeckGap(t *testing.T) {
+	home := t.TempDir()
+	data, err := os.ReadFile(catalogZIP(t, "flightdeck"))
+	check(t, err)
+	install(t, home, data)
+	h := New(home, "s", home, "web")
+	defer h.Close()
+	snapshot := func() string {
+		parts := []string{}
+		for _, row := range frames(t, h, nil)[0].View.Children {
+			parts = append(parts, row.Text)
+		}
+		return strings.Join(parts, " | ")
+	}
+	snapshot()
+	emit := func(kind string) {
+		Publish(home, "s", kind, map[string]any{"name": "worker", "agentId": "id", "call_id": "c"})
+	}
+	emit("turn.started")
+	emit("agent.spawned")
+	emit("permission.requested")
+	if v := snapshot(); !strings.Contains(v, "worker") {
+		t.Fatal(v)
+	}
+	emit("permission.answered")
+	emit("agent.completed")
+	emit("turn.ended")
+	// A sleeping browser tab can skip several turns made in another client.
+	for range 3 {
+		emit("turn.started")
+		emit("turn.ended")
+	}
+	current := snapshot()
+	if !strings.Contains(current, "incomplete") {
+		t.Fatal(current)
+	}
+	emit("turn.started")
+	emit("turn.ended")
+	current = snapshot()
+
+	if strings.Contains(current, "Agents: worker") || strings.Contains(current, "1 pending") {
+		t.Error("resolved activity persisted after feed eviction")
+	}
+}

@@ -76,6 +76,14 @@ type Fields = {
 const json = { "Content-Type": "application/json" };
 
 export function ViewPreferences({ entry }: { entry: ExtensionEntry }) {
+  return (
+    <PreferenceControls key={entry.id + "/" + entry.sha256} entry={entry} />
+  );
+}
+
+function PreferenceControls({ entry }: { entry: ExtensionEntry }) {
+  const [ready, setReady] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [prefs, setPrefs] = useState<Record<string, boolean>>({});
   const [err, error] = useState("");
   const { t } = useT();
@@ -84,9 +92,14 @@ export function ViewPreferences({ entry }: { entry: ExtensionEntry }) {
     extensionRequest("/views/preferences")
       .then((r) => r.json())
       .then((p) => {
-        if (!stopped) setPrefs(p);
+        if (!stopped) {
+          setPrefs(p);
+          setReady(true);
+        }
       })
-      .catch((e) => error(String(e)));
+      .catch((e) => {
+        if (!stopped) error(String(e));
+      });
     return () => {
       stopped = true;
     };
@@ -96,7 +109,9 @@ export function ViewPreferences({ entry }: { entry: ExtensionEntry }) {
     surface: string,
     visible: boolean | null,
   ) => {
+    if (!ready || saving) return;
     try {
+      setSaving(true);
       await extensionRequest("/views/preferences", {
         method: "PUT",
         headers: json,
@@ -118,6 +133,8 @@ export function ViewPreferences({ entry }: { entry: ExtensionEntry }) {
       error("");
     } catch (e) {
       error(String(e));
+    } finally {
+      setSaving(false);
     }
   };
   return (
@@ -138,7 +155,7 @@ export function ViewPreferences({ entry }: { entry: ExtensionEntry }) {
                   <input
                     type="checkbox"
                     checked={checked}
-                    disabled={!p.surfaces.includes(surface)}
+                    disabled={!ready || saving || !p.surfaces.includes(surface)}
                     onChange={() => void update(p.id, surface, !checked)}
                   />
                   {surface === "web" ? "Web UI" : "CLI"}
@@ -147,6 +164,7 @@ export function ViewPreferences({ entry }: { entry: ExtensionEntry }) {
                   <button
                     type="button"
                     className="settings-btn"
+                    disabled={saving}
                     onClick={() => void update(p.id, surface, null)}
                   >
                     {t("extensions.viewReset")}

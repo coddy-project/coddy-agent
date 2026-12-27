@@ -4,8 +4,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
@@ -169,4 +171,169 @@ func TestPanelUnicodeShortcut(t *testing.T) {
 	if !a.handleGlobalKey([]byte("я")) || len(p.jobs) != 1 || (<-p.jobs).input.ID != "open" {
 		t.Fatal("Cyrillic shortcut was not dispatched")
 	}
+}
+
+type reconnectingPanelService struct {
+	resumePanelBackend
+	sent chan string
+}
+
+func (s reconnectingPanelService) PortableViews(_ context.Context, session, token string, _, _ int, in *views.Input, closing bool) ([]views.Frame, string, error) {
+	if closing {
+		return nil, "", nil
+	}
+	if in != nil {
+		s.sent <- token + " " + in.Value
+		in.Handled = true
+	}
+	if token == "lease1" {
+		return nil, "", errors.New("view expired")
+	}
+	if token == "" {
+		token = <-s.sent
+	}
+	return []views.Frame{{Key: "tasks/main", Command: "demo", Title: "Tasks", Revision: 1, View: &views.Node{Type: "input", Action: "reply", Label: token}}}, token, nil
+}
+
+func TestPanelRejectsPreviousLease(t *testing.T) {
+	a := newTestApp(t)
+	s := reconnectingPanelService{sent: make(chan string, 4)}
+	s.sent <- "lease1"
+	s.sent <- "lease2"
+	a.mgr = s
+	a.sessionID = "sample"
+	a.attachedLocal = true
+	a.startPanels(t.Context())
+	defer a.panelCancel()
+	pump := func() {
+		select {
+		case msg := <-a.updatesCh:
+			msg.update.(uiCall)()
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing update")
+		}
+	}
+	pump()
+	if !a.dispatchSlash("/demo") || !a.panelKey("enter") {
+		t.Fatal("modal")
+	}
+	modal := a.modal.(*valuePromptModal)
+	if a.panels.current().View.Label != "lease1" {
+		t.Fatal("missing initial frame")
+	}
+	a.pollPanels(nil, false)
+	pump()
+	a.pollPanels(nil, false)
+	pump()
+	if a.panels.current().View.Label != "lease2" {
+		t.Fatal("missing replacement frame")
+	}
+	modal.OnDone("original reply", true)
+	if len(a.panels.jobs) != 0 || a.modal == nil {
+		t.Fatal("old input not recovered")
+	}
+	// Also simulate an action already in the queue when the service restarted.
+	a.closeModal()
+	a.panels.jobs <- panelJob{session: "sample", lease: "lease1", input: &views.Input{Value: "queued reply", Key: "tasks/main", Revision: 1}}
+	pump()
+	if len(s.sent) != 0 || a.modal == nil {
+		t.Fatal("queued stale input was sent or lost")
+	}
+}
+
+type offlinePanelService struct{ resumePanelBackend }
+
+func (s offlinePanelService) PortableViews(_ context.Context, session, token string, _, _ int, in *views.Input, closing bool) ([]views.Frame, string, error) {
+	if session == "ok" {
+		return []views.Frame{{Key: "good/main", Revision: 1}}, "ok", nil
+	}
+	return nil, "", errors.New("refresh views")
+}
+
+func TestPanelReportsIdenticalErrorsOnSeparateMounts(t *testing.T) {
+	a := newTestApp(t)
+	a.mgr = offlinePanelService{}
+	a.sessionID = "sampleA"
+	a.attachedLocal = true
+	a.startPanels(t.Context())
+	defer a.panelCancel()
+	a.sessionID = "sampleB"
+	a.pollPanels(nil, true)
+	a.sessionID = "ok"
+	a.pollPanels(nil, true)
+	for n := 1; n <= 3; n++ {
+		select {
+		case msg := <-a.updatesCh:
+			msg.update.(uiCall)()
+			if len(a.panels.frames) > 0 {
+				if n != 3 {
+					t.Errorf("expected 2 error updates then OK, got %d error updates", n-1)
+				}
+				return
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing update")
+		}
+	}
+}
+
+func TestPanelFocusWithoutCommands(t *testing.T) {
+	a := newTestApp(t)
+	a.sessionID = "sample"
+	p := &a.panels
+	p.jobs = make(chan panelJob, 2)
+	for _, key := range []string{"demo/one", "demo/two"} {
+		p.frames = append(p.frames, views.Frame{Key: key, Placement: "right", Revision: 1, View: &views.Node{Type: "button", Action: "go", Label: key}})
+	}
+	for _, key := range []string{"demo/two", "demo/one"} {
+		if !a.dispatchSlash("/extensions focus "+key) || !p.focus || p.current() == nil || p.current().Key != key {
+			t.Fatal("cannot focus", key)
+		}
+		if !a.panelKey("enter") || len(p.jobs) != 1 || (<-p.jobs).input.Key != key {
+			t.Fatal("wrong action", key)
+		}
+	}
+}
+
+func TestPanelDraftRequiresConfirmation(t *testing.T) {
+	for _, accept := range []bool{false, true} {
+		a := newTestApp(t)
+		a.mgr = draftPanelService{accept: accept}
+		a.sessionID = "sample"
+		a.attachedLocal = true
+		a.startPanels(t.Context())
+		pump := func() {
+			select {
+			case msg := <-a.updatesCh:
+				msg.update.(uiCall)()
+			case <-time.After(5 * time.Second):
+				t.Fatal("no panel update")
+			}
+		}
+		pump()
+		if !a.dispatchSlash("/demo") || !a.panelKey("enter") {
+			t.Fatal("missing form")
+		}
+		a.modal.(*valuePromptModal).OnDone("yes", true)
+		if a.editor.Text() != "" {
+			t.Fatal("draft inserted before confirmation")
+		}
+		pump()
+		a.panelCancel()
+		if accept != strings.Contains(a.editor.Text(), "yes") || (a.modal != nil) == accept {
+			t.Fatal("wrong confirmation handling", accept, a.editor.Text())
+		}
+	}
+}
+
+type draftPanelService struct {
+	resumePanelBackend
+	accept bool
+}
+
+func (s draftPanelService) PortableViews(_ context.Context, _, _ string, _, _ int, in *views.Input, _ bool) ([]views.Frame, string, error) {
+	if in != nil {
+		in.Handled = s.accept
+	}
+	return []views.Frame{{Key: "tasks/main", Command: "demo", Title: "Tasks", Revision: 1, View: &views.Node{Type: "input", Action: "reply", Label: "Task", Draft: true}}}, "lease", nil
 }

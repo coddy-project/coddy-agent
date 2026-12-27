@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type ViewsManifest struct {
@@ -116,7 +117,7 @@ func validateV5(b *bundle) error {
 	}
 	ids, commands, names := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	target := func(t *ViewTarget) bool {
-		if !validID(t.ID) || ids[t.ID] || strings.TrimSpace(t.Title) == "" || len(t.Title) > 128 || strings.ContainsFunc(t.Title, controlChar) || !validSubset(t.Surfaces, v.Surfaces) {
+		if !validID(t.ID) || ids[t.ID] || strings.TrimSpace(t.Title) == "" || utf8.RuneCountInString(t.Title) > 128 || strings.ContainsFunc(t.Title, controlChar) || !validSubset(t.Surfaces, v.Surfaces) {
 			return false
 		}
 		ids[t.ID] = true
@@ -176,7 +177,7 @@ func validateV5(b *bundle) error {
 		uses := func(scope string) bool { return slices.Contains(p.Renderer.Uses, scope) }
 		for _, e := range p.Events {
 			switch e {
-			case "turn.started", "turn.completed", "turn.failed", "turn.cancelled", "session.start":
+			case "history.gap", "turn.started", "turn.completed", "turn.failed", "turn.cancelled", "session.start":
 			case "file.editApplied":
 				if !uses("changes.read") {
 					return bad("need changes.read")
@@ -201,13 +202,13 @@ func validateV5(b *bundle) error {
 	for i := range v.Recommendations {
 		r := &v.Recommendations[i]
 		a := &r.Action
-		if !target(&r.ViewTarget) || !has("views.recommend") || r.When.Event != "turn.completed" || r.When.Outcome != "" && r.When.Outcome != "completed" || r.Cooldown < 0 || r.Cooldown > 31536000 || len(r.Description) > 512 || strings.ContainsFunc(r.Description, controlChar) {
+		if !target(&r.ViewTarget) || !has("views.recommend") || r.When.Event != "turn.completed" || r.When.Outcome != "" && r.When.Outcome != "completed" || r.Cooldown < 0 || r.Cooldown > 31536000 || utf8.RuneCountInString(r.Description) > 512 || strings.ContainsFunc(r.Description, controlChar) {
 			return bad("invalid recommendation")
 		}
 		if a.Label == "" {
 			a.Label = a.Command
 		}
-		if (a.Type != "run" && a.Type != "installAndRun") || !validID(a.Target) || !validID(a.Command) || a.Label == "" || len(a.Label) > 80 || strings.ContainsFunc(a.Label, controlChar) {
+		if (a.Type != "run" && a.Type != "installAndRun") || !validID(a.Target) || !validID(a.Command) || a.Label == "" || utf8.RuneCountInString(a.Label) > 80 || strings.ContainsFunc(a.Label, controlChar) {
 			return bad("invalid recommendation action")
 		}
 		if r.Predicate != nil && (!handler(*r.Predicate, true) || r.Predicate.Surfaces != nil) {

@@ -104,6 +104,13 @@ test("a portable list sends the action, stable row and frame revision", async ()
   expect(screen.getByText("See changes")).toBeTruthy();
 });
 test("surface switches respect the package allowlist", async () => {
+  let resolve!: (response: Response) => void;
+  request.mockImplementationOnce(
+    () =>
+      new Promise<Response>((done) => {
+        resolve = done;
+      }),
+  );
   request.mockImplementation(async () => Response.json({}));
   const entry = {
     id: "test",
@@ -123,8 +130,15 @@ test("surface switches respect the package allowlist", async () => {
   expect((screen.getByLabelText("Web UI") as HTMLInputElement).disabled).toBe(
     true,
   );
-  fireEvent.click(screen.getByLabelText("CLI"));
-  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  const toggle = screen.getByLabelText("CLI") as HTMLInputElement;
+  expect(toggle.disabled).toBe(true);
+  fireEvent.click(toggle);
+  expect(request).toHaveBeenCalledTimes(1);
+  resolve(Response.json({}));
+  await waitFor(() => expect(toggle.disabled).toBe(false));
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle.checked).toBe(false));
+  expect(request).toHaveBeenCalledTimes(2);
   expect(JSON.parse(request.mock.calls[1]![1].body)).toMatchObject({
     surface: "cli",
     visible: false,

@@ -10,11 +10,15 @@ Start with [Your first JavaScript extension](../tutorials/first-extension.md) fo
 
 A package can provide a single view for the interactive console and Web UI. Use `views.surfaces` to allow `["web","cli"]` or one of them. A panel or recommendation can narrow that set and use `default_surfaces` to start on just one client. Operators can override the default per contribution in Settings or with `/extensions filetree/main web off`. Use `reset` to restore the manifest default. The preferences follow the installation.
 
-Run `coddy extensions validate ZIP` and `coddy extensions install ZIP`, review the digest and permissions, then use `coddy extensions enable ID SHA256`. In the console type `/extensions` to inspect visibility. The [seven example packages and API reference](https://github.com/coddy-project/coddy-extentions/blob/0352fb81145b30f0cd95e6ea9935afb91a2f494f/api-v5/README.md) cover JavaScript controllers, WASM drawing and virtual rows, interactive tasks, edit history and card predicates.
+Run `coddy extensions validate ZIP` and `coddy extensions install ZIP`, review the digest and permissions, then use `coddy extensions enable ID SHA256`. In the console type `/extensions` to inspect visibility. The [seven example packages and API reference](https://github.com/coddy-project/coddy-extentions/blob/546cf2472d48dc3b1d1f30a153f71bff3704f66b/api-v5/README.md) cover JavaScript controllers, WASM drawing and virtual rows, interactive tasks, edit history and card predicates.
 
 When the console connects to a local `coddy serve`, the service runs its panels so they receive edits from the same session. With `--remote`, the console only receives turn, tool and usage updates. If a folder moves, refresh its parent. After a panel error, focus the panel and press Enter to retry or use Retry in the Web UI.
 
 In the console, Page Up and Page Down account for the height of each list item. After `/resume`, forms from the previous session close. A drawing region shortcut (`regions[].key`) takes a single Unicode code point, such as `я`. A panel with `workspace.read` receives the file list on its first render even when it subscribes to `file.editApplied`.
+
+Use `/extensions focus filetree/main` to focus a panel by ID even if it has no command of its own. If the panel's storage changes or the local service disconnects during input, review the unconfirmed text and copy it before closing the recovery form. Coddy adds a reply to the draft only after the host accepts it.
+
+For panels that accumulate events, subscribe to `history.gap`. On a gap, discard stale counters and mark the history incomplete. The host checks recommendations only for turns it observed from start to finish without gaps.
 
 For concurrent updates, send `versioned: true` with `kv.get`. Pass the returned `version` as `if_match` in `kv.put`. If another writer has changed the value, the host returns `{"ok":false,"conflict":true}` and leaves the stored value intact. Read it again before retrying.
 
@@ -64,7 +68,19 @@ The id uses lowercase ASCII letters, digits and hyphens, starts with a letter an
 
 Before the first app render, the browser fetches the enabled packages' `ui.styles` and the legacy engine's `ui.compat_styles` and installs them. Activation adopts the same nodes later, so nothing flashes or loads twice. This gate waits for CSS only, never for JavaScript evaluation or `activate()`; a stalled or broken asset gives up after five seconds and is reported on the extension card instead of holding the app off the screen.
 
-The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `context.manage`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
+The optional `permissions` array accepts up to 32 scopes. Coddy rejects packages that declare unknown scopes. API v5 adds `views.render`, `views.commands`, `views.draft`, `views.recommend`, `usage.read`, `changes.read`, `activity.read` and `agents.read` for panels and recommendations. Declare each renderer scope in both `permissions` and the renderer's `uses`. Browser code runs only after you enable the package. Host calls from a backend also check the calling tool's `uses`.
+
+| Area | Other supported scopes |
+| --- | --- |
+| Browser and IDE | `ui.page`, `ui.alter`, `ide.actions` |
+| Sessions | `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `sessions.append`, `sessions.stop` |
+| Workspace and processes | `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec` |
+| Storage and configuration | `kv`, `config.read`, `config.write`, `blobs` |
+| Channels | `channels.listen`, `channels.serve`, `channels.deliver`, `channels.commands`, `messages.transform` |
+| Events and automation | `events.publish`, `events.read`, `events.content.read`, `hooks.run`, `schedules.run` |
+| Questions and permissions | `questions.ask`, `questions.answer`, `permissions.answer`, `permissions.decide` |
+| Tools and context | `tools.execute`, `tools.call`, `context.submit`, `context.manage`, `llm.complete` |
+| Network and API | `net.fetch`, `api.publish`, `crypto.hmac` |
 
 `required_features` names the API capabilities the package needs, such as `composer.controls`, `stream.text`, `providers.upsert` or `theme.color`. `engines.coddy` holds space-separated semver comparisons, for example `>=1.4.23 <2.0.0`. Coddy checks both before it reads or imports the module. A missing feature or an incompatible host leaves an actionable error in Settings and runs no package code.
 
@@ -582,7 +598,7 @@ python -m zipfile -c stream-tools.zip manifest.json main.js
 
 ## Extensions API v2
 
-API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds; a package with `api` 5 or higher is refused at installation with an unsupported-version error.
+API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds. Coddy supports API versions 1 through 5 and rejects packages that require a later version.
 
 ![Extensions v2 package, backend runtime and browser WebAssembly paths](../assets/diagrams/extensions-v2.png)
 
@@ -729,7 +745,7 @@ No manifest key is needed for a frontend `.wasm` file. The complete `wasm-ui` ex
 
 ## Extensions API v3
 
-API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, a package with `api` 5 or higher is refused at installation, and packages on API 1 and 2 run as before.
+API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, and packages on API 1 and 2 run as before. Coddy rejects packages with `api` above 5.
 
 ### A module built by a toolchain
 
