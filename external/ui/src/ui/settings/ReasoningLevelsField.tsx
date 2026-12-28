@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Combobox } from "./Combobox";
 import { FieldLabel } from "./FieldHint";
 import { IconTrash } from "./SchemaForm";
@@ -6,14 +6,14 @@ import { useReasoningLevels } from "./useReasoningLevels";
 import { useT } from "../i18n/I18nProvider";
 
 /** Level names the config package defines. The combobox stays editable, so a
- * provider tier that detection never emits (Codex "xhigh") can still be typed. */
+ * provider tier missing from these suggestions can still be typed. */
 const KNOWN_LEVELS = ["minimal", "none", "low", "medium", "high"];
 
 /**
  * ReasoningLevelsField edits models[].reasoning_levels, whose three states mean
  * three different things and are easy to confuse:
  *
- *   key absent  - auto-detect the levels from the model id (the default)
+ *   key absent  - use catalog or model-id detection (the default)
  *   []          - hide the composer's reasoning selector for this model
  *   [a, b, ...] - offer exactly these levels
  *
@@ -42,11 +42,13 @@ export function ReasoningLevelsField(props: {
   const explicit = Array.isArray(value) ? value.map((v) => `${v}`) : null;
   const modelId = model.trim();
 
-  // Whatever the last fetch said was about the previous id, and an answer still
-  // in flight for it must not land on the new one.
+  // Keep the full set while editing so a deleted tier can be picked again.
+  // A new model or provider invalidates the suggestions and the pending read.
+  const [suggestions, setSuggestions] = useState(KNOWN_LEVELS);
   useEffect(() => {
     reset();
-  }, [modelId, reset]);
+    setSuggestions(KNOWN_LEVELS);
+  }, [modelId, providerType, reset]);
 
   // The form hands this field a fresh onChange on every render, closed over the
   // model entry as it was at that render. A fetch resolves later, so it must
@@ -58,7 +60,7 @@ export function ReasoningLevelsField(props: {
     onChangeRef.current = onChange;
   });
 
-  const options = KNOWN_LEVELS.map((v) => ({ value: v }));
+  const options = suggestions.map((v) => ({ value: v }));
 
   // A manual edit is the operator's newest intent: it abandons any fetch still
   // in flight so a late answer cannot replace what they just typed or removed.
@@ -102,6 +104,7 @@ export function ReasoningLevelsField(props: {
               // [] would read as the explicit opt-out, so leave the field alone
               // and let the status line explain.
               if (next && next.length > 0) {
+                if (providerType === "codex") setSuggestions(next);
                 onChangeRef.current(next);
               }
             });

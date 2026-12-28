@@ -114,3 +114,24 @@ test("reasoning selector is hidden when no levels offered", () => {
   );
   expect(screen.queryByRole("button", { name: /Reasoning level$/ })).toBeNull();
 });
+
+test("the picker follows catalog order and sends Ultra as a selection", () => {
+  const onChange = vi.fn();
+  renderComposerWithReasoning({
+    levels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+    reasoning: "xhigh",
+    onChange,
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Reasoning level$/ }));
+  const items = screen.getAllByRole("menuitemradio");
+  expect(items.map((item) => item.title)).toEqual([
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+  ]);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Ultra" }));
+  expect(onChange).toHaveBeenCalledWith("ultra");
+});

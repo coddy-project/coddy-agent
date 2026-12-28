@@ -198,6 +198,11 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.user_agent.label": "User-Agent",
   "settings.schema.providers.user_agent.desc":
     "Client identity for OpenAI-compatible and Anthropic-compatible requests. The provider SDK is the default (OpenAI/Go or Anthropic/Go); Coddy uses the running application version.",
+  "settings.schema.providers.cache_ttl.label": "Prompt cache TTL",
+  "settings.schema.providers.cache_ttl.desc":
+    "Anthropic charges 1.25 times the standard input price for 5-minute cache writes and 2 times for 1-hour cache writes.",
+  "settings.cacheTtl.default": "5 minutes (default)",
+  "settings.cacheTtl.oneHour": "1 hour",
   "extensions.title": "Extensions",
   "extensions.originalToolDetails": "Original tool details",
   "extensions.close": "Close",
@@ -1042,7 +1047,7 @@ export const messagesEn: Record<string, string> = {
   "settings.reasoning.fetching": "Fetching…",
   "settings.reasoning.useAuto": "Use auto-detected",
   "settings.reasoning.autoDetected":
-    "Auto-detected from the model id. Fetch the levels to review or override them.",
+    "Auto-detected from the provider or model ID. Fetch the levels to review or override them.",
   "settings.reasoning.overridden":
     "These exact levels are offered for this model, instead of the auto-detected ones.",
   "settings.reasoning.hidden":
@@ -1189,7 +1194,7 @@ export const messagesEn: Record<string, string> = {
     "When true, the model may emit images natively through the provider's image generation tool, and the tool is included in every chat request sent with this model.",
   "settings.schema.models.reasoning_levels.label": "Reasoning levels",
   "settings.schema.models.reasoning_levels.desc":
-    "Optional override of the reasoning levels offered for this model (e.g. low, medium, high). Leave empty to auto-detect from the model id; an explicit empty list hides the reasoning selector.",
+    "Override the reasoning levels offered for this model. Omit the key to use the Codex catalog for ChatGPT accounts or detect levels from the model ID when no catalog data is available. An empty list hides the selector.",
   "settings.schema.models.reasoning_default.label": "Default reasoning level",
   "settings.schema.models.reasoning_default.desc":
     "Reasoning level pre-selected for new chats with this model. Must be one of the resolved reasoning levels; ignored otherwise.",

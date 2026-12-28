@@ -210,6 +210,11 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.user_agent.label": "User-Agent",
   "settings.schema.providers.user_agent.desc":
     "Имя клиента в запросах к OpenAI- и Anthropic-совместимым провайдерам. По умолчанию используется имя SDK (OpenAI/Go или Anthropic/Go); Coddy передаёт версию запущенного приложения.",
+  "settings.schema.providers.cache_ttl.label": "Срок хранения промптов в кеше",
+  "settings.schema.providers.cache_ttl.desc":
+    "У Anthropic запись в кеш на 5 минут стоит на 25% дороже обычного ввода, а на час - вдвое дороже.",
+  "settings.cacheTtl.default": "5 минут (по умолчанию)",
+  "settings.cacheTtl.oneHour": "1 час",
   "extensions.title": "Расширения",
   "extensions.originalToolDetails": "Исходные данные вызова инструмента",
   "extensions.close": "Закрыть",
@@ -1086,7 +1091,7 @@ export const messagesRu: Record<string, string> = {
   "settings.reasoning.fetching": "Получение уровней рассуждений…",
   "settings.reasoning.useAuto": "Использовать автоопределение",
   "settings.reasoning.autoDetected":
-    'Определяются автоматически по идентификатору модели. Нажмите "Получить уровни рассуждений", чтобы посмотреть или переопределить их.',
+    'Coddy определяет уровни по данным провайдера или по идентификатору модели. Нажмите "Получить уровни рассуждений", чтобы проверить или изменить список.',
   "settings.reasoning.overridden":
     "Для этой модели предлагаются именно эти уровни вместо автоопределённых.",
   "settings.reasoning.hidden":
@@ -1236,7 +1241,7 @@ export const messagesRu: Record<string, string> = {
     "Если включено, модель может создавать изображения через нативный инструмент генерации изображений провайдера, а в поле ввода появляется переключатель генерации для каждого хода этой модели.",
   "settings.schema.models.reasoning_levels.label": "Уровни рассуждения",
   "settings.schema.models.reasoning_levels.desc":
-    "Необязательное переопределение уровней рассуждения для этой модели (например, low, medium, high). Пусто — автоопределение по идентификатору модели; явный пустой список скрывает селектор уровней.",
+    "Задаёт уровни рассуждения для модели. Если ключа нет, для учётных записей ChatGPT Coddy берёт уровни из каталога Codex. Если данных каталога нет, Coddy определяет уровни по идентификатору модели. Пустой список скрывает выбор уровня.",
   "settings.schema.models.reasoning_default.label":
     "Уровень рассуждения по умолчанию",
   "settings.schema.models.reasoning_default.desc":

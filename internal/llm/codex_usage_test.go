@@ -543,3 +543,21 @@ func TestCodexUsageFingerprintJWTWithoutIdentityStillTracksRotation(t *testing.T
 		t.Fatal("JWT without user claims must track rotation")
 	}
 }
+
+func TestCodexCatalogKeyDoesNotWaitForOAuthRefresh(t *testing.T) {
+	p := config.ProviderConfig{Name: "work", Type: "codex"}
+	path := filepath.Join(t.TempDir(), "auth.json")
+	want := CodexUsageFingerprint(p, path, false)
+	codexAuthMu.Lock()
+	defer codexAuthMu.Unlock()
+	key := make(chan string, 1)
+	go func() { key <- CodexCatalogFingerprint(p, path, false) }()
+	select {
+	case got := <-key:
+		if got != want {
+			t.Fatal("catalog and usage disagree on account identity")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("catalog read blocked behind token refresh")
+	}
+}

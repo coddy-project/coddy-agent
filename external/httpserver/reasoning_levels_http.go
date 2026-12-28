@@ -16,12 +16,9 @@ import (
 // would offer with no reasoning_levels override configured, so the settings form
 // can fill the field instead of asking the operator to remember the tiers. The
 // model id arrives as a query parameter because the entry being edited is not
-// saved yet. The form can request the Codex remap (that backend
-// serves gpt-5* ids but calls the lowest tier "none", not "minimal"): the form
-// sends the provider type it currently shows as provider_type, which wins over
-// the saved config so an unsaved or just-retyped provider row resolves the way
-// it will after Save; without the hint the prefix is looked up in the active
-// config.
+// saved yet. The provider_type in the form takes precedence over the saved
+// row. A saved Codex row supplies catalog levels only while it is still a
+// Codex provider in the form. The model-id fallback maps minimal to none.
 //
 // A model id that resolves to no levels is not an error: it is the honest answer
 // for a non-reasoning model, reported as {"ok":true,"levels":[],"detected":false}
@@ -93,7 +90,10 @@ func (s *Server) coddyConfigReasoningLevelsGet(w http.ResponseWriter, r *http.Re
 	// same provider-aware remap the composer and GET /v1/models use.
 	entry := &config.ModelEntry{Model: model}
 	var levels []string
-	if formType != "" {
+	if savedType == "codex" && (formType == "" || formType == savedType) {
+		s.mgr.AwaitCodexCatalog(r.Context(), c, model)
+		levels = c.ReasoningLevelsFor(entry)
+	} else if formType != "" {
 		levels = config.ReasoningLevelsForProviderType(entry, formType)
 	} else {
 		levels = c.ReasoningLevelsFor(entry)

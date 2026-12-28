@@ -4473,6 +4473,7 @@ func (a *Agent) llmProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 		APIKey:        rm.APIKey,
 		BaseURL:       rm.BaseURL,
 		UserAgent:     rm.UserAgent,
+		CacheTTL:      rm.CacheTTL,
 		ProxyURL:      rm.ProxyURL,
 		AuthPath:      rm.AuthPath,
 		NoCLILogin:    rm.NoCLILogin,
@@ -4481,6 +4482,8 @@ func (a *Agent) llmProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 		DisableStream: !rm.Stream,
 		Timeout:       time.Duration(rm.TimeoutMS) * time.Millisecond,
 		ACP:           rm.ACP,
+
+		CodexUltraEffort: a.cfg.CodexUltraFor(rm.ProviderName, rm.Model),
 		// OpenCode, Codex and OpenAI Responses use this for a stable conversation identity.
 		SessionID: a.state.GetID(),
 	}

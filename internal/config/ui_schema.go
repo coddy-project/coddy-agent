@@ -324,6 +324,13 @@ func UISchemaMap() map[string]interface{} {
 		"kimi_identity": strProp("Kimi identity", "Stable random identity of this Kimi provider row."),
 		"region":        map[string]interface{}{"type": "string", "title": "Kimi region", "description": "Kimi region; empty selects global.", "enum": []string{"", "global", "china"}},
 		"api_base":      strProp("API base URL", "Optional override of the provider's default API base URL. For neuraldeep it picks the deployment (Russia or the international mirror); for opencode it picks the gateway (the Go subscription or pay-as-you-go Console); for grok the default is https://cli-chat-proxy.grok.com/v1 and the CLI login token is sent only to that host; ignored by codex and devin, which use their official endpoints, and by acp, whose agent runs on this machine."),
+		"cache_ttl": map[string]interface{}{
+			"type":        "string",
+			"title":       "Prompt cache TTL",
+			"description": "Lifetime of prompt cache entries. For Anthropic providers only. Empty uses the Anthropic default (5 minutes).",
+			"enum":        []string{"", "5m", "1h"},
+			"default":     "",
+		},
 		"user_agent": map[string]interface{}{
 			"type":        "string",
 			"title":       "User-Agent",
@@ -372,7 +379,7 @@ func UISchemaMap() map[string]interface{} {
 		"reasoning_levels": map[string]interface{}{
 			"type":        "array",
 			"title":       "Reasoning levels",
-			"description": "Optional override of the reasoning levels offered for this model (e.g. low, medium, high). Leave empty to auto-detect from the model id; an explicit empty list hides the reasoning selector.",
+			"description": "Override the reasoning levels offered for this model. Omit the key to use the Codex catalog for ChatGPT accounts or detect levels from the model ID when no catalog data is available. An empty list hides the selector.",
 			"items":       map[string]interface{}{"type": "string"},
 		},
 		"reasoning_default": strProp("Default reasoning level",
@@ -533,7 +540,7 @@ func UISchemaMap() map[string]interface{} {
 			"title":       "LLM providers",
 			"description": "API credentials and transport selection for upstream LLM vendors.",
 			"items": objectSchema("", "", providerProps,
-				[]string{"name", "type", "enable", "region", "mode", "kimi_identity", "acp", "api_base", "user_agent", "api_key", "api_key_command", "proxy", "timeout_ms", "usage_limits_panel"},
+				[]string{"name", "type", "enable", "region", "mode", "kimi_identity", "acp", "api_base", "user_agent", "cache_ttl", "api_key", "api_key_command", "proxy", "timeout_ms", "usage_limits_panel"},
 				[]string{"name", "type"}),
 		},
 		"models": map[string]interface{}{

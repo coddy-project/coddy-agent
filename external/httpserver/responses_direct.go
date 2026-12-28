@@ -78,6 +78,7 @@ func (s *Server) handleDirectResponses(w http.ResponseWriter, r *http.Request, r
 		writeClientToolError(w, err)
 		return
 	}
+	s.mgr.AwaitCodexReasoning(r.Context(), cfg, req.Model)
 	opts, err := responsesGenerationOptions(cfg, req.Model, &req)
 	if err != nil {
 		writeOpenAIValidationError(w, err.Error(), responsesOptionParam(err))

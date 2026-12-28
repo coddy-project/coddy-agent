@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -677,4 +678,55 @@ func TestOpenCodeListingPricesAndWindows(t *testing.T) {
 	check(3)
 	m.ForgetContextWindows("oc")
 	check(-1)
+}
+
+func TestCodexReasoningCatalogSelection(t *testing.T) {
+	cfg := windowTestConfig(t.TempDir())
+	ent := cfg.FindModelEntry("cdx/gpt-5.6")
+	ent.MaxContextTokens = 32000
+	m := newWindowTestManager(t, cfg, &windowListing{}, nil)
+	levels := []string{"low", "xhigh", "max", "ultra"}
+	m.SetContextWindowLister(func(context.Context, llm.ProviderInput) ([]llm.ModelEntry, error) {
+		return []llm.ModelEntry{{ID: ent.APIModel(), ReasoningLevels: &levels, ReasoningDefault: "xhigh"}}, nil
+	}, nil)
+	m.AwaitContextWindows(t.Context(), cfg, []string{ent.Model}, time.Second)
+	if got := cfg.ReasoningChoicesFor(ent); !slices.Equal(got, levels) || cfg.DefaultReasoningLevelFor(ent) != "xhigh" {
+		t.Fatalf("got %v, default %q", got, cfg.DefaultReasoningLevelFor(ent))
+	}
+	if ent.ReasoningLevels != nil || ent.ReasoningDefault != "" {
+		t.Fatal("catalog was written into model configuration")
+	}
+	ent.ReasoningDefault = "max"
+	if cfg.DefaultReasoningLevelFor(ent) != "max" {
+		t.Error("explicit default ignored")
+	}
+	for _, override := range [][]string{{}, {"minimal", "high"}} {
+		ent.ReasoningLevels = &override
+		if got := cfg.ReasoningChoicesFor(ent); !slices.Equal(got, config.ReasoningLevelsForProviderType(ent, "codex")) {
+			t.Errorf("override %v: got %v", override, got)
+		}
+	}
+	ent.ReasoningLevels = nil
+	m.ForgetContextWindows("cdx")
+	if got := cfg.ReasoningChoicesFor(ent); !slices.Equal(got, []string{"none", "low", "medium", "high"}) {
+		t.Errorf("stale after sign out: %v", got)
+	}
+}
+
+func TestCodexManualLevelsSkipCatalogUnlessRequested(t *testing.T) {
+	cfg := windowTestConfig(t.TempDir())
+	ent := cfg.FindModelEntry("cdx/gpt-5.6")
+	list := &windowListing{}
+	m := newWindowTestManager(t, cfg, list, nil)
+	for _, manual := range [][]string{{}, {"medium", "high"}} {
+		ent.ReasoningLevels = &manual
+		m.AwaitCodexReasoning(t.Context(), cfg, ent.Model)
+		if got := list.calls.Load(); got != 0 {
+			t.Fatalf("manual list %v triggered %d requests", manual, got)
+		}
+	}
+	m.AwaitCodexCatalog(t.Context(), cfg, ent.Model)
+	if got := list.calls.Load(); got != 1 {
+		t.Fatalf("explicit detection made %d requests", got)
+	}
 }

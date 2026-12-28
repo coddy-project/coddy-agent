@@ -116,7 +116,7 @@ func Pause(ctx context.Context) func() {
 	}
 }
 
-func RecordCall(ctx context.Context, provider, model, reasoning string, input, output, cached *int64) {
+func RecordCall(ctx context.Context, provider, model, reasoning string, input, output, cached *int64, writes CacheWrites) {
 	r, _ := ctx.Value(recorderKey{}).(*Recorder)
 	if r == nil {
 		return
@@ -138,7 +138,7 @@ func RecordCall(ctx context.Context, provider, model, reasoning string, input, o
 	if reasoning != "" {
 		e.Reasoning = reasoning
 	}
-	e.Input, e.Output, e.Cached = input, output, cached
+	e.Input, e.Output, e.Cached, e.CacheWrites = input, output, cached, writes
 	r.save(e)
 }
 

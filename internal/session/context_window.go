@@ -77,7 +77,8 @@ type contextWindowEntry struct {
 	cancel context.CancelFunc
 	// windows maps the API model id to its reported window; nil until the
 	// listing answered once.
-	windows map[string]int
+	windows   map[string]int
+	reasoning map[string]config.CodexReasoning
 	// params maps the API model id to the request parameters the listing says
 	// it takes (supported_parameters); a model the listing names none for is
 	// absent.
@@ -142,8 +143,8 @@ func providerListsContextWindows(p *config.ProviderConfig) bool {
 	}
 }
 
-// contextWindowKey names the listing a provider row reads. Kimi and OpenCode add an
-// account-sensitive fingerprint in contextWindowCacheKey.
+// contextWindowKey names the listing a provider row reads. Codex, Kimi and OpenCode
+// add an account fingerprint in contextWindowCacheKey.
 func contextWindowKey(p *config.ProviderConfig) string {
 	return strings.Join([]string{
 		strings.TrimSpace(p.Type),
@@ -156,6 +157,9 @@ func contextWindowKey(p *config.ProviderConfig) string {
 
 func contextWindowCacheKey(cfg *config.Config, p *config.ProviderConfig) string {
 	key := contextWindowKey(p)
+	if p.Type == "codex" {
+		return key + "|" + llm.CodexCatalogFingerprint(*p, config.ProviderConfigAuthPath(cfg.Paths.Home, *p), cfg.ProviderMayUseCLILogin(p.Name, p.Type))
+	}
 	if p.Type == "opencode" {
 		return key + "|" + llm.OpenCodeUsageFingerprint(*p, config.ProviderConfigAuthPath(cfg.Paths.Home, *p))
 	}
@@ -281,17 +285,66 @@ func (m *Manager) ModelParameters(cfg *config.Config, providerName, apiModel str
 
 // listingWanted reports whether a model's provider listing has anything to
 // tell its sessions: the window, unless max_context_tokens names it, and the
-// request parameters, which only an OpenAI-compatible server behind an
-// explicit api_base publishes (an OpenRouter-style aggregator) and which
-// matter only to a model that has reasoning levels to send.
+// Codex reasoning presets, or the parameters a compatible server accepts.
 func listingWanted(cfg *config.Config, ent *config.ModelEntry, prov *config.ProviderConfig) bool {
-	if ent.MaxContextTokens <= 0 {
+	if ent.MaxContextTokens <= 0 || (prov.Type == "codex" && (ent.ReasoningLevels == nil || slices.Contains(*ent.ReasoningLevels, "ultra"))) {
 		return true
 	}
 	if prov.Type == "codex" && ent.ReasoningLevels != nil {
 		return slices.Contains(*ent.ReasoningLevels, config.ReasoningPersistent)
 	}
 	return strings.TrimSpace(prov.Type) == "openai" && len(cfg.ReasoningLevelsFor(ent)) > 0
+}
+
+// CodexReasoning implements config.CodexCatalog. Callers never perform
+// network I/O while reading a setting.
+func (w *contextWindowState) CodexReasoning(cfg *config.Config, prov *config.ProviderConfig, model string) config.CodexReasoning {
+	key := contextWindowCacheKey(cfg, prov)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if e := w.entries[key]; e != nil {
+		row := e.reasoning[model]
+		row.Levels = slices.Clone(row.Levels)
+		return row
+	}
+	return config.CodexReasoning{}
+}
+
+// AwaitCodexReasoning joins the same bounded catalog read as /v1/models.
+// Manual lists only need that lookup to map Ultra to its backend effort.
+func (m *Manager) AwaitCodexReasoning(ctx context.Context, cfg *config.Config, ref string) {
+	if cfg == nil {
+		return
+	}
+	if ent := cfg.FindModelEntry(ref); ent != nil && ent.ReasoningLevels != nil && !slices.Contains(*ent.ReasoningLevels, "ultra") {
+		return
+	}
+	m.AwaitCodexCatalog(ctx, cfg, ref)
+}
+
+// AwaitCodexCatalog lets Settings detect levels even for a manual override
+// or a model that hasn't been saved yet.
+func (m *Manager) AwaitCodexCatalog(ctx context.Context, cfg *config.Config, ref string) {
+	if m == nil || cfg == nil || ctx.Err() != nil {
+		return
+	}
+	name, _, err := config.SplitModelRef(ref)
+	if err != nil {
+		return
+	}
+	p := cfg.FindProvider(name)
+	if p == nil || p.Type != "codex" {
+		return
+	}
+	if done := m.refreshContextWindows(cfg, *p, contextWindowCacheKey(cfg, p)); done != nil {
+		timer := time.NewTimer(ContextWindowWait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		case <-done:
+		}
+	}
 }
 
 // AwaitContextWindows makes sure the listings behind modelRefs are cached or
@@ -427,8 +480,15 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 		e.budgets = nil
 		windows := make(map[string]int, len(models))
 		params := make(map[string][]string)
+		var efforts map[string]config.CodexReasoning
 		var prices map[string]statistics.Price
 		for _, model := range models {
+			if prov.Type == "codex" && model.ReasoningLevels != nil {
+				if efforts == nil {
+					efforts = make(map[string]config.CodexReasoning)
+				}
+				efforts[model.ID] = config.CodexReasoning{Levels: slices.Clone(*model.ReasoningLevels), Default: model.ReasoningDefault, Ultra: model.CodexUltraEffort}
+			}
 			if model.ContextWindow > 0 {
 				windows[model.ID] = model.ContextWindow
 			}
@@ -450,6 +510,7 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 		}
 		e.windows = windows
 		e.params = params
+		e.reasoning = efforts
 		e.prices = prices
 		e.fetchedAt = w.nowLocked()
 		e.failedAt = time.Time{}
@@ -474,7 +535,7 @@ func (w *contextWindowState) nowLocked() time.Time {
 // one. The credential handlers call it after a login or a logout: a read that
 // failed for want of a sign-in says nothing once the row signs in, and a
 // listing read with another account may lack the models this one is offered.
-// For Kimi and OpenCode the old listing is cleared. Other providers serve the
+// For Codex, Kimi and OpenCode the old listing is cleared. Other providers serve the
 // windows already read until the next read lands. A read still out asks
 // with the previous credential: it is called off and let go, so the next
 // reader starts the read of the new credential at once instead of waiting for
@@ -488,7 +549,8 @@ func (m *Manager) ForgetContextWindows(providerName string) {
 			continue
 		}
 		e.gen++
-		if strings.HasPrefix(key, "kimi|") || strings.HasPrefix(key, "opencode|") {
+		e.reasoning = nil
+		if strings.HasPrefix(key, "codex|") || strings.HasPrefix(key, "kimi|") || strings.HasPrefix(key, "opencode|") {
 			e.prices = nil
 			e.windows, e.params = nil, nil
 		}

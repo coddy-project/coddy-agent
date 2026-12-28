@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Reasoning level names exchanged between the UI, config, and providers.
 // Providers map these to their own controls (OpenAI reasoning_effort, Anthropic thinking budget).
@@ -69,10 +72,8 @@ func (m *ModelEntry) DefaultReasoningLevel() string {
 	return ""
 }
 
-// ReasoningLevelsFor returns the levels offered for one model entry, adjusted for
-// the provider that serves it. Level detection is model-id based, which is right
-// for OpenAI and Anthropic but wrong for Codex: it serves gpt-5* ids yet accepts
-// only none/low/medium/high/xhigh, so "minimal" becomes "none" there.
+// ReasoningLevelsFor prefers explicit settings, then a Codex listing,
+// then the provider-aware model-id fallback.
 func (c *Config) ReasoningLevelsFor(ent *ModelEntry) []string {
 	if ent == nil {
 		return nil
@@ -81,6 +82,11 @@ func (c *Config) ReasoningLevelsFor(ent *ModelEntry) []string {
 	if c != nil {
 		if prov := c.FindProvider(ent.ProviderName()); prov != nil {
 			providerType = prov.Type
+			if providerType == "codex" && ent.ReasoningLevels == nil {
+				if row := c.CodexModelReasoning(prov.Name, ent.APIModel()); row.Levels != nil {
+					return remapMinimalToNone(row.Levels)
+				}
+			}
 		}
 	}
 	return ReasoningLevelsForProviderType(ent, providerType)
@@ -157,6 +163,22 @@ func (c *Config) ReasoningChoicesFor(ent *ModelEntry) []string {
 func (c *Config) DefaultReasoningLevelFor(ent *ModelEntry) string {
 	if ent == nil {
 		return ""
+	}
+	if c != nil && c.providerTypeFor(ent) && ent.ReasoningLevels == nil {
+		row := c.CodexModelReasoning(ent.ProviderName(), ent.APIModel())
+		if row.Levels != nil {
+			def := strings.TrimSpace(ent.ReasoningDefault)
+			if def == "" {
+				def = row.Default
+			}
+			if def == ReasoningMinimal {
+				def = ReasoningNone
+			}
+			if slices.Contains(remapMinimalToNone(row.Levels), def) {
+				return def
+			}
+			return ""
+		}
 	}
 	def := ent.DefaultReasoningLevel()
 	if def == "" || c == nil || !c.providerTypeFor(ent) {
@@ -288,4 +310,65 @@ func ClaudeThinkingFor(apiModel string) ClaudeThinking {
 // qwen3.6, qwen3.8, qwen3-vl, ...). Qwen2.5 has no thinking mode.
 func isQwenThinking(id string) bool {
 	return strings.HasPrefix(id, "qwen3")
+}
+
+// CodexReasoning holds one row of the runtime catalog. A nil Levels slice
+// means that the catalog has no effort metadata for this model.
+type CodexReasoning struct {
+	Levels  []string
+	Default string
+	Ultra   string
+}
+
+// CodexUltraEffort resolves the local Ultra mode to an ordinary backend
+// effort. An override has to be one the model actually advertises.
+func CodexUltraEffort(levels []string, override string) string {
+	ordinary := func(level string) bool {
+		return level != "" && level != "ultra" && level != "persistent" && level != "disabled" && level != ReasoningOff && level != ReasoningDefault
+	}
+	if ordinary(override) && slices.Contains(levels, override) {
+		return override
+	}
+	if slices.Contains(levels, "max") {
+		return "max"
+	}
+	for i := len(levels) - 1; i >= 0; i-- {
+		if ordinary(levels[i]) {
+			return levels[i]
+		}
+	}
+	return ReasoningMedium
+}
+
+// CodexCatalog reads the manager's cached listing without network I/O.
+// Configuration copies used by a turn share that read-only view.
+type CodexCatalog interface {
+	CodexReasoning(cfg *Config, provider *ProviderConfig, model string) CodexReasoning
+}
+
+func (c *Config) CodexModelReasoning(provider, model string) CodexReasoning {
+	if c != nil && c.CodexCatalog != nil {
+		if p := c.FindProvider(provider); p != nil && p.Type == "codex" {
+			return c.CodexCatalog.CodexReasoning(c, p, model)
+		}
+	}
+	return CodexReasoning{}
+}
+
+// CodexUltraFor keeps the provider's mapping even when a manual list hides
+// its underlying tier. Offline, the operator's list supplies the fallback.
+func (c *Config) CodexUltraFor(provider, model string) string {
+	if c == nil {
+		return ""
+	}
+	if p := c.FindProvider(provider); p == nil || p.Type != "codex" {
+		return ""
+	}
+	if row := c.CodexModelReasoning(provider, model); row.Ultra != "" {
+		return row.Ultra
+	}
+	if ent := c.FindModelEntry(provider + "/" + model); ent != nil && ent.ReasoningLevels != nil {
+		return CodexUltraEffort(*ent.ReasoningLevels, "")
+	}
+	return ""
 }

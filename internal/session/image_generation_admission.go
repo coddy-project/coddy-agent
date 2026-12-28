@@ -66,9 +66,10 @@ func (m *Manager) PrepareImageGenerationPrompt(ctx context.Context, sessionID st
 // them with armed overrides. activate=false is a read-only preflight; true
 // commits the checked settings and consumes detours after turn admission.
 func (m *Manager) prepareOperatorTurnSettings(sessionID string, st *State, changes []SettingsChange, activate bool) error {
+	cfg := m.activeCfg()
 	pending := make(map[string]armedOverride)
 	for _, ch := range changes {
-		values, err := m.validateSettingsChange(st, ch)
+		values, err := validateSettingsChange(cfg, st, ch)
 		if err != nil {
 			return err
 		}
@@ -76,7 +77,6 @@ func (m *Manager) prepareOperatorTurnSettings(sessionID string, st *State, chang
 			pending[key] = armedOverride{value: value, turnsLeft: ch.Turns}
 		}
 	}
-	cfg := m.activeCfg()
 	if err := st.beginValidatedOperatorTurnSettings(cfg, pending, activate); err != nil {
 		return err
 	}
@@ -133,11 +133,11 @@ func (s *State) beginValidatedOperatorTurnSettings(cfg *config.Config, pending m
 // without writing them. A session-wide model change clears the armed model
 // detour; a turn-scoped model in the same prompt can replace it afterwards.
 func (m *Manager) validateImageGenerationCommands(st *State, line *CommandLine) error {
-	values, err := m.validateSettingsChange(st, line.Session)
+	cfg := m.activeCfg()
+	values, err := validateSettingsChange(cfg, st, line.Session)
 	if err != nil {
 		return err
 	}
-	cfg := m.activeCfg()
 	modelID := st.SessionModelID(cfg)
 	turnModel := ""
 	if armed, ok := st.readProcessSettings().armed[SettingModel]; ok && armed.turnsLeft > 0 {

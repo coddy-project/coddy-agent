@@ -701,6 +701,7 @@ test("no slash chip and no menu after API returns zero commands for prefix", asy
 });
 
 test("extending a no-match prefix does not reopen slash menu or refetch", async () => {
+  stubShell(true);
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ items: [], has_more: false, page: 1 }),
@@ -724,8 +725,10 @@ test("extending a no-match prefix does not reopen slash menu or refetch", async 
 
   render(<Harness />);
   const ta = screen.getByRole("textbox", { name: "Message" });
-  fireEvent.change(ta, {
-    target: { value: "/adf", selectionStart: 4, selectionEnd: 4 },
+  // Flush both catalog responses and the effect that remembers the miss
+  // before extending the prefix. An absent listbox alone can be premature.
+  await act(async () => {
+    typeDraft(ta, "/adf");
   });
   // The composer also fetches /coddy/commands once on mount, so count only the
   // skills endpoint to prove the no-match prefix is not refetched.
@@ -733,20 +736,11 @@ test("extending a no-match prefix does not reopen slash menu or refetch", async 
     fetchMock.mock.calls.filter((c: unknown[]) =>
       String(c[0]).includes("/coddy/slash-commands"),
     ).length;
-  await waitFor(() => expect(slashCalls()).toBe(1));
-  await waitFor(() => {
-    expect(
-      screen.queryByRole("listbox", { name: "Slash commands" }),
-    ).toBeNull();
+  expect(slashCalls()).toBe(1);
+  expect(screen.queryByRole("listbox", { name: "Slash commands" })).toBeNull();
+  await act(async () => {
+    typeDraft(ta, "/adfadsfgaf");
   });
-  fireEvent.change(ta, {
-    target: {
-      value: "/adfadsfgaf",
-      selectionStart: "/adfadsfgaf".length,
-      selectionEnd: "/adfadsfgaf".length,
-    },
-  });
-  await new Promise((r) => setTimeout(r, 250));
   expect(slashCalls()).toBe(1);
   expect(screen.queryByRole("listbox", { name: "Slash commands" })).toBeNull();
   expect(screen.queryByTestId("composer-skill-chip")).toBeNull();

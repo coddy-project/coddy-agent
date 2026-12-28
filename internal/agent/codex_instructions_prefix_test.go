@@ -36,6 +36,11 @@ func TestPromptCacheCodexGatewayMainAndSideCalls(t *testing.T) {
 	var mu sync.Mutex
 	var requests []capture
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"models":[{"slug":"gpt-5.6","visibility":"list","supported_reasoning_levels":[{"effort":"high"}]}]}`)
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Errorf("capture request: %v", err)

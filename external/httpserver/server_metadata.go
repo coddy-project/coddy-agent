@@ -151,6 +151,7 @@ func applyProfileSettings(ctx context.Context, mgr *session.Manager, st *session
 			}
 		}
 		level = strings.TrimSpace(level)
+		mgr.AwaitCodexReasoning(ctx, cfg, model)
 		if level != "" && (cfg == nil || !reasoningLevelOffered(cfg, cfg.FindChatModel(model), level)) {
 			return ErrUnknownReasoningLevel
 		}

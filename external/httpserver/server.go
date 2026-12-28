@@ -467,6 +467,7 @@ func defaultProviderFromAgentModel(cfg *config.Config) (llm.Provider, error) {
 		ProxyURL:          rm.ProxyURL,
 		AuthPath:          rm.AuthPath,
 		NoCLILogin:        rm.NoCLILogin,
+		CacheTTL:          rm.CacheTTL,
 		MaxTokens:         maxTok,
 		Temperature:       rm.Temperature,
 		DisableStream:     !rm.Stream,
@@ -490,6 +491,7 @@ func defaultMakeLLMFromYAML(cfg *config.Config, yamlSel string, opts llm.Request
 	}
 	in := llm.ProviderInput{
 		Name:              rm.ProviderName,
+		CodexUltraEffort:  cfg.CodexUltraFor(rm.ProviderName, rm.Model),
 		Type:              rm.ProviderType,
 		Mode:              rm.Mode,
 		Region:            rm.Region,
@@ -503,6 +505,7 @@ func defaultMakeLLMFromYAML(cfg *config.Config, yamlSel string, opts llm.Request
 		ProxyURL:          rm.ProxyURL,
 		AuthPath:          rm.AuthPath,
 		NoCLILogin:        rm.NoCLILogin,
+		CacheTTL:          rm.CacheTTL,
 		MaxTokens:         resolveDirectYAMLMaxTokens(rm),
 		Temperature:       rm.Temperature,
 		DisableStream:     !rm.Stream,
@@ -1014,7 +1017,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		// Refused here for the same reason: an option the provider cannot
 		// send as asked must not cost a session, nor reach the provider.
-		genOpts, err = directRequestOptions(s.activeCfg(), model, req, parsedOpts.TopP)
+		cfg := s.activeCfg()
+		s.mgr.AwaitCodexReasoning(r.Context(), cfg, model)
+		genOpts, err = directRequestOptions(cfg, model, req, parsedOpts.TopP)
 		if err != nil {
 			if parsedOpts.TopP != nil && strings.HasPrefix(err.Error(), "top_p ") {
 				writeOpenAIValidationError(w, err.Error(), "top_p")

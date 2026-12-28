@@ -146,10 +146,6 @@
     "mammoth-1": {
       "api": "systemone",
       "only": true
-    },
-    "mercury-decide": {
-      "api": "systemone",
-      "only": true
     }
   },
   "decisionmodels": {

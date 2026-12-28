@@ -31,7 +31,8 @@ import (
 )
 
 type reasoningLevelsWorld struct {
-	ts *httptest.Server
+	ts  *httptest.Server
+	mgr *session.Manager
 
 	ok       bool
 	detected bool
@@ -65,6 +66,10 @@ agent:
 		return string(acp.StopReasonEndTurn), nil
 	}
 	mgr := session.NewManager(cfg, noopSender{}, runner, slog.Default(), home, nil)
+	w.mgr = mgr
+	if providerType == "codex" {
+		mgr.SetContextWindowLister(func(context.Context, llm.ProviderInput) ([]llm.ModelEntry, error) { return nil, nil }, nil)
+	}
 	srv := New(cfg, mgr, slog.Default(), home)
 	w.ts = httptest.NewServer(srv.Handler())
 	t.Cleanup(w.ts.Close)
@@ -179,6 +184,13 @@ func TestReasoningLevelsFetchFeature(t *testing.T) {
 		Name: "reasoning_levels_fetch",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			w := &reasoningLevelsWorld{}
+			sc.Step(`^its catalog offers "([^"]*)" for "([^"]*)"$`, func(csv, model string) error {
+				levels := strings.Split(csv, ",")
+				w.mgr.SetContextWindowLister(func(context.Context, llm.ProviderInput) ([]llm.ModelEntry, error) {
+					return []llm.ModelEntry{{ID: model, ReasoningLevels: &levels}}, nil
+				}, nil)
+				return nil
+			})
 			sc.Step(`^a coddy server with an? "([^"]*)" provider named "([^"]*)"$`,
 				func(providerType, providerName string) error {
 					return w.startGateway(t, providerType, providerName)
