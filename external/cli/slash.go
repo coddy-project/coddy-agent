@@ -190,12 +190,12 @@ func (a *App) applySettingsSnapshot(snap acp.SessionSettings) {
 		return
 	}
 	a.settingsVersion = snap.Version
+	a.adoptReasoningOption(snap)
 	if snap.Model != "" {
 		a.modelID = snap.Model
 	}
 	a.reasoning = snap.Reasoning
 	a.adoptServiceTierOption(snap)
-	a.adoptReasoningOption(snap)
 	if snap.Mode != "" {
 		a.modeID = snap.Mode
 		a.foot.SetSession("", a.modeID)
@@ -213,10 +213,14 @@ func (a *App) applySettingsSnapshot(snap acp.SessionSettings) {
 func (a *App) adoptReasoningOption(snap acp.SessionSettings) {
 	opt := a.reasoningOption()
 	if len(snap.ReasoningChoices) == 0 {
-		if opt != nil && snap.Reasoning != "" {
-			// Older servers can send just the selected level.
+		if opt == nil {
+			return
+		}
+		// Older servers omit choices even on reset. Never carry the old
+		// model's options over to a different model.
+		if snap.ReasoningChoices == nil && (snap.Model == "" || snap.Model == a.modelID) {
 			opt.CurrentValue = snap.Reasoning
-		} else if opt != nil && snap.Model != "" {
+		} else {
 			a.configOpts = slices.DeleteFunc(a.configOpts, func(o acp.ConfigOption) bool { return o.ID == "reasoning" })
 		}
 		return

@@ -1017,8 +1017,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		// Refused here for the same reason: an option the provider cannot
 		// send as asked must not cost a session, nor reach the provider.
-		s.mgr.AwaitCodexReasoning(r.Context(), s.activeCfg(), model)
-		genOpts, err = directRequestOptions(s.activeCfg(), model, req, parsedOpts.TopP)
+		cfg := s.activeCfg()
+		s.mgr.AwaitCodexReasoning(r.Context(), cfg, model)
+		genOpts, err = directRequestOptions(cfg, model, req, parsedOpts.TopP)
 		if err != nil {
 			if parsedOpts.TopP != nil && strings.HasPrefix(err.Error(), "top_p ") {
 				writeOpenAIValidationError(w, err.Error(), "top_p")

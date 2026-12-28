@@ -168,3 +168,13 @@ func BenchmarkResponsesRuntimeHistory(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkCodexUltraHistory(b *testing.B) {
+	p := &codexProvider{reasoningEffort: "ultra", ultraEffort: "xhigh"}
+	messages := make([]Message, 1024)
+	tools := []ToolDefinition{{Name: "spawn_agent"}}
+	b.ReportAllocs()
+	for b.Loop() {
+		p.requestEffort(messages, tools)
+	}
+}

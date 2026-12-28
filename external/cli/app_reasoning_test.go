@@ -541,6 +541,15 @@ func TestRemoteConsoleReasoningFollowsSnapshot(t *testing.T) {
 	if a.currentReasoning() != "high" || strings.Join(a.reasoningLevels(), ",") != "low,high" {
 		t.Fatalf("restored option = %+v", a.reasoningOption())
 	}
+	update(version+4, "codex/fixture", "")
+	if len(a.reasoningLevels()) != 2 || a.currentReasoning() != "" {
+		t.Errorf("legacy reset discarded the picker: %+v", a.reasoningOption())
+	}
+	update(version+5, "codex/fixture", "low", "low", "high")
+	update(version+6, "codex/other", "max")
+	if a.reasoningOption() != nil || a.currentReasoning() != "max" {
+		t.Errorf("legacy switch kept the old options: %+v", a.reasoningOption())
+	}
 }
 
 // Over --remote the picker reads the toolset option, and the server's

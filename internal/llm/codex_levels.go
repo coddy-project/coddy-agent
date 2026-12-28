@@ -17,6 +17,7 @@ func (m codexModelCacheEntry) reasoning() (*[]string, string, string) {
 		return nil, "", ""
 	}
 	levels := make([]string, 0, len(presets))
+	seen := make(map[string]bool)
 	for _, raw := range presets {
 		var preset struct {
 			Effort string `json:"effort"`
@@ -27,16 +28,17 @@ func (m codexModelCacheEntry) reasoning() (*[]string, string, string) {
 		level := strings.TrimSpace(preset.Effort)
 		// Reserve command pseudo-levels and the backend-only spelling. A local
 		// mode can only be offered once the adapter translates it on the wire.
-		if len(level) > 64 || !catalogModelIDRe.MatchString(level) || strings.ToLower(level) != level || slices.Contains(levels, level) {
+		if len(level) > 64 || !catalogModelIDRe.MatchString(level) || strings.ToLower(level) != level || seen[level] {
 			continue
 		}
 		switch level {
-		case config.ReasoningDefault, config.ReasoningOff, "disabled":
+		case config.ReasoningDefault, config.ReasoningOff, "on", "disabled":
 			continue
 		}
 		if level == "persistent" && codexReasoningEffort(level) == level {
 			continue
 		}
+		seen[level] = true
 		levels = append(levels, level)
 	}
 	if len(presets) > 0 && len(levels) == 0 {
@@ -45,7 +47,7 @@ func (m codexModelCacheEntry) reasoning() (*[]string, string, string) {
 	var def, multi string
 	_ = json.Unmarshal(m.DefaultReasoningLevel, &def)
 	_ = json.Unmarshal(m.MultiAgentReasoningEffort, &multi)
-	if !slices.Contains(levels, def) {
+	if !seen[def] {
 		def = ""
 	}
 	return &levels, def, config.CodexUltraEffort(levels, multi)
@@ -63,7 +65,8 @@ func (p *codexProvider) requestEffort(messages []Message, tools []ToolDefinition
 	}
 	for _, tool := range tools {
 		if tool.Name == "spawn_agent" {
-			messages = slices.Insert(slices.Clone(messages), 0, Message{Role: RoleSystem, Content: "<multi_agent_mode>Proactively use spawn_agent for independent tasks that benefit from parallel work. Follow the user's constraints, avoid duplicating work, and verify and integrate the results before answering.</multi_agent_mode>"})
+			instruction := Message{Role: RoleSystem, Content: "<multi_agent_mode>Proactively use spawn_agent for independent tasks that benefit from parallel work. Follow the user's constraints, avoid duplicating work, and verify and integrate the results before answering.</multi_agent_mode>"}
+			messages = slices.Concat([]Message{instruction}, messages)
 			break
 		}
 	}

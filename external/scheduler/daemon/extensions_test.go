@@ -90,8 +90,10 @@ func TestExtensionSchedulesFeature(t *testing.T) {
 		sc.Step(`^the scheduler daemon runs the extension schedule directly$`, func() error {
 			ctx, stop := context.WithCancel(context.Background())
 			cancel = stop
+			// The daemon can still read its config after the next scenario starts.
+			scenarioHome := home
 			Start(ctx, func() *config.Config {
-				return &config.Config{Paths: config.Paths{Home: home}, Scheduler: config.SchedulerConfig{Enabled: true}}
+				return &config.Config{Paths: config.Paths{Home: scenarioHome}, Scheduler: config.SchedulerConfig{Enabled: true}}
 			}, slog.New(handler), t.TempDir(), &session.Manager{}, nil)
 			return nil
 		})
