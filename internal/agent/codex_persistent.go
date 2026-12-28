@@ -12,6 +12,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
 // Use the transport that offered this batch. The operator can change the
@@ -68,8 +69,8 @@ func (a *Agent) addCodexTime(c *persistentClock, model string, messages []llm.Me
 }
 
 const (
-	persistentMessage  = "send_message_to_user_async"
-	persistentQuestion = "request_user_input_async"
+	persistentMessage  = tools.ToolPersistentMessage
+	persistentQuestion = tools.ToolPersistentQuestion
 	maxSleepMillis     = 43_200_000
 )
 
