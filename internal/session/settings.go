@@ -225,7 +225,7 @@ func (m *Manager) ApplySessionSettings(ctx context.Context, sessionID string, ch
 }
 
 // applySessionSettings is ApplySessionSettings returning the notice too.
-func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, string, error) {
+func (m *Manager) applySessionSettings(ctx context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, string, error) {
 	st := m.getSession(strings.TrimSpace(sessionID))
 	if st == nil {
 		return acp.SessionSettings{}, "", acp.SessionNotFound(sessionID)
@@ -238,9 +238,10 @@ func (m *Manager) applySessionSettings(_ context.Context, sessionID string, ch S
 	if ch.Empty() {
 		return m.settingsSnapshot(sessionID, st), "", nil
 	}
+	cfg := m.settingsConfig(ctx, st, ch)
 	st.settingsChangeMu.Lock()
 	defer st.settingsChangeMu.Unlock()
-	values, err := m.validateSettingsChange(st, ch)
+	values, err := validateSettingsChange(cfg, st, ch)
 	if err != nil {
 		// Every refusal here is a value the method does not accept - an
 		// unknown mode, model, toolset or reasoning level - which ACP answers
@@ -271,11 +272,36 @@ func noteSettingsChange(st *State, ch SettingsChange, notice string) string {
 	return notice
 }
 
+// settingsConfig warms the target model before validation, outside the
+// session lock. Retry once if the account changed during the catalog read.
+func (m *Manager) settingsConfig(ctx context.Context, st *State, ch SettingsChange) *config.Config {
+	cfg := m.activeCfg()
+	if ch.Model == nil && ch.Reasoning == nil {
+		return cfg
+	}
+	for attempt := 0; ; attempt++ {
+		var model string
+		switch {
+		case ch.Model != nil:
+			model = ResolveModelID(cfg, *ch.Model)
+		case ch.Turns > 0:
+			model = st.EffectiveModelID(cfg)
+		default:
+			model = st.SessionModelID(cfg)
+		}
+		m.AwaitCodexReasoning(ctx, cfg, model)
+		next := m.activeCfg()
+		if next == cfg || attempt > 0 || ctx.Err() != nil {
+			return cfg
+		}
+		cfg = next
+	}
+}
+
 // validateSettingsChange checks every named value against the configuration
 // and returns them normalised, keyed by setting. The reasoning level is
 // checked against the model the change leaves the session (or the turns) on.
-func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[string]string, error) {
-	cfg := m.activeCfg()
+func validateSettingsChange(cfg *config.Config, st *State, ch SettingsChange) (map[string]string, error) {
 	out := make(map[string]string, 4)
 	if ch.Turns < 0 || ch.Turns > MaxOverrideTurns {
 		return nil, fmt.Errorf("--count must be between 1 and %d", MaxOverrideTurns)
@@ -363,7 +389,7 @@ func (m *Manager) validateSettingsChange(st *State, ch SettingsChange) (map[stri
 			return nil, fmt.Errorf("unknown mode %q (agent, plan, ask, or an enabled extension mode)", v)
 		}
 		if strings.Contains(v, "/") {
-			if _, ok := extensions.FindMode(m.activeCfg().Paths.Home, v); !ok {
+			if _, ok := extensions.FindMode(cfg.Paths.Home, v); !ok {
 				return nil, fmt.Errorf("extension mode %q is not enabled", v)
 			}
 		}
@@ -620,7 +646,7 @@ func (m *Manager) takeSettingsCommandsChecked(ctx context.Context, sessionID str
 	// Validate every part before applying any, so a typo in the second
 	// command does not leave the first one half done.
 	for _, ch := range line.Turns {
-		if _, err := m.validateSettingsChange(st, ch); err != nil {
+		if _, err := validateSettingsChange(m.settingsConfig(ctx, st, ch), st, ch); err != nil {
 			return out, err
 		}
 	}
@@ -633,6 +659,7 @@ func (m *Manager) takeSettingsCommandsChecked(ctx context.Context, sessionID str
 		}
 	}
 	if beforeApply != nil && (rest != "" || others) {
+		m.settingsConfig(ctx, st, line.Session)
 		if err := beforeApply(st, line); err != nil {
 			return out, err
 		}
@@ -723,7 +750,7 @@ func AnnounceSettingsNotice(sender acp.UpdateSender, sessionID, notice string) {
 // skill. It validates
 // like ApplySessionSettings, against the model the turn runs on, takes effect
 // from the turn's next model request, and is gone when the turn ends.
-func (m *Manager) ApplyTurnSettings(_ context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, error) {
+func (m *Manager) ApplyTurnSettings(ctx context.Context, sessionID string, ch SettingsChange) (acp.SessionSettings, error) {
 	st := m.getSession(strings.TrimSpace(sessionID))
 	if st == nil {
 		return acp.SessionSettings{}, fmt.Errorf("session not found: %s", sessionID)
@@ -733,11 +760,11 @@ func (m *Manager) ApplyTurnSettings(_ context.Context, sessionID string, ch Sett
 	}
 	check := ch
 	check.Turns = 1
-	values, err := m.validateSettingsChange(st, check)
+	cfg := m.settingsConfig(ctx, st, check)
+	values, err := validateSettingsChange(cfg, st, check)
 	if err != nil {
 		return acp.SessionSettings{}, err
 	}
-	cfg := m.activeCfg()
 	names := sortedSettings(values)
 	for _, name := range names {
 		st.SetTurnSetting(name, values[name])

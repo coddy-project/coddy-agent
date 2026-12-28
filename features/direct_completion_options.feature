@@ -40,3 +40,9 @@ Feature: A direct model applies the generation options of a chat completion requ
     When an OpenAI client streams "codex/gpt-5.5" with max_tokens 256
     Then the answer reports that "max_tokens" was ignored
     And the Codex upstream request carried no output cap
+
+  Scenario: The first direct request resolves Ultra from the Codex catalog
+    Given a coddy server whose direct model "codex/new-model" is a codex model reasoning at "medium" by default
+    When an OpenAI client streams "codex/new-model" with reasoning_effort "ultra"
+    Then the provider received the reasoning level "xhigh"
+    And the Codex upstream request carried no output cap

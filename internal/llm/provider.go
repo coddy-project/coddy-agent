@@ -387,7 +387,8 @@ type ProviderInput struct {
 	// the model supports it, or empty to keep the backend default.
 	// OpenAI maps it to reasoning_effort; Anthropic maps it to an extended-thinking
 	// token budget, or to output_config.effort for adaptive-thinking models.
-	ReasoningEffort string
+	ReasoningEffort  string
+	CodexUltraEffort string
 	// ServiceTier preserves explicit empty strings; nil omits the parameter.
 	ServiceTier *string
 	// SupportedParameters is what the provider's model listing says the model
@@ -566,6 +567,7 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		// intentionally ignored: OAuth tokens go to the official Codex backend unless
 		// the process itself opts out through CODDY_CODEX_BASE_URL.
 		cp := newCodexProvider(p.Model, p.AuthPath, !p.NoCLILogin, codexBaseURL(), hc, p.MaxTokens, p.ReasoningEffort)
+		cp.ultraEffort = p.CodexUltraEffort
 		cp.capabilities = effectiveResponsesCapabilities(p, cp.baseURL)
 		cp.scopeSession(p.SessionID, p.Name, p.ProxyURL)
 		if ServiceTierSupported(p.Type, p.BaseURL) {

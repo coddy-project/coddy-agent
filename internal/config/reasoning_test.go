@@ -507,3 +507,21 @@ func TestReasoningOffNeverOfferedWhereThinkingCannotStop(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexUltraEffort(t *testing.T) {
+	for _, tc := range []struct {
+		levels         []string
+		override, want string
+	}{
+		{[]string{"high", "xhigh", "max", "ultra", "persistent"}, "xhigh", "xhigh"},
+		{[]string{"high", "max", "xhigh", "ultra"}, "unknown", "max"},
+		{[]string{"low", "high", "xhigh", "ultra", "persistent"}, "ultra", "xhigh"},
+		{[]string{"low", "high", "persistent"}, "persistent", "high"},
+		{[]string{"ultra", "persistent"}, "", "medium"},
+		{nil, "max", "medium"},
+	} {
+		if got := config.CodexUltraEffort(tc.levels, tc.override); got != tc.want {
+			t.Errorf("%v override %q: got %q, want %q", tc.levels, tc.override, got, tc.want)
+		}
+	}
+}

@@ -379,7 +379,7 @@ func UISchemaMap() map[string]interface{} {
 		"reasoning_levels": map[string]interface{}{
 			"type":        "array",
 			"title":       "Reasoning levels",
-			"description": "Optional override of the reasoning levels offered for this model (e.g. low, medium, high). Leave empty to auto-detect from the model id; an explicit empty list hides the reasoning selector.",
+			"description": "Override the reasoning levels offered for this model. Omit the key to use the Codex catalog for ChatGPT accounts or detect levels from the model ID when no catalog data is available. An empty list hides the selector.",
 			"items":       map[string]interface{}{"type": "string"},
 		},
 		"reasoning_default": strProp("Default reasoning level",

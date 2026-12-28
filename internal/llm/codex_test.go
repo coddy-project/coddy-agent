@@ -381,10 +381,8 @@ func TestCodexProviderSurfacesStreamError(t *testing.T) {
 	}
 }
 
-// TestCodexProviderReasoningRequest pins the reasoning contract of the Codex
-// backend: it rejects the coddy level "minimal" (its models accept only
-// none/low/medium/high/xhigh) and streams reasoning summaries only when the
-// request asks for them.
+// Codex streams summaries when the client requests them. A local Ultra
+// selection without catalog data falls back to medium.
 func TestCodexProviderReasoningRequest(t *testing.T) {
 	cases := []struct {
 		level      string
@@ -393,6 +391,9 @@ func TestCodexProviderReasoningRequest(t *testing.T) {
 		{"minimal", "none"},
 		{"low", "low"},
 		{"high", "high"},
+		{"xhigh", "xhigh"},
+		{"max", "max"},
+		{"ultra", "medium"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.level, func(t *testing.T) {

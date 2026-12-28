@@ -178,7 +178,7 @@ func TestPromptCacheCodexDiagnosticManagedTurns(t *testing.T) {
 	cfg := &config.Config{
 		Paths:     config.Paths{Home: t.TempDir(), CWD: cwd},
 		Providers: []config.ProviderConfig{{Name: "codex", Type: "codex", Proxy: "none", UsageLimitsPanel: &off}},
-		Models:    []config.ModelEntry{{Model: "codex/test-model", MaxContextTokens: 128000}},
+		Models:    []config.ModelEntry{{Model: "codex/test-model", MaxContextTokens: 128000, ReasoningLevels: &[]string{}}},
 		Agent:     config.Agent{Model: "codex/test-model", MaxTurns: 2},
 	}
 	cfg.Prompts.ApplyDefaults()
@@ -307,7 +307,7 @@ func TestPromptCacheCodexDiagnosticModelGoalKeepsOperatorBaseline(t *testing.T) 
 			cfg := &config.Config{
 				Paths:      config.Paths{Home: t.TempDir(), CWD: cwd},
 				Providers:  []config.ProviderConfig{{Name: "codex", Type: "codex", Proxy: "none", UsageLimitsPanel: &off}},
-				Models:     []config.ModelEntry{{Model: "codex/test-model", MaxContextTokens: 128000}},
+				Models:     []config.ModelEntry{{Model: "codex/test-model", MaxContextTokens: 128000, ReasoningLevels: &[]string{}}},
 				Agent:      config.Agent{Model: "codex/test-model", MaxTurns: 2, PromptSuggestions: &off},
 				Compaction: config.Compaction{AutoEnabled: &off},
 			}

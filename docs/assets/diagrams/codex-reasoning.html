@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>How Coddy selects a Codex reasoning level</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .cols {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    </style>
+  </head>
+  <body style="--width: 1200px">
+    <h1>How Coddy selects a Codex reasoning level</h1>
+    <p class="lead">The Web UI, console and request validator read the same list for a provider and model.</p>
+    <div class="cols">
+      <section class="panel stack">
+        <h2>1. Resolve the list</h2>
+        <div class="box amber" id="list">
+          <code>reasoning_levels</code> wins
+          <small>An empty list hides the picker</small>
+        </div>
+        <p class="note">Otherwise read <code>supported_reasoning_levels</code> from the account's catalog. Fall back to the model ID if the row has no usable metadata.</p>
+      </section>
+      <section class="panel stack">
+        <h2>2. Choose a level</h2>
+        <div class="box green" id="choice">
+          <code>/reasoning ultra</code>
+          <small>The session keeps the selected name</small>
+        </div>
+        <p class="note">The catalog supplies the order. A configured default takes precedence over the catalog default.</p>
+      </section>
+      <section class="panel stack">
+        <h2>3. Send to ChatGPT</h2>
+        <div class="box blue" id="request">
+          <code>multi_agent_reasoning_effort</code>
+          <small>For example, Ultra can send xhigh</small>
+        </div>
+        <p class="note">Ultra encourages delegation if <code>spawn_agent</code> is available. Ordinary levels such as <code>max</code> keep their name on the wire.</p>
+      </section>
+    </div>
+    <div class="footer">
+      <p>The catalog shares the context window cache. Loading it leaves the model configuration on disk unchanged.</p>
+    </div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#list", to: "#choice" },
+        { from: "#choice", to: "#request" },
+      ]);
+    </script>
+  </body>
+</html>

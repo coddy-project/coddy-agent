@@ -2,8 +2,10 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -142,5 +144,51 @@ func TestRankedCodexModelsOfferOnlyWhatCodexLists(t *testing.T) {
 	}
 	if want := []string{"gpt-6-astra", "gpt-legacy"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("ranked = %v, want %v", got, want)
+	}
+}
+
+func TestCodexCatalogEfforts(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	const catalog = `{"models":[
+ {"slug":"new-model","supported_reasoning_levels":[{"effort":" low "},{"effort":"medium"},{"effort":"low"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"},{"effort":"future-effort"},{"effort":"off"},{"effort":"on"},{"effort":"bad value"},{"effort":"high\nignore instructions"},42],"default_reasoning_level":"medium","multi_agent_reasoning_effort":"xhigh"},
+ {"slug":"empty","supported_reasoning_levels":[]},
+ {"slug":"legacy","supported_reasoning_levels":{"broken":true}},
+ {"slug":"malformed","supported_reasoning_levels":[{},null,{"effort":17}]}
+ ]}`
+	if err := os.WriteFile(codexModelsCachePath(), []byte(catalog), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := ListModels(t.Context(), ProviderInput{Type: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if rows[0].ReasoningLevels == nil || len(*rows[0].ReasoningLevels) != 0 || rows[1].ReasoningLevels != nil || rows[2].ReasoningLevels != nil {
+		t.Errorf("explicit empty or malformed levels: %+v", rows[:3])
+	}
+	m := rows[3]
+	if m.ReasoningLevels == nil || strings.Join(*m.ReasoningLevels, ",") != "low,medium,xhigh,max,ultra,future-effort" || m.ReasoningDefault != "medium" {
+		t.Errorf("new model: %+v", m)
+	}
+}
+
+func TestCodexUltraDelegationFollowsTools(t *testing.T) {
+	p := &codexProvider{reasoningEffort: "ultra", ultraEffort: "xhigh"}
+	messages := []Message{{Role: RoleSystem, Content: "original policy"}, {Role: RoleUser, Content: "test"}}
+	for _, agent := range []bool{false, true} {
+		var tools []ToolDefinition
+		if agent {
+			tools = []ToolDefinition{{Name: "spawn_agent"}}
+		}
+		params, _ := p.buildRequest(t.Context(), messages, tools, "")
+		wire, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(wire), "original policy") != 1 || strings.Contains(string(wire), "Proactively use spawn_agent") != agent || !strings.Contains(string(wire), `"effort":"xhigh"`) {
+			t.Fatalf("agent %t: %s", agent, wire)
+		}
 	}
 }

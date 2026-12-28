@@ -35,9 +35,9 @@ type ModelEntry struct {
 	// in every chat request for this model. Off by default.
 	ImageGeneration bool `yaml:"image_generation"`
 	// ReasoningLevels optionally overrides the reasoning levels offered for this model.
-	// A nil pointer (key omitted) auto-detects the levels from the API model id (see
-	// ResolvedReasoningLevels); a pointer to an empty list disables the reasoning
-	// selector even for a reasoning-capable model. The pointer keeps those two apart
+	// A nil pointer lets Config.ReasoningLevelsFor use the Codex catalog or
+	// the API model ID. A pointer to an empty list hides the selector even
+	// for a reasoning-capable model. The pointer keeps those two apart
 	// through a settings round trip: a plain slice with "omitempty" would erase the
 	// explicit opt-out, and one without would write "reasoning_levels: []" for every
 	// auto-detected model and silently turn detection off on the next load.

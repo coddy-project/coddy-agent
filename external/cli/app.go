@@ -550,7 +550,7 @@ func (a *App) refreshFooterModel() {
 		a.reasoning = opt.CurrentValue
 	}
 	reasoning := a.currentReasoning()
-	if reasoning == "" {
+	if reasoning == "" && !a.serviceBacked() {
 		if entry := a.config().FindModelEntry(a.modelID); entry != nil {
 			reasoning = entry.ReasoningDefault
 		}
@@ -1264,6 +1264,10 @@ func (a *App) reasoningLevels() []string {
 			levels = append(levels, option.Value)
 		}
 		return levels
+	}
+	// A server can disable the picker for a model the local config also names.
+	if a.serviceBacked() {
+		return nil
 	}
 	if entry := a.config().FindModelEntry(a.modelID); entry != nil {
 		return a.config().ReasoningLevelsFor(entry)

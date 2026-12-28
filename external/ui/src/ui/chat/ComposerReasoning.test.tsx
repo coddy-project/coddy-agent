@@ -6,6 +6,7 @@ import { Composer } from "./Composer";
 afterEach(() => cleanup());
 
 function renderComposerWithReasoning(opts: {
+  isEmpty?: boolean;
   levels?: string[];
   reasoning?: string;
   onChange?: (level: string) => void;
@@ -13,7 +14,7 @@ function renderComposerWithReasoning(opts: {
   return render(
     <Composer
       value=""
-      isEmpty={false}
+      isEmpty={opts.isEmpty ?? false}
       mode="agent"
       modes={["agent", "plan"]}
       llmModels={["openai/gpt-5"]}
@@ -28,6 +29,31 @@ function renderComposerWithReasoning(opts: {
     />,
   );
 }
+
+test("a tall reasoning menu opens above the new-chat chip and stays scrollable", () => {
+  const height = vi
+    .spyOn(Element.prototype, "scrollHeight", "get")
+    .mockReturnValue(260);
+  try {
+    renderComposerWithReasoning({
+      isEmpty: true,
+      levels: ["low", "medium", "high", "xhigh", "max", "ultra", "custom"],
+    });
+    const button = screen.getByRole("button", { name: /Reasoning level$/ });
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(500, window.innerHeight - 280, 100, 32),
+    );
+    fireEvent.click(button);
+    const menu = screen.getByRole("menu");
+    expect(menu).toHaveClass("opens-up");
+    expect(menu.style.maxHeight).toBe(`${window.innerHeight - 296}px`);
+    expect(menu.style.overflowY).toBe("auto");
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(screen.getByRole("menuitemradio", { name: "Custom" })).toHaveFocus();
+  } finally {
+    height.mockRestore();
+  }
+});
 
 test("reasoning selector shows the current level and opens its menu", () => {
   renderComposerWithReasoning({ reasoning: "high" });
@@ -67,4 +93,25 @@ test("reasoning selector is hidden when no levels offered", () => {
     />,
   );
   expect(screen.queryByRole("button", { name: /Reasoning level$/ })).toBeNull();
+});
+
+test("the picker follows catalog order and sends Ultra as a selection", () => {
+  const onChange = vi.fn();
+  renderComposerWithReasoning({
+    levels: ["low", "medium", "high", "xhigh", "max", "ultra"],
+    reasoning: "xhigh",
+    onChange,
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Reasoning level$/ }));
+  const items = screen.getAllByRole("menuitemradio");
+  expect(items.map((item) => item.title)).toEqual([
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+  ]);
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Ultra" }));
+  expect(onChange).toHaveBeenCalledWith("ultra");
 });

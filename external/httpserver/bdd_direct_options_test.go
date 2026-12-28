@@ -36,6 +36,11 @@ type recordingCodexBackend struct {
 }
 
 func (b *recordingCodexBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/models" {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"models":[{"slug":"new-model","supported_reasoning_levels":[{"effort":"medium"},{"effort":"xhigh"},{"effort":"max"},{"effort":"ultra"}],"multi_agent_reasoning_effort":"xhigh"}]}`)
+		return
+	}
 	// Only a completion is recorded: the catalog a codex model's context
 	// window is read from must not become the "last request" of a scenario.
 	if !strings.HasSuffix(r.URL.Path, "/responses") {

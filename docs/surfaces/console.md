@@ -973,6 +973,8 @@ and `shift+tab` persist the selected reasoning level on the server session. Sess
 `remote: <url>` and the exit hint prints a reconnect command with `--remote`
 included.
 
+With `--remote`, the server supplies the levels in `/reasoning` and the selection in the footer. If you also have a local model with the same ID, its defaults stay local.
+
 Subagents run on the remote host: the definitions, the trust receipts and the
 child sessions are the server's. Approve a project definition there (`coddy
 agents trust` on the server, or `POST /coddy/subagents/{name}/trust`); the

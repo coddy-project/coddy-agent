@@ -1047,7 +1047,7 @@ export const messagesEn: Record<string, string> = {
   "settings.reasoning.fetching": "Fetching…",
   "settings.reasoning.useAuto": "Use auto-detected",
   "settings.reasoning.autoDetected":
-    "Auto-detected from the model id. Fetch the levels to review or override them.",
+    "Auto-detected from the provider or model ID. Fetch the levels to review or override them.",
   "settings.reasoning.overridden":
     "These exact levels are offered for this model, instead of the auto-detected ones.",
   "settings.reasoning.hidden":
@@ -1194,7 +1194,7 @@ export const messagesEn: Record<string, string> = {
     "When true, the model may emit images natively through the provider's image generation tool, and the tool is included in every chat request sent with this model.",
   "settings.schema.models.reasoning_levels.label": "Reasoning levels",
   "settings.schema.models.reasoning_levels.desc":
-    "Optional override of the reasoning levels offered for this model (e.g. low, medium, high). Leave empty to auto-detect from the model id; an explicit empty list hides the reasoning selector.",
+    "Override the reasoning levels offered for this model. Omit the key to use the Codex catalog for ChatGPT accounts or detect levels from the model ID when no catalog data is available. An empty list hides the selector.",
   "settings.schema.models.reasoning_default.label": "Default reasoning level",
   "settings.schema.models.reasoning_default.desc":
     "Reasoning level pre-selected for new chats with this model. Must be one of the resolved reasoning levels; ignored otherwise.",

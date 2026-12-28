@@ -7365,8 +7365,11 @@ export function App() {
           : 0;
       // The level the chip names for a session with none of its own is shown,
       // not chosen: sent, it would pin the session to it (#362).
+      // Workspace setup can publish an empty snapshot for a brand new
+      // session while this send waits. Its start-screen choice still applies.
       const sendReasoning =
-        reasoningSel !== "" && !(sid.trim() && reasoningImpliedRef.current);
+        reasoningSel !== "" &&
+        (isNewChatFirstSend || !reasoningImpliedRef.current);
       // The web UI names itself, so the turn's system prompt says what it
       // draws: Mermaid and SVG fences as pictures, LaTeX as formulas
       // (external/httpserver/webui_prompt.go).
