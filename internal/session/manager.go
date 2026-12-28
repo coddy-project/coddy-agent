@@ -637,10 +637,10 @@ func (m *Manager) ReloadConfigForSession(ctx context.Context, st *State) (*confi
 			return nil, nil, err
 		}
 	}
-	loader := skills.NewLoader(next.Skills.SearchDirs())
 	var warnings []string
 	var loadedSkills []*skills.Skill
-	if st != nil {
+	if st != nil && !st.skipsSkillLoading() {
+		loader := skills.NewLoader(next.Skills.SearchDirs())
 		loadedSkills, err = loader.LoadAll(st.GetCWD(), next.Paths.Home, next.Skills.ManagedDir(next.Paths.Home))
 		if err != nil {
 			warnings = append(warnings, "load skills: "+err.Error())
@@ -692,6 +692,13 @@ func (m *Manager) ReloadConfigForSession(ctx context.Context, st *State) (*confi
 
 func (m *Manager) loadSkills(cwd string, cfg *config.Config) ([]*skills.Skill, error) {
 	return m.skillsLoad.LoadAll(cwd, cfg.Paths.Home, cfg.Skills.ManagedDir(cfg.Paths.Home))
+}
+
+func (m *Manager) loadSkillsForState(st *State, cfg *config.Config) ([]*skills.Skill, error) {
+	if st.skipsSkillLoading() {
+		return nil, nil
+	}
+	return m.loadSkills(st.GetCWD(), cfg)
 }
 
 // SetPreferredSessionID pins the identifier used for the next session/new invocation (typically from --session-id).
@@ -1138,6 +1145,8 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 			ParentSessionID: snap.Meta.ParentSessionID,
 			TaskID:          snap.Meta.SubagentTaskID,
 			Depth:           snap.Meta.SubagentDepth,
+			AllowSkills:     []string{}, // A transcript load does not resolve a new runtime policy.
+			SkillsOverride:  snap.Meta.SubagentSkillsOverride,
 			Scheduler:       schedulerRunMetaFromSnapshot(snap.Meta),
 		})
 	} else if snap.Meta.SchedulerRun {
@@ -1209,7 +1218,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 	st.SetPersistHook(m.makePersist(st))
 	if !jobSession {
 		active := m.activeCfg()
-		loadedSkills, err := m.loadSkills(cwd, active)
+		loadedSkills, err := m.loadSkillsForState(st, active)
 		if err != nil {
 			m.log.Warn("failed to load skills on session load", "error", err)
 		}
@@ -1465,6 +1474,8 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 			ParentSessionID: snap.Meta.ParentSessionID,
 			TaskID:          snap.Meta.SubagentTaskID,
 			Depth:           snap.Meta.SubagentDepth,
+			AllowSkills:     []string{}, // A transcript load does not resolve a new runtime policy.
+			SkillsOverride:  snap.Meta.SubagentSkillsOverride,
 			Scheduler:       schedulerRunMetaFromSnapshot(snap.Meta),
 		})
 	}

@@ -93,3 +93,21 @@ test("scope badges have one dictionary key per scope", () => {
   expect(scopeBadgeKey("builtin")).toBe("subagents.scope.builtin");
   expect(scopeBadgeKey("project")).toBe("subagents.scope.project");
 });
+
+test("skill defaults distinguish all, none and the declared names", () => {
+  const skills = (over: Partial<SubagentCatalogEntry>) =>
+    factsByLabel(entry(over))["default skills"];
+  expect(skills({})).toBe("all available");
+  expect(skills({ allowskills: [] })).toBe("none");
+  expect(skills({ allowskills: ["api-contract", "sql-review"] })).toBe(
+    "api-contract, sql-review",
+  );
+  expect(
+    skills({
+      trusted: false,
+      trust: "needs_approval",
+      needs_approval: true,
+      allowskills: ["private-skill"],
+    }),
+  ).toBeUndefined();
+});

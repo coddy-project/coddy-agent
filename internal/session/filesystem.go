@@ -507,6 +507,8 @@ type SessionMeta struct {
 	SubagentName    string `json:"subagentName,omitempty"`
 	SubagentTaskID  string `json:"subagentTaskId,omitempty"`
 	SubagentDepth   int    `json:"subagentDepth,omitempty"`
+	// Keep [] on disk; only a nil override is omitted in session.json.
+	SubagentSkillsOverride []string `json:"subagentSkillsOverride,omitzero"`
 	// ActivitySeq increments when an agent turn completes (multi-surface unread indicator).
 	ActivitySeq uint64 `json:"activitySeq,omitempty"`
 	// ReadActivitySeq tracks the last activity generation the user marked as read.
@@ -1407,6 +1409,7 @@ func (f *FileStore) Save(state *State) error {
 		meta.SubagentName = strings.TrimSpace(sub.Name)
 		meta.SubagentTaskID = strings.TrimSpace(sub.TaskID)
 		meta.SubagentDepth = sub.Depth
+		meta.SubagentSkillsOverride = sub.SkillsOverride
 		if sub.Scheduler != nil {
 			meta.SchedulerJobID = strings.TrimSpace(sub.Scheduler.JobID)
 			meta.SchedulerJobWorkspace = strings.TrimSpace(sub.Scheduler.Workspace)

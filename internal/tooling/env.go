@@ -383,6 +383,12 @@ type SpawnRequest struct {
 	// (subagents.IsolationWorktree), whatever its definition says; empty
 	// follows the definition.
 	Isolation string
+	// Skills is the explicit skill set for this run. Nil follows the
+	// definition's allowskills (or every skill when it declares none); a
+	// non-nil empty slice asks for no skills at all; a non-nil list replaces
+	// the definition's default set, keeping its order, with duplicates
+	// already dropped.
+	Skills []string
 	// Resume names an earlier run of this session to continue instead of
 	// starting a new child: the task id or the child session id a spawn_agent
 	// result named. The child keeps its transcript and takes Prompt as its

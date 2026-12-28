@@ -88,6 +88,11 @@ type Definition struct {
 	// Tools is an allowlist of tool names or prefix* patterns; empty means
 	// everything the parent has.
 	Tools []string
+	// AllowSkills is the skill set a child gets when the spawn call passes no
+	// skills: nil means every skill the child's workspace offers, a non-nil
+	// empty slice means no skills at all, and a list means only those names,
+	// in order. A non-nil requested list replaces it completely.
+	AllowSkills []string
 	// DisallowedTools is a denylist applied after Tools.
 	DisallowedTools []string
 	// PermissionMode is the requested mode (ask, accept_edits, bypass) or
@@ -134,6 +139,7 @@ type frontmatter struct {
 	Effort          string      `yaml:"effort"`
 	Mode            string      `yaml:"mode"`
 	Tools           interface{} `yaml:"tools"`
+	AllowSkills     yaml.Node   `yaml:"allowskills"`
 	DisallowedTools interface{} `yaml:"disallowed_tools"`
 	DisallowedAlias interface{} `yaml:"disallowedTools"`
 	PermissionMode  string      `yaml:"permission_mode"`
@@ -176,6 +182,10 @@ func Parse(path string, data []byte) (*Definition, error) {
 	var meta frontmatter
 	if err := yaml.Unmarshal([]byte(fm), &meta); err != nil {
 		return nil, fmt.Errorf("%s: frontmatter: %w", path, err)
+	}
+	allowSkills, err := allowSkillsFromNode(&meta.AllowSkills)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 
 	name := strings.TrimSpace(meta.Name)
@@ -251,6 +261,7 @@ func Parse(path string, data []byte) (*Definition, error) {
 		Reasoning:       firstNonEmpty(strings.ToLower(strings.TrimSpace(meta.Reasoning)), strings.ToLower(strings.TrimSpace(meta.Effort))),
 		Mode:            mode,
 		Tools:           stringList(meta.Tools),
+		AllowSkills:     allowSkills,
 		DisallowedTools: denied,
 		PermissionMode:  perm,
 		MaxTurns:        maxTurns,
@@ -297,6 +308,94 @@ func splitFrontmatter(data []byte) (body, fm string, ok bool) {
 		return "", "", false
 	}
 	return strings.Join(lines[end+1:], "\n"), strings.Join(lines[1:end], "\n"), true
+}
+
+// NormalizeSkillNames validates a list of canonical skill names, trimming
+// each entry, rejecting empty names, CSV commas, masks, paths and a leading
+// slash, and dropping duplicates while keeping the order of first occurrence.
+// Dots and colons stay valid, as CanonicalCommandName keeps them. A nil list
+// stays nil and a non-nil empty list stays a non-nil empty list, so "unset"
+// and "no skills" remain distinct.
+func NormalizeSkillNames(names []string) ([]string, error) {
+	if names == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, raw := range names {
+		name, err := normalizeSkillName(raw)
+		if err != nil {
+			return nil, err
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out, nil
+}
+
+// normalizeSkillName trims one skill name and refuses what is not a single
+// name: an empty or dot-only entry, a path (either separator, a leading slash
+// included), a CSV spelling and a glob mask. Canonical command names come from
+// a skill's folder or file stem and may carry dots and colons, so those pass.
+func normalizeSkillName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", fmt.Errorf("skill name is empty")
+	}
+	if name == "." || name == ".." {
+		return "", fmt.Errorf("invalid skill name %q", raw)
+	}
+	if strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("skill name must be a single name, not a path (got %q)", raw)
+	}
+	if strings.Contains(name, ",") {
+		return "", fmt.Errorf("skill name must be a single name, not a comma-separated list (got %q)", raw)
+	}
+	if strings.Contains(name, "*") {
+		return "", fmt.Errorf("skill name must be a single name, not a pattern (got %q)", raw)
+	}
+	return name, nil
+}
+
+// allowSkillsFromNode reads the allowskills node copied by the YAML decoder:
+// an absent key leaves the node zero (Kind 0) and means no filter, a null
+// scalar (including the empty value) and an empty list mean no skills, and a
+// list must hold strings only and keeps its order.
+func allowSkillsFromNode(node *yaml.Node) ([]string, error) {
+	if node == nil || node.Kind == 0 {
+		return nil, nil
+	}
+	node = resolveYAMLAlias(node)
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag == "!!null" {
+			return []string{}, nil
+		}
+		return nil, fmt.Errorf("allowskills must be a list of skill names, got %s", node.ShortTag())
+	case yaml.SequenceNode:
+		names := make([]string, 0, len(node.Content))
+		for _, item := range node.Content {
+			item = resolveYAMLAlias(item)
+			if item == nil || item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+				return nil, fmt.Errorf("allowskills must be a list of skill names, got a non-string entry")
+			}
+			names = append(names, item.Value)
+		}
+		return NormalizeSkillNames(names)
+	default:
+		return nil, fmt.Errorf("allowskills must be a list of skill names, got %s", node.ShortTag())
+	}
+}
+
+// resolveYAMLAlias follows alias nodes to the value they point at.
+func resolveYAMLAlias(n *yaml.Node) *yaml.Node {
+	for n != nil && n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	return n
 }
 
 // stringList accepts a YAML list or a comma-separated string (Claude Code

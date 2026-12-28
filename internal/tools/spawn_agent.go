@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -49,6 +50,13 @@ func SpawnAgentTool() *tooling.Tool {
 						"type":        "string",
 						"description": "Three to five words naming the task; shown in the Tasks panel and as the child session title",
 					},
+					"skills": map[string]interface{}{
+						"type":  "array",
+						"items": map[string]interface{}{"type": "string"},
+						"description": "Skill names for the child, replacing the definition's allowskills for this run: omit to use the definition's default set (every available skill when it declares none), " +
+							"and [] for no skills at all. On resume, omitting skills keeps the run's earlier explicit list, or the definition's default set when it had none. " +
+							"Each entry is a canonical skill name, not a path or a pattern; an unavailable name selects nothing.",
+					},
 					"background": map[string]interface{}{
 						"type":        "boolean",
 						"description": "Return the task id immediately instead of waiting for the report; the finished run wakes you with it by default, or collect it sooner with background_wait or background_output",
@@ -95,19 +103,20 @@ func SpawnAgentTool() *tooling.Tool {
 }
 
 type spawnAgentArgs struct {
-	Agent           string   `json:"agent"`
-	Project         string   `json:"project"`
-	Model           string   `json:"model"`
-	Reasoning       string   `json:"reasoning"`
-	Prompt          string   `json:"prompt"`
-	Files           []string `json:"files"`
-	Description     string   `json:"description"`
-	Background      bool     `json:"background"`
-	ExpectedSeconds int      `json:"expected_seconds"`
-	TimeoutSeconds  int      `json:"timeout_seconds"`
-	NotifyOnFinish  *bool    `json:"notify_on_finish"`
-	Isolation       string   `json:"isolation"`
-	Resume          string   `json:"resume"`
+	Agent           string          `json:"agent"`
+	Project         string          `json:"project"`
+	Model           string          `json:"model"`
+	Reasoning       string          `json:"reasoning"`
+	Prompt          string          `json:"prompt"`
+	Files           []string        `json:"files"`
+	Skills          json.RawMessage `json:"skills"`
+	Description     string          `json:"description"`
+	Background      bool            `json:"background"`
+	ExpectedSeconds int             `json:"expected_seconds"`
+	TimeoutSeconds  int             `json:"timeout_seconds"`
+	NotifyOnFinish  *bool           `json:"notify_on_finish"`
+	Isolation       string          `json:"isolation"`
+	Resume          string          `json:"resume"`
 }
 
 func executeSpawnAgent(ctx context.Context, argsJSON string, env *tooling.Env) (string, error) {
@@ -129,6 +138,10 @@ func executeSpawnAgent(ctx context.Context, argsJSON string, env *tooling.Env) (
 	if err != nil {
 		return "", fmt.Errorf("spawn_agent: %w", err)
 	}
+	skills, err := parseSpawnSkills(args.Skills)
+	if err != nil {
+		return "", fmt.Errorf("spawn_agent: %w", err)
+	}
 	return env.SpawnAgent(ctx, tooling.SpawnRequest{
 		Agent:           name,
 		Project:         strings.TrimSpace(args.Project),
@@ -136,6 +149,7 @@ func executeSpawnAgent(ctx context.Context, argsJSON string, env *tooling.Env) (
 		Reasoning:       strings.ToLower(strings.TrimSpace(args.Reasoning)),
 		Prompt:          args.Prompt,
 		Files:           args.Files,
+		Skills:          skills,
 		Description:     strings.TrimSpace(args.Description),
 		Background:      args.Background,
 		ExpectedSeconds: args.ExpectedSeconds,
@@ -144,4 +158,23 @@ func executeSpawnAgent(ctx context.Context, argsJSON string, env *tooling.Env) (
 		Isolation:       isolation,
 		Resume:          strings.TrimSpace(args.Resume),
 	})
+}
+
+// parseSpawnSkills turns the raw skills argument into the request's list,
+// keeping an omitted argument (nil) apart from an explicit empty array
+// (non-nil empty). JSON null is rejected rather than treated as omission;
+// a null entry inside the array decodes to an empty string and is turned
+// down by the name check along with the other invalid names.
+func parseSpawnSkills(raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var names []string
+	if err := json.Unmarshal(raw, &names); err != nil {
+		return nil, fmt.Errorf("skills must be an array of skill names")
+	}
+	if names == nil {
+		return nil, fmt.Errorf("skills must be an array of skill names, not null; omit it to use the definition's allowskills")
+	}
+	return subagents.NormalizeSkillNames(names)
 }

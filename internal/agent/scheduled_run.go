@@ -113,10 +113,12 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	name := jobID
 	role := ""
 	maxTurns := 0
+	var allowSkills []string
 	if def != nil {
 		name = def.Name
 		role = def.Role
 		maxTurns = def.MaxTurns
+		allowSkills = def.AllowSkills
 		perm = subagents.NarrowPermissionMode(perm, def.PermissionMode)
 	}
 	if def != nil && def.Mode != "" && mode == string(session.ModeAgent) {
@@ -252,6 +254,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 			SelectedReasoning: reasoning,
 			Title:             label,
 			Role:              role,
+			AllowSkills:       allowSkills,
 			Depth:             0,
 			MaxTurns:          maxTurns,
 			ConnectMCP:        connectMCP,

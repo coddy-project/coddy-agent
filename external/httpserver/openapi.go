@@ -4648,6 +4648,10 @@ func openAPISpec() map[string]interface{} {
 							"type": "array", "items": map[string]string{"type": "string"},
 							"description": "Allowlist from the frontmatter (exact names, a bare * or prefix* patterns); absent means everything the spawning session can call.",
 						},
+						"allowskills": map[string]interface{}{
+							"type": "array", "items": map[string]string{"type": "string"},
+							"description": "Default skill names, replaced by spawn_agent.skills when supplied. An empty array means none. For a trusted definition, absence means all available skills. Withheld until trusted.",
+						},
 						"disallowed_tools": map[string]interface{}{
 							"type": "array", "items": map[string]string{"type": "string"},
 							"description": "Denylist from the frontmatter; it wins over tools.",

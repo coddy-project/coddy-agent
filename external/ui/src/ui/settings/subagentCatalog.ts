@@ -22,6 +22,8 @@ export type SubagentCatalogEntry = {
   trust: "trusted" | "needs_approval";
   trusted: boolean;
   needs_approval: boolean;
+  /** Trusted definitions only: omitted means all available, [] means none. */
+  allowskills?: string[];
   /** Declared bounds. An absent field means "inherits", never "empty". */
   tools?: string[];
   disallowed_tools?: string[];
@@ -81,6 +83,15 @@ export function subagentDeclaredFacts(
   );
   if (entry.disallowed_tools && entry.disallowed_tools.length > 0) {
     push("subagents.fact.denies", entry.disallowed_tools.join(", "));
+  }
+  if (entry.trusted) {
+    push(
+      "subagents.fact.defaultSkills",
+      entry.allowskills === undefined
+        ? translate("subagents.fact.skillsAll")
+        : entry.allowskills.join(", ") ||
+            translate("subagents.fact.skillsNone"),
+    );
   }
   push(
     "subagents.fact.timeout",

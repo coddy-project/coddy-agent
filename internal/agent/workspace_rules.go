@@ -65,7 +65,19 @@ func (a *Agent) renderWorkspaceGroup(cwd string, group workspace.Group) string {
 }
 
 func (a *Agent) projectSkills(folder workspace.Folder) map[string]*skills.Skill {
-	return skills.ProjectSkills(a.cfg.Skills.SearchDirs(), folder.Path, a.cfg.Paths.Home, a.managedSkillsDir())
+	allowlist := a.subagent.SkillAllowlist()
+	if allowlist != nil && len(allowlist) == 0 {
+		return nil
+	}
+	catalog := skills.ProjectSkills(a.cfg.Skills.SearchDirs(), folder.Path, a.cfg.Paths.Home, a.managedSkillsDir())
+	if allowlist != nil {
+		for name := range catalog {
+			if !skills.AllowsName(allowlist, name) {
+				delete(catalog, name)
+			}
+		}
+	}
+	return catalog
 }
 
 func (a *Agent) loadProjectSkill(project, name string) (string, error) {
@@ -88,7 +100,8 @@ func (a *Agent) loadProjectSkill(project, name string) (string, error) {
 }
 
 func (a *Agent) writeProjectCatalog(b *strings.Builder, folder workspace.Folder) {
-	if a.cfg.Skills.AutoDiscoveryEnabled() {
+	if a.cfg.Skills.AutoDiscoveryEnabled() && (a.subagent == nil ||
+		(slices.Contains(a.subagent.Tools, loadSkillToolName) && !a.toolsetHidesTool(loadSkillToolName))) {
 		catalog := a.projectSkills(folder)
 		for _, name := range slices.Sorted(maps.Keys(catalog)) {
 			fmt.Fprintf(b, "  - load_skill: project=%q skill=%q (pass as name): %.256q\n", folder.Name, name, catalog[name].Description)

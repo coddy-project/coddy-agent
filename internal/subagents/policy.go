@@ -90,6 +90,29 @@ func EffectiveTools(parent []string, modeSet []string, def *Definition, exclusio
 	return out
 }
 
+// EffectiveSkills resolves the skill set for one spawn: a non-nil requested
+// list (even an empty one) replaces the definition's allowskills completely,
+// and no request falls back to the definition's set. Nil means every skill
+// the child's workspace offers; a non-nil empty slice means none. The result
+// is a copy, so callers cannot mutate the definition or the request.
+func EffectiveSkills(defined, requested []string) []string {
+	if requested != nil {
+		return cloneSkillNames(requested)
+	}
+	if defined != nil {
+		return cloneSkillNames(defined)
+	}
+	return nil
+}
+
+// cloneSkillNames copies a list, keeping a non-nil empty slice non-nil so
+// "no skills" survives the copy.
+func cloneSkillNames(s []string) []string {
+	out := make([]string, len(s))
+	copy(out, s)
+	return out
+}
+
 // Timeout resolution mirrors the background pool: an explicit limit wins, an
 // estimate buys a multiple of itself with a floor, otherwise the default.
 const (

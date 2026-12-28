@@ -735,6 +735,11 @@ type SubagentMeta struct {
 	Role string
 	// Tools is the effective tool set the child may call. Not persisted.
 	Tools []string
+	// AllowSkills is the effective allowlist for this run. Nil is unrestricted.
+	// Not persisted: the next run resolves its policy against the current definition.
+	AllowSkills []string
+	// SkillsOverride is persisted, including an explicit empty list.
+	SkillsOverride []string
 	// ProjectMCPTools is non-nil on delegated projects, even if no server is allowed.
 	ProjectMCPTools []string
 	// Spawns is the spawn allowlist the child's definition declared: the
@@ -760,6 +765,18 @@ type SubagentMeta struct {
 	// was triggered. Persisted, so a transcript read from disk still says
 	// which job it was.
 	Scheduler *SchedulerRunMeta
+}
+
+// SkillAllowlist returns the run's effective allowlist, or nil for an unrestricted
+// session. System children never have skills. The returned list is read-only.
+func (m *SubagentMeta) SkillAllowlist() []string {
+	if m == nil {
+		return nil
+	}
+	if m.Kind != "" {
+		return []string{}
+	}
+	return m.AllowSkills
 }
 
 // SchedulerRunMeta is the origin of a scheduled run.
@@ -800,6 +817,8 @@ const SubagentKindGoalVerifier = "goal-verifier"
 // itself: the manager saves the state right after building it.
 func (s *State) SetSubagentMeta(meta SubagentMeta) {
 	meta.Tools = append([]string(nil), meta.Tools...)
+	meta.AllowSkills = slices.Clone(meta.AllowSkills)
+	meta.SkillsOverride = slices.Clone(meta.SkillsOverride)
 	meta.ProjectMCPTools = slices.Clone(meta.ProjectMCPTools)
 	meta.Spawns = append([]string(nil), meta.Spawns...)
 	meta.FallbackModels = append([]string(nil), meta.FallbackModels...)
@@ -831,6 +850,8 @@ func (s *State) Subagent() *SubagentMeta {
 	}
 	out := *s.subagent
 	out.Tools = append([]string(nil), s.subagent.Tools...)
+	out.AllowSkills = slices.Clone(s.subagent.AllowSkills)
+	out.SkillsOverride = slices.Clone(s.subagent.SkillsOverride)
 	out.ProjectMCPTools = slices.Clone(s.subagent.ProjectMCPTools)
 	out.Spawns = append([]string(nil), s.subagent.Spawns...)
 	out.FallbackModels = append([]string(nil), s.subagent.FallbackModels...)
@@ -2482,11 +2503,18 @@ func (s *State) RestoreToolsetWithoutPersist(name string) {
 	s.mu.Unlock()
 }
 
+func (s *State) skipsSkillLoading() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	allowlist := s.subagent.SkillAllowlist()
+	return allowlist != nil && len(allowlist) == 0
+}
+
 // ReplaceSkills replaces loaded skills without touching disk (used when rebuilding session).
 func (s *State) ReplaceSkills(sk []*skills.Skill) {
 	s.mu.Lock()
-	s.Skills = sk
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	s.Skills = skills.FilterAllowed(sk, s.subagent.SkillAllowlist())
 }
 
 // GetRulesCatalog returns discovered rules.

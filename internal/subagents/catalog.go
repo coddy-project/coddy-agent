@@ -27,6 +27,10 @@ type CatalogEntry struct {
 	Trusted       bool `json:"trusted"`
 	NeedsApproval bool `json:"needs_approval"`
 
+	// AllowSkills is a default, not a bound: spawn_agent.skills replaces it.
+	// Omit nil (all available) but preserve [] (none) for trusted definitions.
+	AllowSkills []string `json:"allowskills,omitzero"`
+
 	// The bounds below are what actually decide a child's reach, so an
 	// approval surface can show what it is approving before a receipt is
 	// written. They are the definition's own declarations: the runtime can
@@ -60,6 +64,10 @@ func BuildCatalog(defs []*Definition, policy, workspace string, store *TrustStor
 			continue
 		}
 		trust := Decide(d, policy, workspace, store)
+		var defaults []string
+		if trust == TrustTrusted && d.AllowSkills != nil {
+			defaults = cloneSkillNames(d.AllowSkills)
+		}
 		out = append(out, CatalogEntry{
 			Name:          d.Name,
 			Description:   d.Description,
@@ -76,6 +84,7 @@ func BuildCatalog(defs []*Definition, policy, workspace string, store *TrustStor
 			NeedsApproval: trust == TrustNeedsApproval,
 			// Copied, not aliased: the definition stays immutable however a
 			// caller treats the entry it was handed.
+			AllowSkills:     defaults,
 			Tools:           cloneStrings(d.Tools),
 			DisallowedTools: cloneStrings(d.DisallowedTools),
 			PermissionMode:  d.PermissionMode,
