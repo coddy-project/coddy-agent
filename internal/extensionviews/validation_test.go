@@ -116,7 +116,7 @@ func TestRegionShortcut(t *testing.T) {
 		key string
 		ok  bool
 	}{{"", true}, {"я", true}, {"яа", false}, {"up", false}, {"\n", false}} {
-		b := builder{budget: 8, width: 40, actions: map[Action]*guest{}}
+		b := builder{budget: 8, width: 40, actions: map[Action]control{}}
 		n := Node{Type: "draw", Label: "test", Height: 1, Regions: []Region{{ID: "open", Label: "Open", Key: tc.key, Rect: [4]int{0, 0, 1, 1}}}}
 		if err := b.walk(&n, 0, "", &guest{}); (err == nil) != tc.ok {
 			t.Errorf("%q: %v", tc.key, err)
@@ -130,7 +130,7 @@ func TestConsoleListPhysicalHeight(t *testing.T) {
 		{0, 0, 0, 6}, {6, 0, 6, 6}, {12, 0, 12, 4}, {8, 12, 6, 6}, {0, 6, 0, 6},
 	} {
 		m.start = tc.requested
-		b := builder{m: m, pageEnd: tc.prev, actions: map[Action]*guest{}}
+		b := builder{m: m, pageEnd: tc.prev, actions: map[Action]control{}}
 		n := Node{Type: "list", Count: 16, Start: min(tc.requested, 4)}
 		end := n.Start + 12
 		if tc.prev > 0 {
@@ -144,14 +144,14 @@ func TestConsoleListPhysicalHeight(t *testing.T) {
 				row = Node{Type: "column", Key: key, Children: []Node{{Type: "text", Text: "line1\nline2"}}}
 			}
 			n.Children = append(n.Children, row)
-			b.actions[Action{ID: "open", RowKey: key}] = &guest{}
+			b.actions[Action{ID: "open", RowKey: key}] = control{target: &guest{}}
 		}
 		b.fitRows(&n, 12)
 		if n.Start != tc.first || len(n.Children) != tc.count || len(b.actions) != tc.count {
 			t.Fatalf("%+v: %d+%d, %d actions", tc, n.Start, len(n.Children), len(b.actions))
 		}
 		for _, row := range n.Children {
-			if b.actions[Action{ID: "open", RowKey: row.Key}] == nil {
+			if b.actions[Action{ID: "open", RowKey: row.Key}].target == nil {
 				t.Fatal(row.Key)
 			}
 		}

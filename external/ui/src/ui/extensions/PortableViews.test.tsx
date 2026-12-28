@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -316,6 +317,149 @@ test("clears a reply only after the server confirms the action", async () => {
   expect(input.value).toBe("pending");
   accept(Response.json({ ...lease, accepted: true }));
   await waitFor(() => expect(input.value).toBe(""));
+});
+
+test("paging keys in a reply do not scroll its containing list", async () => {
+  request.mockImplementation(async () =>
+    Response.json({
+      token: "lease",
+      frames: [
+        {
+          key: "tasks/main",
+          title: "Tasks",
+          placement: "left",
+          revision: 1,
+          view: {
+            type: "list",
+            count: 10,
+            children: [
+              { type: "input", key: "task", action: "reply", label: "Reply" },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+  render(<Screen />);
+  const input = (await screen.findByLabelText("Reply")) as HTMLInputElement;
+  input.focus();
+  fireEvent.change(input, { target: { value: "draft" } });
+  expect(fireEvent.keyDown(input, { key: "PageDown" })).toBe(true);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(input.value).toBe("draft");
+  expect(document.activeElement).toBe(input);
+  fireEvent.keyDown(input.closest('[tabindex="0"]')!, { key: "PageDown" });
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(request.mock.calls[1]![1].body).input).toMatchObject({
+    id: "$scroll",
+    start: 1,
+  });
+});
+
+test("an unchanged reply keeps focus, but a replaced snapshot does not inherit it", async () => {
+  let revision = 1;
+  let otherRevision = 1;
+  request.mockImplementation(async () =>
+    Response.json({
+      token: "lease",
+      frames: [
+        {
+          key: "tasks/main",
+          title: "Tasks",
+          placement: "left",
+          revision,
+          view: { type: "input", key: "task", action: "reply", label: "Reply" },
+        },
+        {
+          key: "other/main",
+          title: "Other",
+          placement: "abovePrompt",
+          revision: otherRevision,
+          view: { type: "button", action: "refresh", label: "Refresh" },
+        },
+      ],
+    }),
+  );
+  const { rerender } = render(<Screen />);
+  const input = (await screen.findByLabelText("Reply")) as HTMLInputElement;
+  input.focus();
+  fireEvent.change(input, { target: { value: "first task's reply" } });
+  rerender(<Screen />);
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("first task's reply");
+
+  otherRevision++;
+  await act(async () => fireEvent.click(screen.getByText("Refresh")));
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe("first task's reply");
+
+  revision++;
+  await act(async () => fireEvent.click(screen.getByText("Refresh")));
+  const recovery = screen.getByDisplayValue(
+    "first task's reply",
+  ) as HTMLInputElement;
+  expect(recovery.readOnly).toBe(true);
+  const replacement = screen
+    .getAllByLabelText("Reply")
+    .find((el) => el !== recovery) as HTMLInputElement;
+  expect(replacement.value).toBe("");
+  expect(document.activeElement).not.toBe(replacement);
+});
+
+test.each([
+  ["new lease", "replacement", 1],
+  ["new revision", "original", 2],
+])("a queued reply cannot cross to a %s", async (_name, token, revision) => {
+  let finishRefresh = (_response: Response) => {};
+  const lease = (token: string, revision = 1) =>
+    Response.json({
+      token,
+      frames: [
+        {
+          key: "tasks/main",
+          title: "Tasks",
+          placement: "left",
+          revision,
+          view: { type: "input", key: "task", action: "reply", label: "Reply" },
+        },
+        {
+          key: "other/main",
+          title: "Other",
+          placement: "abovePrompt",
+          revision: 1,
+          view: { type: "button", action: "refresh", label: "Refresh" },
+        },
+      ],
+    });
+  request.mockImplementation(async (_path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (body.input?.id === "refresh")
+      return new Promise<Response>((resolve) => (finishRefresh = resolve));
+    return lease(body.token || "original");
+  });
+  render(<Screen />);
+  const input = await screen.findByLabelText("Reply");
+  fireEvent.change(input, { target: { value: "original task's reply" } });
+  fireEvent.click(screen.getByText("Refresh"));
+  fireEvent.submit(input.closest("form")!);
+
+  await act(async () => finishRefresh(lease(token, revision)));
+  expect(
+    request.mock.calls.some(
+      ([, init]) => JSON.parse(init.body).input?.id === "reply",
+    ),
+  ).toBe(false);
+  expect(
+    (screen.getByDisplayValue("original task's reply") as HTMLInputElement)
+      .readOnly,
+  ).toBe(true);
+  expect(
+    (
+      screen
+        .getAllByLabelText("Reply")
+        .find((el) => !(el as HTMLInputElement).readOnly) as HTMLInputElement
+    ).value,
+  ).toBe("");
 });
 
 test("releases the current lease after a failed panel request", async () => {

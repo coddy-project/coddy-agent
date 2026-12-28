@@ -119,7 +119,7 @@ func Edit(home, session, cwd, path, before, after string) {
 	var patch string
 	if read {
 		patch = "[preview unavailable]"
-		if len(before)+len(after) < 64<<10 && utf8.ValidString(before) && utf8.ValidString(after) && !strings.ContainsRune(before+after, 0) {
+		if len(before)+len(after) < 64<<10 && utf8.ValidString(before) && utf8.ValidString(after) && !strings.ContainsRune(before, 0) && !strings.ContainsRune(after, 0) {
 			a, b := strings.Split(before, "\n"), strings.Split(after, "\n")
 			for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
 				a, b = a[1:], b[1:]
@@ -136,7 +136,11 @@ func Edit(home, session, cwd, path, before, after string) {
 			}
 			patch = out.String()
 			if len(patch) > 16384 {
-				patch = patch[:16384] + "\n[truncated]"
+				end := 16384
+				for !utf8.RuneStart(patch[end]) {
+					end--
+				}
+				patch = patch[:end] + "\n[truncated]"
 			}
 		}
 	}

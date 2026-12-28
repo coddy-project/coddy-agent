@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,20 @@ type viewClient struct {
 	session, home, cwd, surface string
 	auth                        [32]byte
 	expires                     *time.Timer
+}
+
+// Match authGate's credential inputs, not the Cookie header's serialization or
+// unrelated browser preferences. Admission itself remains with authGate.
+func viewLeaseAuth(r *http.Request) [32]byte {
+	credentials := []string{bearerToken(r), opaqueCookie(r, oidcSessionCookie)}
+	for _, name := range []string{sessionCookieName(r), tgSessionCookieName(r), browserSessionCookieName(r)} {
+		value := ""
+		if cookie, err := r.Cookie(name); err == nil && cookie.Value != "" {
+			value = name + "=" + cookie.Value
+		}
+		credentials = append(credentials, value)
+	}
+	return sha256.Sum256([]byte(strings.Join(credentials, "\x00")))
 }
 
 // A lease belongs to one browser tab. Each refresh drains that session's
@@ -61,9 +76,24 @@ func (s *Server) registerViewRoutes() {
 			surface = "cli"
 		}
 		home := s.activeCfg().Paths.Home
-		auth := sha256.Sum256([]byte(r.Header.Get("Authorization") + "\x00" + r.Header.Get("Cookie")))
+		auth := viewLeaseAuth(r)
 		token := req.Token
 		opening := token == "" && !req.Close && req.Input == nil
+		// An attached console polls even before the first extension is installed.
+		// Avoid loading a session and reserving a lease just to return no frames.
+		if opening && surface == "cli" {
+			entries, err := extensions.NewStore(home).ViewEntries()
+			if err != nil {
+				http.Error(w, errorJSON("refresh views"), http.StatusConflict)
+				return
+			}
+			if !slices.ContainsFunc(entries, func(e extensions.Entry) bool {
+				return e.Enabled && e.Views != nil && slices.Contains(e.Views.Surfaces, "cli")
+			}) {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		var c *viewClient
 		if !opening {
 			mu.Lock()

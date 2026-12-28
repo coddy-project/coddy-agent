@@ -59,6 +59,12 @@ globalThis.__dispatch = (() => {
       case "view.event":
         result = controller.onEvent?.(payload.event);
         break;
+      case "view.events":
+        for (const event of payload.events) {
+          if (controller.onEvent?.(event)?.then)
+            throw Error("asynchronous view callbacks are unsupported");
+        }
+        break;
       case "view.input":
         result = controller.onInput?.(payload.input, payload);
         break;

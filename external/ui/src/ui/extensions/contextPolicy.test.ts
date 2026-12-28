@@ -125,3 +125,30 @@ test("estimates distinguish context size, provider usage and unknown cache count
     ).context.breakdown(),
   ).rejects.toThrow(/sessions.read/);
 });
+
+test("context management and estimates support API 5 without bypassing permissions", async () => {
+  const v5 = { ...owner, api: 5 };
+  const { tools, context } = contextPolicyAPI(v5, life.signal, () => null);
+  expect(tools.describe("read", {})).toHaveProperty("remove");
+  expect(await context.estimate("hello")).toBe(2);
+  expect(await context.breakdown()).toBeNull();
+
+  const restricted = contextPolicyAPI(
+    { ...v5, permissions: [] },
+    life.signal,
+    () => null,
+  );
+  expect(() => restricted.tools.describe("read", {})).toThrow(
+    "Requires API 4 or 5 and context.manage",
+  );
+  await expect(restricted.context.breakdown()).rejects.toThrow(
+    "Requires API 4 or 5 and sessions.read",
+  );
+  await expect(
+    contextPolicyAPI(
+      { ...owner, api: 3 },
+      life.signal,
+      () => null,
+    ).context.estimate("hello"),
+  ).rejects.toThrow("Requires API 4 or 5");
+});

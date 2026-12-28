@@ -159,6 +159,31 @@ func TestPanelTallDrawingKeepsFocusVisible(t *testing.T) {
 	}
 }
 
+func TestPanelDrawComposition(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		commands []views.Draw
+		want     string
+	}{
+		{"ascending", []views.Draw{{X: 0, Text: "abc"}, {X: 5, Text: "XY"}}, "abc  XY"},
+		{"descending", []views.Draw{{X: 5, Text: "XY"}, {X: 0, Text: "abc"}}, "abc  XY"},
+		{"overlap", []views.Draw{{Text: "abcdef"}, {X: 2, Text: "XY"}}, "abXYef"},
+		{"wide suffix", []views.Draw{{Text: "a界z"}, {Text: "b"}}, "b界z"},
+		{"wide left half", []views.Draw{{Text: "a界z"}, {X: 1, Text: "b"}}, "ab z"},
+		{"wide right half", []views.Draw{{Text: "a界z"}, {X: 2, Text: "b"}}, "a bz"},
+		{"wide replacement", []views.Draw{{Text: "abcdef"}, {X: 1, Text: "界"}}, "a界def"},
+		{"empty", []views.Draw{{Text: "abc"}, {X: 1, Text: ""}}, "abc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			index, focus := 0, -1
+			got := nodeLines(views.Node{Type: "draw", Height: 1, Commands: tc.commands}, -1, &index, 0, &focus)
+			if len(got) != 1 || strings.ReplaceAll(got[0], "\x1b[0m", "") != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPanelUnicodeShortcut(t *testing.T) {
 	a := newTestApp(t)
 	a.sessionID = "sample"

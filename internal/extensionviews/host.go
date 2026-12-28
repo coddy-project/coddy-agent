@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,7 +37,8 @@ type mount struct {
 	panel                extensions.Panel
 	nested               map[string]*guest
 	frame                Frame
-	actions              map[Action]*guest
+	actions              map[Action]control
+	list                 bool
 	width, height, start int
 	files                []string
 	dir                  string
@@ -88,6 +87,9 @@ func (h *Host) setReader(on bool) {
 }
 func (h *Host) next() uint64 { h.revision++; return h.revision }
 func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if h.f == nil {
 		return nil, errors.New("view host closed")
 	}
@@ -132,7 +134,7 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 			}
 		}
 	}
-	if in != nil && h.offer != nil && in.Key == h.offer.Key && in.Revision == h.offer.Revision && in.ID == "dismiss" {
+	if h.offer != nil && in.command(h.offer, "dismiss") {
 		h.offer = nil
 		in.Handled = true
 	}
@@ -142,19 +144,25 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	}
 	frames := []Frame{}
 	visible := map[string]bool{}
+	var panels [32]*mount
+	active := panels[:0]
+	// Bound the whole refresh, not just individual callbacks. A new mount
+	// may need to compile QuickJS or a WASM reactor before the first call.
+	budget := 2 * time.Second
+	work := len(events) > 0 || in != nil
 	reader := false
 	for _, entry := range entries {
 		if !entry.Enabled || entry.Views == nil || !compatible(entry) {
 			continue
 		}
 		for _, p := range entry.Views.Panels {
-			if !prefs.Visible(entry.ID, p.ViewTarget, h.surface) || !supported(p.Required) || len(frames) >= 32 {
+			if !prefs.Visible(entry.ID, p.ViewTarget, h.surface) || !supported(p.Required) || len(active) >= cap(panels) {
 				continue
 			}
 			key := entry.ID + "/" + p.ID
 			visible[key] = true
 			m := h.mounts[key]
-			retry := m != nil && m.frame.Error != "" && in != nil && in.Key == key && in.Revision == m.frame.Revision && in.ID == "$retry"
+			retry := m != nil && m.frame.Error != "" && in.command(&m.frame, "$retry")
 			if retry {
 				in.Handled = true
 			}
@@ -163,28 +171,52 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 				m = nil
 			}
 			if m == nil {
+				budget = 30 * time.Second
 				m = &mount{g: guest{home: h.key.home, entry: entry, h: p.Renderer}, nested: map[string]*guest{}, panel: p, frame: Frame{Key: key, Title: p.Title, Command: p.Command, Placement: p.Placement}}
 				h.mounts[key] = m
 			}
 			reader = reader || m.canReadEdits() && m.frame.Error == ""
-			w := width
-			if h.surface == "cli" && width >= 100 && (p.Placement == "left" || p.Placement == "right") {
-				w = min(width/3, 48)
-			}
-			if m.frame.Error == "" {
-				if err := m.update(ctx, h, w, height, w != width, events, in); err != nil {
-					m.g.close()
-					m.frame.View = nil
-					m.actions = nil
-					m.frame.Error = safeText(err.Error(), 180)
-					m.frame.Revision = h.next()
-				}
-			}
-			if store.CheckEnabled(entry.ID, entry.SHA256) != nil {
-				return nil, extensions.ErrUnavailable
-			}
-			frames = append(frames, m.frame)
+			work = work || m.frame.View == nil || m.height != height || m.width != h.panelWidth(m, width) || slices.Contains(m.g.h.Uses, "kv")
+			active = append(active, m)
 		}
+	}
+	// Edits can arrive while a cold guest starts. Register before invoking any guest.
+	h.setReader(reader)
+	if work {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
+	reader = false
+	for _, m := range active {
+		w := h.panelWidth(m, width)
+		if m.frame.Error == "" {
+			if err := m.update(ctx, h, w, height, w != width, events, in); err != nil {
+				m.g.close()
+				m.frame.View = nil
+				m.actions = nil
+				m.frame.Error = safeText(err.Error(), 180)
+				m.frame.Revision = h.next()
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			// Some guests missed events already drained from the feed. A fresh
+			// mount receives history.gap rather than continuing with stale state.
+			for k, old := range h.mounts {
+				old.g.close()
+				delete(h.mounts, k)
+			}
+			h.incomplete = true
+			h.offer = nil
+			h.setReader(false)
+			return nil, err
+		}
+		if store.CheckEnabled(m.g.entry.ID, m.g.entry.SHA256) != nil {
+			h.setReader(false)
+			return nil, extensions.ErrUnavailable
+		}
+		reader = reader || m.canReadEdits() && m.frame.Error == ""
+		frames = append(frames, m.frame)
 	}
 	// Validate commands against the final mounted frames, including panels
 	// owned by packages that sort after the recommendation's owner.
@@ -195,6 +227,9 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 			continue
 		}
 		for _, r := range entry.Views.Recommendations {
+			if ctx.Err() != nil {
+				break
+			}
 			if !prefs.Visible(entry.ID, r.ViewTarget, h.surface) || !supported(r.Required) {
 				continue
 			}
@@ -232,6 +267,14 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	}
 	return frames, nil
 }
+
+func (h *Host) panelWidth(m *mount, width int) int {
+	if h.surface == "cli" && width >= 100 && (m.panel.Placement == "left" || m.panel.Placement == "right") {
+		return min(width/3, 48)
+	}
+	return width
+}
+
 func compatible(e extensions.Entry) bool {
 	if !supported(e.RequiredFeatures) {
 		return false
@@ -359,7 +402,7 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 	first := m.frame.View == nil
 	dirty := first || w != m.width || height != m.height
 	m.width, m.height = w, height
-	b := builder{ctx: ctx, m: m, surface: h.surface, width: w, height: height, budget: 2048, actions: map[Action]*guest{}}
+	b := builder{ctx: ctx, m: m, surface: h.surface, width: w, height: height, budget: 2048, actions: map[Action]control{}}
 	if first {
 		if h.cwd == "" && (slices.Contains(g.h.Uses, "kv") || slices.Contains(g.h.Uses, "workspace.read")) {
 			return errors.New("local session required")
@@ -393,14 +436,16 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 		}
 	}
 	if in != nil && in.Key == m.frame.Key && in.Revision == m.frame.Revision {
-		dirty = true
-		if in.ID == "$scroll" {
+		if m.list && in.command(&m.frame, "$scroll") {
+			dirty = true
 			if h.surface == "cli" && in.Start < m.start {
 				b.pageEnd = m.start
 			}
-			m.start = min(max(0, in.Start), 10000000)
+			m.start = in.Start
 			in.Handled = true
-		} else if target := m.actions[in.Action]; target != nil && len(in.Value) <= 4096 && clean(in.Value) {
+		} else if c := m.actions[in.Action]; c.accepts(in, h.surface) {
+			dirty = true
+			target := c.target
 			p := b.payload(target)
 			p["input"] = in
 			previous := target.state
@@ -427,6 +472,7 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 			}
 		}
 	}
+	var batch []Event
 	for _, e := range events {
 		if !slices.Contains(m.panel.Events, e.Type) {
 			continue
@@ -434,12 +480,29 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 		if e.Type == "file.editApplied" && m.canReadEdits() {
 			e.Data = map[string]any{"path": e.path, "patch": e.patch}
 		}
+		dirty = true
+		if g.h.Kind == "js" {
+			// JS onEvent takes only the event. Do not copy the full workspace
+			// listing and preview into every callback in a burst.
+			batch = append(batch, e)
+			if len(batch) == 32 {
+				if _, err := g.invoke(ctx, "view.events", map[string]any{"events": batch}); err != nil {
+					return err
+				}
+				batch = batch[:0]
+			}
+			continue
+		}
 		p := b.payload(g)
 		p["event"] = e
 		if _, err := g.invoke(ctx, "view.event", p); err != nil {
 			return err
 		}
-		dirty = true
+	}
+	if len(batch) > 0 {
+		if _, err := g.invoke(ctx, "view.events", map[string]any{"events": batch}); err != nil {
+			return err
+		}
 	}
 	if !dirty {
 		return nil
@@ -474,92 +537,8 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 		return err
 	}
 	m.actions = b.actions
+	m.list = b.list
 	m.frame.View = result.View
 	m.frame.Revision = h.next()
 	return nil
-}
-
-// A guest may request a preview only for a currently displayed file.
-func previewFile(cwd, dir, row string) string {
-	const missing = "Preview unavailable"
-	if strings.HasSuffix(row, "/") || filepath.Base(row) != row {
-		return missing
-	}
-	root, err := os.OpenRoot(cwd)
-	if err != nil {
-		return missing
-	}
-	defer func() { _ = root.Close() }()
-	path := filepath.Join(dir, row)
-	info, err := root.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return missing
-	}
-	f, err := root.Open(path)
-	if err != nil {
-		return missing
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, 4096))
-	if err != nil {
-		return missing
-	}
-	s := string(data)
-	if strings.ContainsRune(s, 0) {
-		return missing
-	}
-	if len(data) == 4096 {
-		for len(s) > 4092 && !utf8.ValidString(s) {
-			s = s[:len(s)-1]
-		}
-		s += "…"
-	}
-	if !utf8.ValidString(s) {
-		return missing
-	}
-	return strings.Map(func(r rune) rune {
-		if r != '\n' && (unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control)) {
-			return ' '
-		}
-		return r
-	}, s)
-}
-func directory(cwd, dir string) ([]string, error) {
-	if dir == "" {
-		dir = "."
-	}
-	if !filepath.IsLocal(dir) {
-		return nil, errors.New("invalid folder")
-	}
-	root, err := os.OpenRoot(cwd)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	st, err := root.Stat(dir)
-	if err != nil || !st.IsDir() {
-		return nil, errors.New("folder unavailable")
-	}
-	file, err := root.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	list, err := file.ReadDir(1000)
-	if err != nil && len(list) == 0 && err != io.EOF {
-		return nil, err
-	}
-	out := []string{}
-	for _, e := range list {
-		n := e.Name()
-		if !name(n) || strings.HasPrefix(n, ".") || e.Type()&os.ModeSymlink != 0 {
-			continue
-		}
-		if e.IsDir() {
-			n += "/"
-		}
-		out = append(out, n)
-	}
-	slices.Sort(out)
-	return out, nil
 }

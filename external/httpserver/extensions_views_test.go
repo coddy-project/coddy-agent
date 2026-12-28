@@ -9,9 +9,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
@@ -61,12 +63,11 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 		Token  string
 		Frames []extensionviews.Frame
 	}
-	request := func(method, path, cookie string, body map[string]any, status int) {
+	request := func(method, path string, body map[string]any, status int) {
 		t.Helper()
 		data, _ := json.Marshal(body)
 		r := httptest.NewRequest(method, "/coddy/extensions/views"+path, bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Cookie", cookie)
 		w := httptest.NewRecorder()
 		s.mux.ServeHTTP(w, r)
 		if w.Code != status {
@@ -79,20 +80,19 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 		}
 	}
 	body := map[string]any{"session": res.SessionID}
-	request("POST", "", "", body, 200)
+	request("POST", "", body, 200)
 	if result.Token == "" || len(result.Frames) != 1 || result.Frames[0].View == nil || result.Frames[0].View.Text != "OK" {
 		t.Fatal(result)
 	}
 	body["token"] = result.Token
-	request("POST", "", "different", body, 409)
-	request("PUT", "/preferences", "", map[string]any{"id": entry.ID, "sha256": entry.SHA256, "contribution": "demo", "surface": "web", "visible": false}, 204)
-	request("POST", "", "", body, 200)
+	request("PUT", "/preferences", map[string]any{"id": entry.ID, "sha256": entry.SHA256, "contribution": "demo", "surface": "web", "visible": false}, 204)
+	request("POST", "", body, 200)
 	if len(result.Frames) != 0 {
 		t.Fatal(result)
 	}
 	body["close"] = true
-	request("POST", "", "", body, 204)
-	request("POST", "", "", body, 409)
+	request("POST", "", body, 204)
+	request("POST", "", body, 409)
 
 	// The local service runs the console's views against its own event feed.
 	cwd := mgr.SessionByID(res.SessionID).GetCWD()
@@ -130,6 +130,97 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 	}
 	body["close"] = true
 	poll()
+}
+
+func TestViewLeaseIgnoresPreferenceCookiesButBindsCredentials(t *testing.T) {
+	mgr, s, _ := testHTTPServerPersist(t)
+	chat, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetExtraAuthTokens([]string{"test-bearer"})
+	if err := s.SetExtraLogin("operator", "test-password"); err != nil {
+		t.Fatal(err)
+	}
+	account := s.loginPolicyNow().account
+	issue := func() string {
+		t.Helper()
+		value, _, err := s.sessions.Issue(account.user, account.fingerprint(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	first, second := issue(), issue()
+	var lease struct{ Token string }
+	post := func(token, session, preferences, bearer, fetchSite string, closeLease bool, want int) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"session": chat.SessionID, "token": token, "close": closeLease})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/coddy/extensions/views", bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Sec-Fetch-Site", fetchSite)
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if preferences != "" {
+			r.Header.Set("Cookie", preferences)
+		}
+		if session != "" {
+			r.AddCookie(&http.Cookie{Name: sessionCookieName(r), Value: session})
+		}
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("wanted %d got %d: %s", want, w.Code, w.Body.String())
+		}
+		if want == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &lease); err != nil || lease.Token == "" {
+				t.Fatalf("invalid lease: %s (%v)", w.Body.String(), err)
+			}
+			if token != "" && token != lease.Token {
+				t.Fatal("refresh changed the lease token")
+			}
+		}
+	}
+	post("", first, "coddy_llm_model=old; coddy_ui_theme=dark", "", "same-origin", false, http.StatusOK)
+	token := lease.Token
+	defer post(token, first, "coddy_llm_model=old; coddy_ui_theme=dark", "", "same-origin", true, http.StatusNoContent)
+	post(token, second, "", "", "same-origin", false, http.StatusConflict)
+	post(token, "", "", "test-bearer", "same-origin", false, http.StatusConflict)
+	post(token, "", "", "", "same-origin", false, http.StatusUnauthorized)
+	post(token, first, "", "", "cross-site", false, http.StatusForbidden)
+	post(token, first, "coddy_ui_lang=ru; coddy_ui_theme=light; coddy_llm_model=new", "", "same-origin", false, http.StatusOK)
+}
+
+func TestViewLeaseAuthIncludesEveryAuthenticationCookie(t *testing.T) {
+	for family, cookieName := range map[string]func(*http.Request) string{
+		"password": sessionCookieName,
+		"telegram": tgSessionCookieName,
+		"browser":  browserSessionCookieName,
+		"oidc":     func(*http.Request) string { return oidcSessionCookie },
+	} {
+		t.Run(family, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/coddy/extensions/views", nil)
+			r.Header.Add("Cookie", "coddy_llm_model=old")
+			without := viewLeaseAuth(r)
+			r.Header.Add("Cookie", cookieName(r)+"="+strings.Repeat("a", 43))
+			first := viewLeaseAuth(r)
+			if without == first {
+				t.Fatal("authentication cookie did not affect the lease identity")
+			}
+			r.Header.Set("Cookie", cookieName(r)+"="+strings.Repeat("a", 43)+"; coddy_llm_model=new")
+			if viewLeaseAuth(r) != first {
+				t.Fatal("reordered or changed preference cookies affected the lease identity")
+			}
+			r.Header.Set("Cookie", cookieName(r)+"="+strings.Repeat("b", 43)+"; coddy_llm_model=new")
+			if viewLeaseAuth(r) == first {
+				t.Fatal("replacement authentication cookie did not affect the lease identity")
+			}
+		})
+	}
 }
 
 type interruptedViewWriter struct {
@@ -238,5 +329,26 @@ func TestViewLeaseReleasedOnRefreshFailure(t *testing.T) {
 			}
 			post(post("", false, 200), true, 204)
 		})
+	}
+}
+
+func TestIdleConsoleDoesNotReserveViewLease(t *testing.T) {
+	mgr, s, _ := testHTTPServerPersist(t)
+	cwd := t.TempDir()
+	chat, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), localConsoleCWDKey{}, cwd)
+	payload, err := json.Marshal(map[string]string{"session": chat.SessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/coddy/extensions/views", bytes.NewReader(payload))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.mux.ServeHTTP(w, r)
+	if w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+		t.Fatalf("idle console: %d %s", w.Code, w.Body.String())
 	}
 }

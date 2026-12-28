@@ -508,8 +508,15 @@ func nodeLines(n views.Node, selected int, index *int, line int, focus *int) []s
 	case "draw":
 		lines := make([]string, n.Height)
 		for _, c := range n.Commands {
+			if c.Text == "" {
+				continue
+			}
 			line := lines[c.Y]
-			lines[c.Y] = tui.TruncateToWidthPad(line, c.X, "") + c.Text
+			end := c.X + tui.VisibleWidth(c.Text)
+			width := tui.VisibleWidth(line)
+			suffix := tui.SliceByColumn(line, end, max(0, width-end))
+			gap := max(0, width-end-tui.VisibleWidth(suffix))
+			lines[c.Y] = tui.TruncateToWidthPad(line, c.X, "") + c.Text + strings.Repeat(" ", gap) + suffix
 		}
 		for _, r := range n.Regions {
 			if m := mark(); m != "" {

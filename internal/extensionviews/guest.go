@@ -89,6 +89,9 @@ type reply struct {
 
 func (g *guest) invoke(ctx context.Context, op string, p map[string]any) (reply, error) {
 	var r reply
+	if err := ctx.Err(); err != nil {
+		return r, err
+	}
 	pred := op == "recommendation.test"
 	timeout := 100 * time.Millisecond
 	if pred {

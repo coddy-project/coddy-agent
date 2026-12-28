@@ -60,6 +60,11 @@ type Input struct {
 	Y     int    `json:"y,omitempty"`
 	Start int    `json:"start,omitempty"`
 }
+
+func (in *Input) command(f *Frame, id string) bool {
+	return in != nil && in.Key == f.Key && in.Revision == f.Revision && in.ID == id && in.RowKey == "" && in.Value == "" && in.X == 0 && in.Y == 0 && (in.Start == 0 || id == "$scroll" && in.Start >= 0 && in.Start <= 10000000)
+}
+
 type Frame struct {
 	Warning   string                     `json:"warning,omitempty"`
 	Key       string                     `json:"key"`
@@ -104,6 +109,24 @@ func staticLines(n *Node) int {
 	}
 }
 
+type control struct {
+	target *guest
+	input  bool
+	rect   [4]int
+}
+
+func (c control) accepts(in *Input, surface string) bool {
+	if c.target == nil || in.Start != 0 || len(in.Value) > 4096 || !clean(in.Value) || !c.input && in.Value != "" {
+		return false
+	}
+	x, y, w, h := c.rect[0], c.rect[1], c.rect[2], c.rect[3]
+	if w == 0 || surface == "cli" {
+		// Console shortcuts select a region by ID, without pointer coordinates.
+		return in.X == 0 && in.Y == 0
+	}
+	return in.X >= x && in.X < x+w && in.Y >= y && in.Y < y+h
+}
+
 type builder struct {
 	root                  *Node
 	lineLimit, pageEnd    int
@@ -111,17 +134,17 @@ type builder struct {
 	m                     *mount
 	surface               string
 	width, height, budget int
-	actions               map[Action]*guest
+	actions               map[Action]control
 	list                  bool
 	nested                int
 }
 
-func (b *builder) add(id, row string, g *guest) error {
+func (b *builder) add(id, row string, c control) error {
 	a := Action{id, row}
-	if strings.HasPrefix(id, "$") || !name(id) || b.actions[a] != nil || len(b.actions) >= 128 {
+	if strings.HasPrefix(id, "$") || !name(id) || b.actions[a].target != nil || len(b.actions) >= 128 {
 		return errTree
 	}
-	b.actions[a] = g
+	b.actions[a] = c
 	return nil
 }
 func (b *builder) walk(n *Node, depth int, row string, g *guest) error {
@@ -232,7 +255,7 @@ func (b *builder) walk(n *Node, depth int, row string, g *guest) error {
 		if !name(n.Label) {
 			return errTree
 		}
-		if err := b.add(n.Action, row, g); err != nil {
+		if err := b.add(n.Action, row, control{target: g, input: n.Type == "input"}); err != nil {
 			return err
 		}
 	case "draw":
@@ -255,7 +278,7 @@ func (b *builder) walk(n *Node, depth int, row string, g *guest) error {
 					return errTree
 				}
 			}
-			if err := b.add(r.ID, row, g); err != nil {
+			if err := b.add(r.ID, row, control{target: g, rect: r.Rect}); err != nil {
 				return err
 			}
 		}

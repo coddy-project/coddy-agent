@@ -10,15 +10,29 @@ Start with [Your first JavaScript extension](../tutorials/first-extension.md) fo
 
 A package can provide a single view for the interactive console and Web UI. Use `views.surfaces` to allow `["web","cli"]` or one of them. A panel or recommendation can narrow that set and use `default_surfaces` to start on just one client. Operators can override the default per contribution in Settings or with `/extensions filetree/main web off`. Use `reset` to restore the manifest default. The preferences follow the installation.
 
+In the web UI, `left` and `right` go to the corresponding workspace docks; `chat.after` and `afterTurn` go after the chat; `belowPrompt` and `footer` go to the workspace footer. `abovePrompt`, `spinner` and `overlay` currently render inline before the composer. In the console, `left` and `right` use a side dock at 100 columns or wider and render above the prompt on narrower terminals; `footer` and `belowPrompt` render below it, and other placements render above it. The narrow console ignores the `overlay` fallback.
+
+![FileTree panel on the left of the desktop workspace](../assets/extensions/filetree-panel-dark-1280.png)
+
+*FileTree on the left of the desktop workspace.*
+
+![FileTree panel above the composer on a narrow screen](../assets/extensions/filetree-panel-dark-390.png)
+
+*FileTree above the composer on a narrow screen.*
+
 Run `coddy extensions validate ZIP` and `coddy extensions install ZIP`, review the digest and permissions, then use `coddy extensions enable ID SHA256`. In the console type `/extensions` to inspect visibility. The [seven example packages and API reference](https://github.com/coddy-project/coddy-extentions/blob/e883abdcb1cf2fe1dbd0b04327ff9d10114d8e23/api-v5/README.md) cover JavaScript controllers, WASM drawing and virtual rows, interactive tasks, edit history and card predicates.
 
 When the console connects to a local `coddy serve`, the service runs its panels so they receive edits from the same session. With `--remote`, the console only receives turn, tool and usage updates. If a folder moves, refresh its parent. After a panel error, focus the panel and press Enter to retry or use Retry in the Web UI.
 
 In the console, Page Up and Page Down account for the height of each list item. After `/resume`, forms from the previous session close. A drawing region shortcut (`regions[].key`) takes a single Unicode code point, such as `я`. A panel with `workspace.read` receives the file list on its first render even when it subscribes to `file.editApplied`.
 
-Use `/extensions focus filetree/main` to focus a panel by ID even if it has no command of its own. If the panel's storage changes or the local service disconnects during input, review the unconfirmed text and copy it before closing the recovery form. Coddy adds a reply to the draft only after the host accepts it.
+Use `/extensions focus filetree/main` to focus a panel by ID even if it has no command of its own. If the panel's storage changes, a new revision of the same frame arrives, or the local service disconnects during input, review the unconfirmed text and copy it before closing the recovery form. Coddy does not bind that text to a different task and adds a reply to the draft only after the host accepts it. Changing browser settings unrelated to authentication does not reset the view lease.
+
+Workspace directory listing reads at most 1,000 entries before filtering dot names and symbolic links. File previews skip dot names and symbolic links and read at most 4,096 bytes.
 
 For panels that accumulate events, subscribe to `history.gap`. On a gap, discard stale counters and mark the history incomplete. The host checks recommendations only for turns it observed from start to finish without gaps.
+
+The host gives the entire guest refresh, including event processing, two seconds; a refresh mounting a new panel gets 30 seconds. QuickJS batches subscribed events in groups of up to 32 while preserving their order.
 
 For concurrent updates, send `versioned: true` with `kv.get`. Pass the returned `version` as `if_match` in `kv.put`. If another writer has changed the value, the host returns `{"ok":false,"conflict":true}` and leaves the stored value intact. Read it again before retrying.
 

@@ -441,6 +441,7 @@ function ViewNode({
       const field = fields.values[id];
       return (
         <form
+          key={id}
           onSubmit={(e) => {
             e.preventDefault();
             if (!field?.text.trim() || field.pending) return;
@@ -503,6 +504,7 @@ function ViewNode({
         <div
           tabIndex={0}
           onKeyDown={(e) => {
+            if (e.target !== e.currentTarget || e.defaultPrevented) return;
             if (e.key === "PageDown" || e.key === "PageUp") {
               e.preventDefault();
               page(e.key === "PageDown" ? 1 : -1);
@@ -656,7 +658,12 @@ export function usePortableViews(
     latestDraft.current = draft;
   }, [draft]);
   const dispatch = useRef<
-    (frame: Frame, input: Input, done?: (ok: boolean) => void) => void
+    (
+      token: string,
+      frame: Frame,
+      input: Input,
+      done?: (ok: boolean) => void,
+    ) => void
   >(() => {});
   const { t } = useT();
   useEffect(() => {
@@ -665,7 +672,9 @@ export function usePortableViews(
     let token = "",
       dead = false,
       running = false;
+    let currentFrames: Frame[] = [];
     const queue: {
+      token: string;
       frame: Frame;
       input: Input;
       done?: (ok: boolean) => void;
@@ -680,12 +689,24 @@ export function usePortableViews(
           body: JSON.stringify({ session, token, close: true }),
         }).catch(() => {});
       token = "";
+      currentFrames = [];
     };
     const poll = async () => {
       if (running || dead || Date.now() < retryAfter) return;
       running = true;
       const job = queue.shift();
       try {
+        if (
+          job &&
+          (job.token !== token ||
+            !currentFrames.some(
+              (f) =>
+                f.key === job.frame.key && f.revision === job.frame.revision,
+            ))
+        ) {
+          job.done?.(false);
+          return;
+        }
         const response = await extensionRequest("/views", {
           method: "POST",
           headers: json,
@@ -713,6 +734,7 @@ export function usePortableViews(
         } else {
           const lease = token;
           const frames: Frame[] = data.frames;
+          currentFrames = frames;
           set((old) =>
             old?.session === session &&
             old.token === lease &&
@@ -738,9 +760,9 @@ export function usePortableViews(
         if (queue.length) void poll();
       }
     };
-    dispatch.current = (frame, input, done) => {
+    dispatch.current = (lease, frame, input, done) => {
       if (!dead && queue.length < 8) {
-        queue.push({ frame, input, ...(done ? { done } : {}) });
+        queue.push({ token: lease, frame, input, ...(done ? { done } : {}) });
         void poll();
       } else done?.(false);
     };
@@ -755,11 +777,14 @@ export function usePortableViews(
     };
   }, [session, enabled]);
   if (!session) return [];
-  const frames = enabled && state?.session === session ? state.frames : [];
+  const view = enabled && state?.session === session ? state : null;
+  const frames = view?.frames ?? [];
+  const lease = view?.token ?? "";
   const scope = (frame: Frame) =>
-    JSON.stringify([session, state?.token, frame.key, frame.revision]);
+    JSON.stringify([session, lease, frame.key, frame.revision]);
   const tabs: PortableTab[] = frames.map((frame) => {
-    const send: Send = (input, done) => dispatch.current(frame, input, done);
+    const send: Send = (input, done) =>
+      dispatch.current(lease, frame, input, done);
     const offer = frame.offer;
     const destination =
       offer &&
