@@ -57,7 +57,15 @@
   "claude-haiku-5-5": {
     "input": 0.1,
     "output": 0.5,
-    "cached": 0.01
+    "cached": 0.01,
+    "tiers": [
+      {
+        "above": 100000,
+        "input": 0.5,
+        "output": 2.5,
+        "cached": 0.05
+      }
+    ]
   },
   "claude-opus-4-1": {
     "input": 15,
@@ -107,12 +115,28 @@
   "claude-sonnet-4": {
     "input": 3,
     "output": 15,
-    "cached": 0.3
+    "cached": 0.3,
+    "tiers": [
+      {
+        "above": 200000,
+        "input": 6,
+        "output": 22.5,
+        "cached": 0.6
+      }
+    ]
   },
   "claude-sonnet-4-5": {
     "input": 3,
     "output": 15,
-    "cached": 0.3
+    "cached": 0.3,
+    "tiers": [
+      {
+        "above": 200000,
+        "input": 6,
+        "output": 22.5,
+        "cached": 0.6
+      }
+    ]
   },
   "claude-sonnet-4-6": {
     "input": 3,
@@ -205,12 +229,28 @@
   "gemini-3-pro": {
     "input": 2,
     "output": 12,
-    "cached": 0.2
+    "cached": 0.2,
+    "tiers": [
+      {
+        "above": 200000,
+        "input": 4,
+        "output": 18,
+        "cached": 0.4
+      }
+    ]
   },
   "gemini-3.1-pro": {
     "input": 2,
     "output": 12,
-    "cached": 0.2
+    "cached": 0.2,
+    "tiers": [
+      {
+        "above": 200000,
+        "input": 4,
+        "output": 18,
+        "cached": 0.4
+      }
+    ]
   },
   "gemini-3.5-flash": {
     "input": 1.5,
@@ -419,7 +459,15 @@
   "gpt-5.4": {
     "input": 2.5,
     "output": 15,
-    "cached": 0.25
+    "cached": 0.25,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 5,
+        "output": 22.5,
+        "cached": 0.5
+      }
+    ]
   },
   "gpt-5.4-mini": {
     "input": 0.75,
@@ -433,116 +481,298 @@
   },
   "gpt-5.4-pro": {
     "input": 30,
-    "output": 180
+    "output": 180,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 60,
+        "output": 270
+      }
+    ]
   },
   "gpt-5.5": {
     "input": 5,
     "output": 30,
-    "cached": 0.5
+    "cached": 0.5,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 10,
+        "output": 45,
+        "cached": 1
+      }
+    ]
   },
   "gpt-5.5-pro": {
     "input": 30,
-    "output": 180
+    "output": 180,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 60,
+        "output": 270
+      }
+    ]
   },
   "gpt-5.6": {
     "input": 5,
     "output": 30,
-    "cached": 0.5
+    "cached": 0.5,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 10,
+        "output": 45,
+        "cached": 1
+      }
+    ]
   },
   "gpt-5.6-luna": {
     "input": 0.2,
     "output": 1.2,
-    "cached": 0.02
+    "cached": 0.02,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 0.4,
+        "output": 1.8,
+        "cached": 0.04
+      }
+    ]
   },
   "gpt-5.6-sol": {
     "input": 5,
     "output": 30,
-    "cached": 0.5
+    "cached": 0.5,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 10,
+        "output": 45,
+        "cached": 1
+      }
+    ]
   },
   "gpt-5.6-terra": {
     "input": 2,
     "output": 12,
-    "cached": 0.2
+    "cached": 0.2,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 4,
+        "output": 18,
+        "cached": 0.4
+      }
+    ]
   },
   "gpt-6-astra": {
     "input": 10,
     "output": 50,
-    "cached": 1
+    "cached": 1,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 20,
+        "output": 75,
+        "cached": 2
+      }
+    ]
   },
   "gpt-6-astra-healthcare": {
     "input": 10,
     "output": 50,
-    "cached": 1
+    "cached": 1,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 20,
+        "output": 75,
+        "cached": 2
+      }
+    ]
   },
   "gpt-6-luna": {
     "input": 0.1,
     "output": 0.5,
-    "cached": 0.01
+    "cached": 0.01,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 0.2,
+        "output": 0.75,
+        "cached": 0.02
+      }
+    ]
   },
   "gpt-6-luna-healthcare": {
     "input": 0.1,
     "output": 0.5,
-    "cached": 0.01
+    "cached": 0.01,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 0.2,
+        "output": 0.75,
+        "cached": 0.02
+      }
+    ]
   },
   "gpt-6-sol": {
     "input": 2,
     "output": 10,
-    "cached": 0.2
+    "cached": 0.2,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 4,
+        "output": 15,
+        "cached": 0.4
+      }
+    ]
   },
   "gpt-6.1-sol": {
     "input": 2,
     "output": 10,
-    "cached": 0.1
+    "cached": 0.1,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 4,
+        "output": 15,
+        "cached": 0.2
+      }
+    ]
   },
   "gpt-6.1-sol-healthcare": {
     "input": 2,
     "output": 10,
-    "cached": 0.1
+    "cached": 0.1,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 4,
+        "output": 15,
+        "cached": 0.2
+      }
+    ]
   },
   "gpt-6.1-terra": {
     "input": 1,
     "output": 5,
-    "cached": 0.05
+    "cached": 0.05,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 2,
+        "output": 7.5,
+        "cached": 0.1
+      }
+    ]
   },
   "gpt-6.1-terra-healthcare": {
     "input": 1,
     "output": 5,
-    "cached": 0.05
+    "cached": 0.05,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 2,
+        "output": 7.5,
+        "cached": 0.1
+      }
+    ]
   },
   "gpt-6.2-astra": {
     "input": 8,
     "output": 40,
-    "cached": 0.4
+    "cached": 0.4,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 16,
+        "output": 60,
+        "cached": 0.8
+      }
+    ]
   },
   "gpt-6.2-astra-healthcare": {
     "input": 8,
     "output": 40,
-    "cached": 0.4
+    "cached": 0.4,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 16,
+        "output": 60,
+        "cached": 0.8
+      }
+    ]
   },
   "gpt-6.2-sol": {
     "input": 2,
     "output": 10,
-    "cached": 0.1
+    "cached": 0.1,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 4,
+        "output": 15,
+        "cached": 0.2
+      }
+    ]
   },
   "gpt-6.2-sol-healthcare": {
     "input": 2,
     "output": 10,
-    "cached": 0.1
+    "cached": 0.1,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 4,
+        "output": 15,
+        "cached": 0.2
+      }
+    ]
   },
   "gpt-6.3-astra": {
     "input": 8,
     "output": 40,
-    "cached": 0.4
+    "cached": 0.4,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 16,
+        "output": 60,
+        "cached": 0.8
+      }
+    ]
   },
   "gpt-6.3-astra-healthcare": {
     "input": 8,
     "output": 40,
-    "cached": 0.4
+    "cached": 0.4,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 16,
+        "output": 60,
+        "cached": 0.8
+      }
+    ]
   },
   "gpt-daybreak-blue-latest": {
     "input": 5,
     "output": 30,
-    "cached": 0.5
+    "cached": 0.5,
+    "tiers": [
+      {
+        "above": 272000,
+        "input": 10,
+        "output": 45,
+        "cached": 1
+      }
+    ]
   },
   "gpt-daybreak-red-latest": {
     "input": 12.5,
@@ -552,17 +782,41 @@
   "grok-4.5": {
     "input": 2,
     "output": 6,
-    "cached": 0.3
+    "cached": 0.3,
+    "tiers": [
+      {
+        "above": 200000,
+        "input": 4,
+        "output": 12,
+        "cached": 0.6
+      }
+    ]
   },
   "grok-4.6": {
     "input": 2,
     "output": 6,
-    "cached": 0.5
+    "cached": 0.5,
+    "tiers": [
+      {
+        "above": 200000,
+        "input": 4,
+        "output": 12,
+        "cached": 1
+      }
+    ]
   },
   "grok-4.7": {
     "input": 2,
     "output": 6,
-    "cached": 0.5
+    "cached": 0.5,
+    "tiers": [
+      {
+        "above": 200000,
+        "input": 4,
+        "output": 12,
+        "cached": 1
+      }
+    ]
   },
   "grok-build-0.1": {
     "input": 1,
@@ -835,7 +1089,15 @@
   "muse-ember-1.0": {
     "input": 0.1,
     "output": 0.5,
-    "cached": 0.004
+    "cached": 0.004,
+    "tiers": [
+      {
+        "above": 200000,
+        "input": 0.3,
+        "output": 1.5,
+        "cached": 0.012
+      }
+    ]
   },
   "muse-ember-1.1": {
     "input": 0.07,
@@ -938,7 +1200,15 @@
   "qwen3.7-plus": {
     "input": 0.4,
     "output": 1.6,
-    "cached": 0.04
+    "cached": 0.04,
+    "tiers": [
+      {
+        "above": 256000,
+        "input": 1.2,
+        "output": 4.8,
+        "cached": 0.12
+      }
+    ]
   },
   "qwen3.8-flash": {
     "input": 0.15,

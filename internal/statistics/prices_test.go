@@ -118,3 +118,24 @@ func TestLivePriceOnlyAppliesToItsProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogContextThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		model         string
+		input, writes int64
+		want          float64
+	}{
+		{"openai/gpt-5.4", 272000, 0, 0.695},
+		{"openai/gpt-5.4", 272001, 0, 1.382505},
+		{"anthropic/claude-haiku-5-5", 110000, 10000, 0.0625},
+	} {
+		e := Event{Model: tc.model, Input: Int(tc.input), Output: Int(1000), CacheWrites: CacheWrites{OneHour: tc.writes}}
+		ApplyPrice(&e, nil)
+		if e.CostUSD == nil {
+			t.Fatalf("no price for %s", tc.model)
+		}
+		if math.Abs(*e.CostUSD-tc.want) > 1e-9 {
+			t.Errorf("%s with %d input: got %g, want %g", tc.model, tc.input, *e.CostUSD, tc.want)
+		}
+	}
+}
