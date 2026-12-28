@@ -324,12 +324,13 @@ func (h *Handler) listSessions(ctx context.Context, cursor, cwd string, includeP
 }
 
 type messageRow struct {
-	AgentUpdate string `json:"agent_update,omitempty"`
-	Role        string `json:"role"`
-	Content     string `json:"content"`
-	Reasoning   string `json:"reasoning,omitempty"`
-	ToolCallID  string `json:"tool_call_id,omitempty"`
-	ToolCalls   []struct {
+	AgentUpdate   string `json:"agent_update,omitempty"`
+	ToolCancelled bool   `json:"tool_cancelled,omitempty"`
+	Role          string `json:"role"`
+	Content       string `json:"content"`
+	Reasoning     string `json:"reasoning,omitempty"`
+	ToolCallID    string `json:"tool_call_id,omitempty"`
+	ToolCalls     []struct {
 		ID       string `json:"id"`
 		Function struct {
 			Name      string `json:"name"`

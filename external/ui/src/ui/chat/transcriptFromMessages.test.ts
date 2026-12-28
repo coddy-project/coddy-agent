@@ -1101,3 +1101,53 @@ test("a delivered Persistent question survives reload without replaying skipped 
   ]);
   expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
 });
+
+test("reload preserves cancelled tool status from stored tool call rows", () => {
+  const mapped = transcriptItemsFromMessages({
+    messages: [{ role: "tool", tool_call_id: "sleep", content: "cancelled" }],
+    window: { offset: 0, total: 1, turnsBefore: 0, userRowsBefore: 0 },
+    uiLog: undefined,
+    newId,
+    reasoningDurations: new Map(),
+  });
+  applyToolCallRows(mapped.items, mapped.toolIndex, [
+    { toolCallId: "sleep", status: "cancelled" },
+  ]);
+  expect(mapped.items[0]).toMatchObject({
+    type: "tool_call",
+    status: "cancelled",
+  });
+});
+
+test("replays cancellation markers without tool metadata", () => {
+  const messages = [
+    {
+      role: "assistant",
+      tool_calls: [{ id: "paired", function: { name: "clock.sleep" } }],
+    },
+    { role: "tool", tool_call_id: "paired", tool_cancelled: true },
+    { role: "tool", tool_call_id: "orphan", tool_cancelled: true },
+    { role: "tool", tool_call_id: "legacy" },
+  ];
+  const { items } = transcriptItemsFromMessages({
+    messages,
+    window: {
+      offset: 0,
+      total: messages.length,
+      turnsBefore: 0,
+      userRowsBefore: 0,
+    },
+    uiLog: undefined,
+    newId,
+    reasoningDurations: new Map(),
+  });
+  expect(
+    items
+      .filter((item) => item.type === "tool_call")
+      .map((item) => [item.toolCallId, item.status]),
+  ).toEqual([
+    ["paired", "cancelled"],
+    ["orphan", "cancelled"],
+    ["legacy", "completed"],
+  ]);
+});

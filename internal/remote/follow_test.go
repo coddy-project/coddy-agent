@@ -546,3 +546,24 @@ func TestReplayDrawsTheAgentsToolRows(t *testing.T) {
 		t.Fatalf("replay = %q, want %q", seq, want)
 	}
 }
+
+func TestReplayStoredToolStatuses(t *testing.T) {
+	h, err := NewHandler(Options{BaseURL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := &collectSender{}
+	h.SetServer(sender)
+	h.replayMessages("sess_1", []messageRow{{Role: "tool", ToolCallID: "sleep", ToolCancelled: true}, {Role: "tool", ToolCallID: "legacy"}}, nil)
+	got := map[string]string{}
+	for _, u := range sender.updates {
+		if status, ok := u.(acp.ToolCallStatusUpdate); ok {
+			got[status.ToolCallID] = status.Status
+		}
+	}
+	for id, want := range map[string]string{"sleep": "cancelled", "legacy": "completed"} {
+		if got[id] != want {
+			t.Errorf("%s status = %q, want %q", id, got[id], want)
+		}
+	}
+}

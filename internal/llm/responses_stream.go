@@ -47,6 +47,14 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 		policy = &responsesRuntimePolicy{runtime.AppendOnlyInstructions, runtime.AppendOnlyAuthority}
 	}
 	var instructions, appendOnlyInstructions []string
+	// Prefix the instructions, not the message slice: a long turn can carry
+	// thousands of rows that would otherwise be copied at every step.
+	if opts.instructionPrefix != "" {
+		instructions = append(instructions, opts.instructionPrefix)
+		if policy != nil {
+			appendOnlyInstructions = append(appendOnlyInstructions, opts.instructionPrefix)
+		}
+	}
 	for _, m := range messages {
 		if m.Role != RoleSystem {
 			continue
@@ -185,13 +193,16 @@ func buildResponsesRequest(model, effort string, decodeReasoning func(string) []
 		appendProjected(param.Override[responses.ResponseInputItemUnionParam](raw), raw)
 	}
 
+	// Repeat the deadline only on renewal or at the start of a rebuilt history.
+	var previousTime *CodexTime
 	appendTime := func(t *CodexTime) {
 		if opts.persistent && t != nil {
 			item := responses.ResponseInputItemParamOfInputMessage(responses.ResponseInputMessageContentListParam{
-				responses.ResponseInputContentParamOfInputText(t.instruction()),
+				responses.ResponseInputContentParamOfInputText(t.instruction(previousTime)),
 			}, "developer")
 			item.OfInputMessage.Type = "message"
 			appendItem(item)
+			previousTime = t
 		}
 	}
 

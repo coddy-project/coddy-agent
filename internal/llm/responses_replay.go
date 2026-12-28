@@ -172,6 +172,7 @@ func responsesReplayRow(content, reasoning string, calls []ToolCall) string {
 }
 
 type responsesWireOptions struct {
+	instructionPrefix                                     string
 	codex, persistent                                     bool
 	leadingDeveloper, dynamicInstructions, losslessReplay bool
 	validateTerminal                                      bool
@@ -419,8 +420,7 @@ func validResponsesTextParts(item gjson.Result, kind string) bool {
 // existing flat names. Saved items retain the clock name for replay.
 func (s *responsesReplayStream) resolveNamespace(i *replayWireItem) bool {
 	if s != nil && !s.persistent {
-		i.Namespace = ""
-		return true
+		return i.Namespace == ""
 	}
 	switch i.Namespace {
 	case "":
@@ -618,7 +618,7 @@ func replayFieldDigest(field string) [32]byte {
 }
 
 func (s *responsesReplayStream) observeArguments(ev responses.ResponseStreamEventUnion) {
-	fields, ok := responsesWireFields(gjson.Parse(ev.RawJSON()), "output_index", "item_id", "call_id", "name", "delta", "arguments")
+	fields, ok := responsesWireFields(gjson.Parse(ev.RawJSON()), "output_index", "item_id", "call_id", "name", "namespace", "delta", "arguments")
 	index, indexOK := responsesWireIndex(fields["output_index"])
 	done := ev.Type == "response.function_call_arguments.done"
 	value := fields["delta"]
@@ -632,14 +632,10 @@ func (s *responsesReplayStream) observeArguments(ev responses.ResponseStreamEven
 	}
 	// Argument fragments may repeat the short function name without its
 	// namespace. Bind both parts independently across the whole stream.
-	var namespace string
-	if s.persistent {
-		ns, valid := responsesWireFields(gjson.Parse(ev.RawJSON()), "namespace")
-		if !valid || !responsesWireType(ns["namespace"], gjson.String, true) {
-			s.invalid = true
-			return
-		}
-		namespace = ns["namespace"].Str
+	namespace := fields["namespace"].Str
+	if !responsesWireType(fields["namespace"], gjson.String, true) || namespace != "" && (!s.persistent || namespace != "clock") {
+		s.invalid = true
+		return
 	}
 	identity, ok := s.callAliases.bind(index, fields["item_id"].Str, fields["call_id"].Str, fields["name"].Str, namespace)
 	if !ok || identity == nil || len(s.arguments) >= maxResponsesArgumentFragments || len(value.Str) > maxResponsesCanonicalBytes-s.argumentBytes {

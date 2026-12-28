@@ -422,13 +422,14 @@ export function transcriptItemsFromMessages(p: {
       // row's text is never read for attachment notes.
       const images = sessionMessageFiles(m.files, "");
       const artifacts = parseToolArtifacts(m.artifacts);
+      const status = m.tool_cancelled === true ? "cancelled" : "completed";
       const idx = toolIdx.get(id);
       if (idx === undefined) {
         const it: ToolCallItem = {
           id: stableToolCallItemId(id),
           type: "tool_call",
           toolCallId: id,
-          status: "completed",
+          status,
           resultText: m.content || "",
           ...(images.length > 0 ? { images } : {}),
           ...(artifacts.length > 0 ? { artifacts } : {}),
@@ -439,7 +440,7 @@ export function transcriptItemsFromMessages(p: {
         const cur = next[idx] as ToolCallItem;
         next[idx] = {
           ...cur,
-          status: "completed",
+          status,
           resultText: m.content || "",
           ...(images.length > 0 ? { images } : {}),
           ...(artifacts.length > 0 ? { artifacts } : {}),

@@ -28,6 +28,12 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			})
 		}
 	}
+	toolStatus := func(cancelled bool) string {
+		if cancelled {
+			return "cancelled"
+		}
+		return "completed"
+	}
 	turn := 0
 	flush := func() {
 		for len(summaries) > 0 && summaries[0].UserTurnIndex <= turn {
@@ -124,7 +130,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 				_ = m.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 					SessionUpdate: acp.UpdateTypeToolCallUpdate,
 					ToolCallID:    tm.ToolCallID,
-					Status:        "completed",
+					Status:        toolStatus(tm.ToolCancelled),
 					Content:       content,
 					Meta:          pmeta,
 				})
@@ -148,7 +154,7 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			_ = m.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 				SessionUpdate: acp.UpdateTypeToolCallUpdate,
 				ToolCallID:    msg.ToolCallID,
-				Status:        "completed",
+				Status:        toolStatus(msg.ToolCancelled),
 				Content:       content,
 				Meta:          pmeta,
 			})

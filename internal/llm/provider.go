@@ -78,9 +78,11 @@ type Message struct {
 	// own a provider failure cut off is not marked, since the step run again
 	// may start it over; a part of a continued answer a provider failure cut
 	// off is, the step run again being asked to go on from it.
-	Truncated  bool       `json:"truncated,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"` // for RoleTool messages
+	Truncated bool `json:"truncated,omitempty"`
+	// ToolCancelled marks a cancelled clock.sleep result for transcript replay.
+	ToolCancelled bool       `json:"tool_cancelled,omitempty"`
+	ToolCalls     []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID    string     `json:"tool_call_id,omitempty"` // for RoleTool messages
 	// AgentUpdate is the text an asynchronous tool delivered to the user.
 	// Replaying it for display must not add another row to the model input.
 	AgentUpdate string `json:"agent_update,omitempty"`

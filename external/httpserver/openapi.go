@@ -5366,6 +5366,10 @@ func openAPISpec() map[string]interface{} {
 							"items":       map[string]interface{}{"$ref": "#/components/schemas/CoddyMessageFile"},
 						},
 						"tool_call_id": map[string]string{"type": "string"},
+						"tool_cancelled": map[string]interface{}{
+							"type": "boolean", "readOnly": true,
+							"description": "Present and true on a cancelled clock.sleep tool result; absent on legacy and other results. Used for transcript replay, not provider input.",
+						},
 						"agent_update": map[string]interface{}{
 							"type": "string", "readOnly": true,
 							"description": "Text delivered to the user by an asynchronous tool, shown after this tool row on replay.",

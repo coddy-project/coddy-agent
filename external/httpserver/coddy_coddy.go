@@ -1571,6 +1571,9 @@ func llmMsgsToCoddyOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm
 		}
 		if m.Role == llm.RoleTool && m.ToolCallID != "" {
 			item["tool_call_id"] = m.ToolCallID
+			if m.ToolCancelled {
+				item["tool_cancelled"] = true
+			}
 			if m.AgentUpdate != "" {
 				item["agent_update"] = m.AgentUpdate
 			}

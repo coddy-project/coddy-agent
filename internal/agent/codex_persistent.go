@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidwall/gjson"
+
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
@@ -98,10 +100,30 @@ func persistentTools() []llm.ToolDefinition {
 	}
 }
 
+// Struct decoding accepts case aliases and keeps the last duplicate. Walk the
+// original keys after type checking, including the objects in questions.
+func persistentKeysValid(obj gjson.Result) bool {
+	seen := make(map[string]bool)
+	valid := true
+	obj.ForEach(func(key, value gjson.Result) bool {
+		name := key.Str
+		valid = !seen[name] && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz_") == "" && value.Type != gjson.Null
+		seen[name] = true
+		if valid && name == "questions" {
+			value.ForEach(func(_, question gjson.Result) bool {
+				valid = persistentKeysValid(question)
+				return valid
+			})
+		}
+		return valid
+	})
+	return valid
+}
+
 func decodePersistentArgs(input string, dst any) error {
 	dec := json.NewDecoder(strings.NewReader(input))
 	dec.DisallowUnknownFields()
-	if len(input) > 16*1024 || !strings.HasPrefix(strings.TrimSpace(input), "{") || !json.Valid([]byte(input)) || dec.Decode(dst) != nil {
+	if len(input) > 16*1024 || !strings.HasPrefix(strings.TrimSpace(input), "{") || !gjson.Valid(input) || dec.Decode(dst) != nil || !persistentKeysValid(gjson.Parse(input)) {
 		return fmt.Errorf("invalid Persistent tool arguments")
 	}
 	return nil

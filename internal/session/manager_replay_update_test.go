@@ -35,3 +35,34 @@ func TestReplayAgentUpdates(t *testing.T) {
 		t.Errorf("replay = %+v", rec.chunks)
 	}
 }
+
+type replayStatusRecorder struct {
+	chunkRecorder
+	statuses map[string]string
+}
+
+func (r *replayStatusRecorder) SendSessionUpdate(_ string, update any) error {
+	if u, ok := update.(acp.ToolCallStatusUpdate); ok {
+		r.statuses[u.ToolCallID] = u.Status
+	}
+	return nil
+}
+
+func TestReplayStoredToolStatuses(t *testing.T) {
+	rec := &replayStatusRecorder{statuses: map[string]string{}}
+	m := &Manager{server: rec}
+	msgs := []llm.Message{
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "sleep", Name: "clock.sleep"}, {ID: "legacy", Name: "read"}}},
+		{Role: llm.RoleTool, ToolCallID: "sleep", Content: "cancelled", ToolCancelled: true},
+		{Role: llm.RoleTool, ToolCallID: "legacy", Content: "done"},
+		{Role: llm.RoleTool, ToolCallID: "orphan", Content: "cancelled", ToolCancelled: true},
+	}
+	if err := m.replayConversation("demo", msgs, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"sleep": "cancelled", "legacy": "completed", "orphan": "cancelled"} {
+		if got := rec.statuses[id]; got != want {
+			t.Errorf("%s status = %q, want %q", id, got, want)
+		}
+	}
+}

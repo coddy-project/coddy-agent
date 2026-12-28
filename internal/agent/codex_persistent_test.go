@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
 func persistentConfig(c *config.Config) {
@@ -106,6 +108,15 @@ func TestCodexPersistentSleep(t *testing.T) {
 					if stop != string(acp.StopReasonCancelled) || p.calls != 1 || !slices.Contains(sender.toolStatuses("sleep1"), "cancelled") {
 						t.Errorf("stop=%s calls=%d status=%v", stop, p.calls, sender.toolStatuses("sleep1"))
 					}
+					var cancelledResult bool
+					for _, msg := range st.GetMessages() {
+						if msg.Role == llm.RoleTool && msg.ToolCallID == "sleep1" && msg.ToolCancelled {
+							cancelledResult = true
+						}
+					}
+					if !cancelledResult {
+						t.Error("cancelled sleep result missing replay marker")
+					}
 					return
 				}
 				if stop != string(acp.StopReasonEndTurn) || p.calls != 2 {
@@ -135,6 +146,11 @@ func TestCodexPersistentRejectsInvalidToolArguments(t *testing.T) {
 		{Name: llm.CodexClockSleep, InputJSON: `{"duration_ms":43200001}`},
 		{Name: llm.CodexClockSleep, InputJSON: `{"duration_ms":0.5}`},
 		{Name: llm.CodexClockSleep, InputJSON: `{"duration_ms":1,"ignore_cancel":true}`},
+		{Name: llm.CodexClockSleep, InputJSON: `{"duration_ms":2,"duration_ms":1}`},
+		{Name: llm.CodexClockSleep, InputJSON: `{"DURATION_MS":1}`},
+		{Name: llm.CodexClockSleep, InputJSON: `{"duration_m\u017f":1}`},
+		{Name: persistentQuestion, InputJSON: `{"questions":[{"title":"A","title":"B"}]}`},
+		{Name: persistentQuestion, InputJSON: `{"questions":[{"Title":"A"}]}`},
 		{Name: llm.CodexClockTime, InputJSON: `{}{}`},
 		{Name: persistentQuestion, InputJSON: `{"questions":[]}`},
 		{Name: persistentQuestion, InputJSON: `{"questions":[{"title":"Choose","options":[]}]}`},
@@ -228,5 +244,59 @@ func TestCodexPersistentControlsFollowToolsetAndMode(t *testing.T) {
 				t.Fatal("unoffered call reached the user")
 			}
 		})
+	}
+}
+
+func TestCallResultMessageMarksCancelledSleep(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{llm.CodexClockSleep, fmt.Errorf("wrapped: %w", context.Canceled), true},
+		{llm.CodexClockSleep, context.DeadlineExceeded, true},
+		{llm.CodexClockSleep, fmt.Errorf("invalid input"), false},
+		{llm.CodexClockSleep, nil, false},
+		{"read", context.Canceled, false},
+	} {
+		a := &Agent{}
+		msg := a.callResultMessage(llm.ToolCall{Name: tc.name}, "", tc.err, "")
+		if msg.ToolCancelled != tc.want {
+			t.Errorf("name %s error %v: cancelled = %v, want %v", tc.name, tc.err, msg.ToolCancelled, tc.want)
+		}
+	}
+}
+
+func TestSubagentPersistentReasoningProviderInputs(t *testing.T) {
+	const codexFallback, otherFallback = "fake/fallback", "openai/fallback"
+	a, st := outputLimitAgent(t, &scriptedProvider{}, func(cfg *config.Config) {
+		persistentConfig(cfg)
+		cfg.Providers = append(cfg.Providers, config.ProviderConfig{Name: "openai", Type: "openai", APIKey: "test"})
+		cfg.Models = append(cfg.Models, config.ModelEntry{Model: codexFallback, MaxTokens: 200}, config.ModelEntry{Model: otherFallback, MaxTokens: 30})
+	})
+	a.subagent = &session.SubagentMeta{MaxTokens: 40, FallbackModels: []string{codexFallback, otherFallback}}
+	for _, level := range []string{config.ReasoningPersistent, config.ReasoningHigh} {
+		st.SetSelectedReasoning(level)
+		tr, err := a.getProvider(string(session.ModeAgent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.setToolOffer(tr)
+		if a.codexPersistent() {
+			t.Fatal("child received Persistent tools")
+		}
+		want := level
+		if level == config.ReasoningPersistent {
+			want = ""
+		}
+		check := func(in llm.ProviderInput, maxTokens int) {
+			t.Helper()
+			if in.ReasoningEffort != want || in.CallBudget != 90*time.Second || in.MaxTokens != maxTokens {
+				t.Errorf("%s on %s/%s: effort=%q budget=%v max tokens=%d", level, in.Name, in.Model, in.ReasoningEffort, in.CallBudget, in.MaxTokens)
+			}
+		}
+		check(tr.in, 40)
+		check(tr.fallbackInputs[codexFallback], 40)
+		check(tr.fallbackInputs[otherFallback], 30)
 	}
 }

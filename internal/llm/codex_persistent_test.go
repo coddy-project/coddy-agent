@@ -94,6 +94,40 @@ func TestCodexPersistentEndTurn(t *testing.T) {
 	}
 }
 
+func TestCodexPersistentDeadlineFollowsHistory(t *testing.T) {
+	now := time.Unix(0, 0)
+	var messages []Message
+	for i, hours := range []int{1, 1, 2} {
+		messages = append(messages, Message{Role: RoleUser, Content: "next", CodexTime: &CodexTime{
+			Now: now.Add(time.Duration(i) * time.Minute), Deadline: now.Add(time.Duration(hours) * time.Hour),
+		}})
+	}
+	p := &codexProvider{model: "fixture", reasoningEffort: "persistent"}
+	for _, history := range [][]Message{messages, messages[1:]} {
+		params, _ := p.buildRequest(t.Context(), history, nil, "fixture")
+		wire, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := gjson.GetBytes(wire, "input").Raw
+		if strings.Count(input, "The task deadline") != 2 || strings.Count(input, "It is ") != len(history) {
+			t.Fatalf("expected the initial and renewed deadline plus every time reading: %s", input)
+		}
+	}
+}
+
+func TestCodexPersistentCatalog(t *testing.T) {
+	row := codexModelCacheEntry{
+		Slug:                     "fixture",
+		SupportedReasoningLevels: json.RawMessage(`[{"effort":"persistent"},{"effort":"disabled"}]`),
+		DefaultReasoningLevel:    json.RawMessage(`"persistent"`),
+	}
+	model := normalizeCodexModels([]codexModelCacheEntry{row})[0]
+	if model.ReasoningLevels == nil || strings.Join(*model.ReasoningLevels, ",") != "persistent" || model.ReasoningDefault != "persistent" {
+		t.Fatalf("catalog exposed the wrong levels: %+v", model)
+	}
+}
+
 func TestCodexPersistentTurnBudget(t *testing.T) {
 	for _, tc := range []struct {
 		input             string
@@ -118,6 +152,21 @@ func TestCodexPersistentTurnBudget(t *testing.T) {
 		if got.Duration != tc.duration || got.Refresh != tc.refresh {
 			t.Errorf("%s -> %+v", tc.input, got)
 		}
+	}
+}
+
+func TestCodexOrdinaryStreamRejectsUndeclaredNamespace(t *testing.T) {
+	const call = `{"type":"function_call","namespace":"other","name":"read","id":"fc_test","call_id":"call_test","arguments":"{}","status":"completed"}`
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: "+`{"type":"response.output_item.done","item":%s,"output_index":0}`+"\n\n", call)
+		_, _ = fmt.Fprintf(w, "data: "+`{"type":"response.completed","response":{"status":"completed","output":[%s]}}`+"\n\n", call)
+	}))
+	defer backend.Close()
+	p := newCodexTestProvider(t, backend.URL)
+	reply, err := p.Complete(t.Context(), []Message{{Role: RoleUser, Content: "hello"}}, []ToolDefinition{{Name: "read"}})
+	if err == nil || reply != nil && len(reply.ToolCalls) != 0 {
+		t.Fatalf("undeclared namespace resolved to a local call: %+v, %v", reply, err)
 	}
 }
 
@@ -149,5 +198,18 @@ func TestCodexPersistentRejectsAmbiguousStream(t *testing.T) {
 				t.Fatalf("ambiguous response reached the caller: %+v, %v", reply, err)
 			}
 		})
+	}
+}
+
+func TestCodexUltraInstructionPrefix(t *testing.T) {
+	p := &codexProvider{reasoningEffort: "ultra", ultraEffort: "xhigh"}
+	tools := []ToolDefinition{{Name: "spawn_agent"}}
+	history := []Message{{Role: RoleSystem, Content: "original policy"}, {Role: RoleUser, Content: "work"}}
+	params, _ := p.buildRequest(t.Context(), history, tools, "")
+	if got := params.Instructions.Value; !strings.HasPrefix(got, "<multi_agent_mode>") || !strings.HasSuffix(got, "\n\noriginal policy") {
+		t.Fatalf("unexpected instruction order: %s", got)
+	}
+	if n := testing.AllocsPerRun(30, func() { p.requestEffort(tools) }); n != 0 {
+		t.Fatalf("adding the Ultra policy allocated %v times", n)
 	}
 }

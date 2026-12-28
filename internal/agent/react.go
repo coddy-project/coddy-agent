@@ -4438,6 +4438,10 @@ func (a *Agent) turnProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 // user switches reasoning levels while the provider is being built.
 func (a *Agent) turnProviderInputWithReasoning(rm *config.ResolvedLLM, effort string) llm.ProviderInput {
 	in := a.llmProviderInput(rm)
+	// Only root Codex turns offer the local Persistent tools and continuation.
+	if effort == config.ReasoningPersistent && (a.subagent != nil || rm.ProviderType != "codex") {
+		effort = ""
+	}
 	in.ReasoningEffort = effort
 	// The first-token timer cuts a streamed call that stays silent, retry
 	// waits included: a server-requested pause the timer would cut anyway

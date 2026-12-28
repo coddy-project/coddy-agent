@@ -120,3 +120,16 @@ func TestSessionMessagesKeepDeliveredAgentUpdates(t *testing.T) {
 		t.Fatal("ordinary tool result acquired an update")
 	}
 }
+
+func TestSessionMessagesKeepToolCancellation(t *testing.T) {
+	rows := llmMsgsToCoddyOpenAI([]llm.Message{
+		{Role: llm.RoleTool, ToolCallID: "sleep", ToolCancelled: true},
+		{Role: llm.RoleTool, ToolCallID: "legacy"},
+	})
+	if rows[0]["tool_cancelled"] != true {
+		t.Fatalf("missing cancellation: %+v", rows)
+	}
+	if _, ok := rows[1]["tool_cancelled"]; ok {
+		t.Fatalf("legacy marker present: %+v", rows)
+	}
+}

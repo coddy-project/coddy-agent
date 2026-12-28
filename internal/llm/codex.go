@@ -414,8 +414,9 @@ func codexStopReason(toolCalls []ToolCall) string {
 }
 
 func (p *codexProvider) buildRequest(ctx context.Context, messages []Message, tools []ToolDefinition, scope string) (responses.ResponseNewParams, responsesReplayRequest) {
-	effort, messages := p.requestEffort(messages, tools)
+	effort, prefix := p.requestEffort(tools)
 	opts := p.capabilities.options(scope)
+	opts.instructionPrefix = prefix
 	if ctx.Value(responsesProjectionEstimateKey{}) == nil {
 		opts.replayDiagnostic = codexReplayAttemptFrom(ctx)
 	}

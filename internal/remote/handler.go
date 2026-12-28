@@ -1109,10 +1109,14 @@ func (h *Handler) replayMessages(sessionID string, rows []messageRow, logs []ses
 					{Type: "content", Content: acp.ContentBlock{Type: acp.ContentTypeText, Text: display}},
 				}
 			}
+			status := "completed"
+			if row.ToolCancelled {
+				status = "cancelled"
+			}
 			_ = sender.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 				SessionUpdate: acp.UpdateTypeToolCallUpdate,
 				ToolCallID:    row.ToolCallID,
-				Status:        "completed",
+				Status:        status,
 				Content:       content,
 				Meta:          meta,
 			})

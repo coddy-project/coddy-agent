@@ -29,7 +29,7 @@ func (m codexModelCacheEntry) persistentBudget() CodexTurnBudget {
 			Refresh uint32 `json:"refresh_interval_seconds"`
 		} `json:"persistent_turn_budget"`
 	}
-	if json.Unmarshal(m.ModelMessages, &messages) != nil || messages.Budget.Seconds == 0 {
+	if len(m.ModelMessages) == 0 || json.Unmarshal(m.ModelMessages, &messages) != nil || messages.Budget.Seconds == 0 {
 		return CodexTurnBudget{}
 	}
 	return CodexTurnBudget{Duration: time.Duration(messages.Budget.Seconds) * time.Second, Refresh: time.Duration(messages.Budget.Refresh) * time.Second}
@@ -44,9 +44,9 @@ type CodexTime struct {
 
 const codexUTC = "2006-01-02 15:04:05 UTC"
 
-func (t CodexTime) instruction() string {
+func (t CodexTime) instruction(previous *CodexTime) string {
 	var text strings.Builder
-	if !t.Deadline.IsZero() {
+	if !t.Deadline.IsZero() && (previous == nil || !t.Deadline.Equal(previous.Deadline)) {
 		text.WriteString("<developer_instructions>\nThe task deadline is " + t.Deadline.UTC().Format(codexUTC) + ".\n</developer_instructions>\n")
 	}
 	text.WriteString("<current_time_reminder>It is " + t.Now.UTC().Format(codexUTC) + ".</current_time_reminder>")

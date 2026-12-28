@@ -2,7 +2,6 @@ package llm
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
@@ -26,16 +25,12 @@ func (m codexModelCacheEntry) reasoning() (*[]string, string, string) {
 			continue
 		}
 		level := strings.TrimSpace(preset.Effort)
-		// Reserve command pseudo-levels and the backend-only spelling. A local
-		// mode can only be offered once the adapter translates it on the wire.
+		// Reserve command pseudo-levels and the backend-only spelling.
 		if len(level) > 64 || !catalogModelIDRe.MatchString(level) || strings.ToLower(level) != level || seen[level] {
 			continue
 		}
 		switch level {
 		case config.ReasoningDefault, config.ReasoningOff, "on", "disabled":
-			continue
-		}
-		if level == "persistent" && codexReasoningEffort(level) == level {
 			continue
 		}
 		seen[level] = true
@@ -55,9 +50,9 @@ func (m codexModelCacheEntry) reasoning() (*[]string, string, string) {
 
 // Ultra combines an ordinary effort with proactive delegation. The model
 // must see only tools its current mode and permission policy already allow.
-func (p *codexProvider) requestEffort(messages []Message, tools []ToolDefinition) (string, []Message) {
+func (p *codexProvider) requestEffort(tools []ToolDefinition) (string, string) {
 	if p.reasoningEffort != "ultra" {
-		return codexReasoningEffort(p.reasoningEffort), messages
+		return codexReasoningEffort(p.reasoningEffort), ""
 	}
 	effort := p.ultraEffort
 	if effort == "" {
@@ -65,10 +60,8 @@ func (p *codexProvider) requestEffort(messages []Message, tools []ToolDefinition
 	}
 	for _, tool := range tools {
 		if tool.Name == "spawn_agent" {
-			instruction := Message{Role: RoleSystem, Content: "<multi_agent_mode>Proactively use spawn_agent for independent tasks that benefit from parallel work. Follow the user's constraints, avoid duplicating work, and verify and integrate the results before answering.</multi_agent_mode>"}
-			messages = slices.Concat([]Message{instruction}, messages)
-			break
+			return codexReasoningEffort(effort), "<multi_agent_mode>Proactively use spawn_agent for independent tasks that benefit from parallel work. Follow the user's constraints, avoid duplicating work, and verify and integrate the results before answering.</multi_agent_mode>"
 		}
 	}
-	return codexReasoningEffort(effort), messages
+	return codexReasoningEffort(effort), ""
 }

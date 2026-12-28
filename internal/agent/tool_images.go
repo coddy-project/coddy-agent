@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -159,6 +161,7 @@ func partBytes(p llm.ImagePart) int {
 // the pictures are taken, so they never reach the next call's result.
 func (a *Agent) callResultMessage(tc llm.ToolCall, result string, execErr error, callRules string) llm.Message {
 	msg := toolResultMessage(tc, result, execErr, callRules)
+	msg.ToolCancelled = tc.Name == llm.CodexClockSleep && (errors.Is(execErr, context.Canceled) || errors.Is(execErr, context.DeadlineExceeded))
 	msg.AgentUpdate = a.callAgentUpdate
 	a.callAgentUpdate = ""
 	// A move or an eval script can fail after a write has committed.
