@@ -43,3 +43,8 @@ Feature: Persistent usage statistics
     Given a coddy HTTP server with recorded usage
     When I save a RUB tariff for the model "test"
     Then the custom tariff for "test" is stored in RUB
+
+  Scenario: Cached input counts toward the long-context price for the whole call
+    Given a Claude Haiku 5.5 call with 150000 input tokens including 140000 cache reads and 2000 output tokens
+    When I reopen the statistics store
+    Then the estimated cost is 0.017 USD

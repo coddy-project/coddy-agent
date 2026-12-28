@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -19,16 +20,42 @@ type Price struct {
 	Cached *float64 `json:"cached,omitempty"`
 }
 
+type contextPrice struct {
+	Above int64 `json:"above"`
+	Price
+}
+
+type catalogPrice struct {
+	Price
+	Tiers []contextPrice `json:"tiers,omitempty"`
+}
+
+func (p catalogPrice) forInput(input int64) Price {
+	rate := p.Price
+	for _, tier := range p.Tiers {
+		if input <= tier.Above {
+			break
+		}
+		rate = tier.Price
+	}
+	return rate
+}
+
 const PricesPath = "internal/llm/models/prices.json"
 
 //go:embed prices.json
 var priceSnapshot []byte
 var priceOnce sync.Once
-var priceTable map[string]Price
+var priceTable map[string]catalogPrice
 
 // LookupPrice reads the embedded catalog, without any network access. Vendor
 // list prices are estimates; account-specific prices belong in overrides.
 func LookupPrice(id string) (Price, bool) {
+	return LookupPriceForInput(id, 0)
+}
+
+// LookupPriceForInput uses the whole prompt, including cached tokens.
+func LookupPriceForInput(id string, input int64) (Price, bool) {
 	priceOnce.Do(func() {
 		if err := json.Unmarshal(priceSnapshot, &priceTable); err != nil {
 			panic("models: embedded prices.json: " + err.Error())
@@ -43,7 +70,21 @@ func LookupPrice(id string) (Price, bool) {
 			}
 		}
 	}
-	return p, ok
+	return p.forInput(input), ok
+}
+
+type sourceRates struct {
+	Input  *float64 `json:"input"`
+	Output *float64 `json:"output"`
+	Cached *float64 `json:"cache_read"`
+}
+
+func (r sourceRates) price() (Price, bool) {
+	valid := func(v *float64) bool { return v != nil && *v >= 0 && !math.IsInf(*v, 0) }
+	if !valid(r.Input) || !valid(r.Output) || r.Cached != nil && !valid(r.Cached) {
+		return Price{}, false
+	}
+	return Price{Input: *r.Input, Output: *r.Output, Cached: r.Cached}, true
 }
 
 // CompactPrices follows the limits catalog's supported providers and prefers
@@ -52,18 +93,22 @@ func CompactPrices(api []byte) ([]byte, error) {
 	var catalog map[string]struct {
 		Models map[string]struct {
 			Cost *struct {
-				Input  *float64 `json:"input"`
-				Output *float64 `json:"output"`
-				Cached *float64 `json:"cache_read"`
+				sourceRates
+				Tiers []struct {
+					sourceRates
+					Tier struct {
+						Type string `json:"type"`
+						Size int64  `json:"size"`
+					} `json:"tier"`
+				} `json:"tiers"`
 			} `json:"cost"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(api, &catalog); err != nil {
 		return nil, err
 	}
-	prices := map[string]Price{}
+	prices := map[string]catalogPrice{}
 	owners := map[string]string{}
-	valid := func(v float64) bool { return v >= 0 && !math.IsInf(v, 0) && !math.IsNaN(v) }
 	for _, provider := range slices.Sorted(maps.Keys(catalog)) {
 		vendor, supported := providers[provider]
 		if !supported {
@@ -71,13 +116,24 @@ func CompactPrices(api []byte) ([]byte, error) {
 		}
 		for id, model := range catalog[provider].Models {
 			c := model.Cost
-			if strings.TrimSpace(id) == "" || c == nil || c.Input == nil || c.Output == nil || !valid(*c.Input) || !valid(*c.Output) || c.Cached != nil && !valid(*c.Cached) {
+			if strings.TrimSpace(id) == "" || c == nil {
 				continue
 			}
 			if old, seen := owners[id]; seen && (!vendor || providers[old]) {
 				continue
 			}
-			prices[id] = Price{Input: *c.Input, Output: *c.Output, Cached: c.Cached}
+			base, ok := c.price()
+			if !ok {
+				continue
+			}
+			p := catalogPrice{Price: base}
+			for _, t := range c.Tiers {
+				if rate, ok := t.price(); ok && t.Tier.Type == "context" && t.Tier.Size > 0 {
+					p.Tiers = append(p.Tiers, contextPrice{Above: t.Tier.Size, Price: rate})
+				}
+			}
+			slices.SortFunc(p.Tiers, func(a, b contextPrice) int { return cmp.Compare(a.Above, b.Above) })
+			prices[id] = p
 			owners[id] = provider
 		}
 	}
