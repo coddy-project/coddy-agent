@@ -1861,6 +1861,17 @@
             "title": "API key command",
             "type": "string"
           },
+          "cache_ttl": {
+            "default": "",
+            "description": "Lifetime of prompt cache entries. For Anthropic providers only. Empty uses the Anthropic default (5 minutes).",
+            "enum": [
+              "",
+              "5m",
+              "1h"
+            ],
+            "title": "Prompt cache TTL",
+            "type": "string"
+          },
           "enable": {
             "default": true,
             "description": "Turn off to hide this provider's chat models without deleting its keys or models. Saved selections fall back to the first available chat model. Requests that explicitly name a disabled model fail. Usage checks have a separate switch.",
@@ -1961,6 +1972,7 @@
           "acp",
           "api_base",
           "user_agent",
+          "cache_ttl",
           "api_key",
           "api_key_command",
           "proxy",

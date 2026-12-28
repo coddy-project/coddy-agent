@@ -198,6 +198,11 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.user_agent.label": "User-Agent",
   "settings.schema.providers.user_agent.desc":
     "Client identity for OpenAI-compatible and Anthropic-compatible requests. The provider SDK is the default (OpenAI/Go or Anthropic/Go); Coddy uses the running application version.",
+  "settings.schema.providers.cache_ttl.label": "Prompt cache TTL",
+  "settings.schema.providers.cache_ttl.desc":
+    "Anthropic charges 1.25 times the standard input price for 5-minute cache writes and 2 times for 1-hour cache writes.",
+  "settings.cacheTtl.default": "5 minutes (default)",
+  "settings.cacheTtl.oneHour": "1 hour",
   "extensions.title": "Extensions",
   "extensions.originalToolDetails": "Original tool details",
   "extensions.close": "Close",

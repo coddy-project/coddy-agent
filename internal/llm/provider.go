@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/statistics"
 )
 
 // Role is the role of a conversation message.
@@ -305,6 +306,8 @@ type Response struct {
 	// cache_read_input_tokens). Zero when the provider reports nothing, which
 	// is not the same as a miss - most OpenAI-compatible servers omit it.
 	CachedInputTokens int
+	// CacheWrites breaks out Anthropic writes already counted in InputTokens.
+	CacheWrites statistics.CacheWrites `json:"-"`
 	// ReasoningTokens is the part of OutputTokens the model spent reasoning, when
 	// the provider breaks it out (see Message.ReasoningTokens); zero otherwise.
 	ReasoningTokens int
@@ -359,6 +362,7 @@ type ProviderInput struct {
 	APIKey       string
 	BaseURL      string
 	UserAgent    string
+	CacheTTL     string
 	// ProxyURL is the row's providers[].proxy setting as written: empty or
 	// "inherit" follows the environment's proxy, "none" connects directly,
 	// and a proxy URL goes through that proxy (config.ParseProxySetting).
@@ -541,6 +545,7 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		ap := newAnthropicProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.UserAgent)
 		ap.tempSet = p.TemperatureSet
 		ap.blocking = p.DisableStream
+		ap.hourCache = p.CacheTTL == "1h"
 		inner = ap
 	case "neuraldeep":
 		op := newOpenAIProvider(p.Model, neuralDeepEffectiveKey(p.APIKey, p.AuthPath), providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, "")

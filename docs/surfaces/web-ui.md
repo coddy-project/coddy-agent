@@ -2989,6 +2989,14 @@ Other provider types hide the selector.
 
 *The Anthropic-compatible provider offers its own SDK identity by default.*
 
+## Anthropic prompt cache
+
+In **LLM providers**, open an Anthropic provider and expand **Advanced settings**. **Prompt cache TTL** defaults to **5 minutes**. Choose **1 hour** to reuse the same prefix across longer pauses. A one-hour write costs more than a five-minute write. See [Estimated cost and export](../features/statistics.md#estimated-cost-and-export).
+
+![Prompt cache TTL in the Anthropic provider settings](../assets/web-ui/anthropic-cache-hour-dark-1280.png)
+
+*The provider requests a one-hour cache entry for both the system prompt and the conversation prefix.*
+
 ## Service tier
 
 The selector is available for Codex and for OpenAI providers using the official `https://api.openai.com/v1` API base (with or without a trailing slash), not compatible endpoints such as Ollama. With an empty `api_base`, `OPENAI_BASE_URL` applies when set; otherwise the official endpoint is used. A forward `proxy` does not change this decision.

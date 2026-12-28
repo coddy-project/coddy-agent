@@ -14,6 +14,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/option"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/statistics"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
 
@@ -27,6 +28,7 @@ type anthropicProvider struct {
 	tempSet          bool
 	reasoningEffort  string
 	openCodeMessages bool
+	hourCache        bool
 	// blocking is set for a model configured with stream: false: Complete
 	// then sends one non-streaming request instead of reading a stream.
 	blocking bool
@@ -182,8 +184,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 	var fullContent string
 	var toolCalls []ToolCall
 	var stopReason string
-	var inputTokens, outputTokens, cachedInputTokens int
-	var uncachedInput, cacheCreation, cacheRead int64
+	var usage anthropic.Usage
 	var thinkingBuf strings.Builder
 	// Every block of the answer by index, which is what its thinking is
 	// replayed from (anthropicThinkingSignature).
@@ -289,30 +290,31 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 
 		case anthropic.MessageDeltaEvent:
 			stopReason = mapAnthropicStopReason(string(e.Delta.StopReason))
-			outputTokens = int(e.Usage.OutputTokens)
+			usage.OutputTokens = e.Usage.OutputTokens
 			// A final delta normally carries only output usage. Anthropic may
 			// also replace the input counters after a model fallback mid-stream.
 			if anthropicDeltaReportsInput(e.Usage) {
 				if e.Usage.JSON.InputTokens.Valid() {
-					uncachedInput = e.Usage.InputTokens
+					usage.InputTokens = e.Usage.InputTokens
 				}
 				if e.Usage.JSON.CacheCreationInputTokens.Valid() {
-					cacheCreation = e.Usage.CacheCreationInputTokens
+					usage.CacheCreationInputTokens = e.Usage.CacheCreationInputTokens
 				}
 				if e.Usage.JSON.CacheReadInputTokens.Valid() {
-					cacheRead = e.Usage.CacheReadInputTokens
+					usage.CacheReadInputTokens = e.Usage.CacheReadInputTokens
 				}
-				inputTokens = anthropicTotalInputTokens(uncachedInput, cacheCreation, cacheRead)
-				cachedInputTokens = int(cacheRead)
 			}
 
 		case anthropic.MessageStartEvent:
-			uncachedInput = e.Message.Usage.InputTokens
-			cacheCreation = e.Message.Usage.CacheCreationInputTokens
-			cacheRead = e.Message.Usage.CacheReadInputTokens
-			inputTokens = anthropicTotalInputTokens(uncachedInput, cacheCreation, cacheRead)
-			cachedInputTokens = int(cacheRead)
+			usage = e.Message.Usage
 		}
+	}
+
+	response := func(calls []ToolCall, reason string) *Response {
+		r := p.responseUsage(&usage)
+		r.Content, r.ToolCalls, r.StopReason = fullContent, calls, reason
+		r.Reasoning, r.ReasoningSignature = thinkingBuf.String(), thinkingSignature()
+		return r
 	}
 
 	if err := stream.Err(); err != nil {
@@ -327,16 +329,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 						sr = "end_turn"
 					}
 				}
-				return &Response{
-					Content:            fullContent,
-					ToolCalls:          partialTools,
-					Reasoning:          thinkingBuf.String(),
-					ReasoningSignature: thinkingSignature(),
-					StopReason:         sr,
-					InputTokens:        inputTokens,
-					OutputTokens:       outputTokens,
-					CachedInputTokens:  cachedInputTokens,
-				}, fmt.Errorf("anthropic stream: %w", err)
+				return response(partialTools, sr), fmt.Errorf("anthropic stream: %w", err)
 			}
 		}
 		// The SDK decodes every framed event with json.Unmarshal, so an event
@@ -351,14 +344,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		if trunc := streamDecodeTruncation(err, emitted, 0); trunc != nil {
 			truncErr := fmt.Errorf("anthropic stream: %w", trunc)
 			if strings.TrimSpace(fullContent) != "" || strings.TrimSpace(thinkingBuf.String()) != "" {
-				return &Response{
-					Content:            fullContent,
-					Reasoning:          thinkingBuf.String(),
-					ReasoningSignature: thinkingSignature(),
-					InputTokens:        inputTokens,
-					OutputTokens:       outputTokens,
-					CachedInputTokens:  cachedInputTokens,
-				}, truncErr
+				return response(nil, ""), truncErr
 			}
 			return nil, truncErr
 		}
@@ -370,14 +356,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 			// The stall guard cut the stream: keep what the user watched
 			// arrive, as the truncation branch below does, and drop the
 			// tool_use blocks whose input may be cut mid-JSON.
-			return &Response{
-				Content:            fullContent,
-				Reasoning:          thinkingBuf.String(),
-				ReasoningSignature: thinkingSignature(),
-				InputTokens:        inputTokens,
-				OutputTokens:       outputTokens,
-				CachedInputTokens:  cachedInputTokens,
-			}, wrapped
+			return response(nil, ""), wrapped
 		}
 		return nil, wrapped
 	}
@@ -390,14 +369,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		// tool_use blocks, whose input JSON may be cut mid-way.
 		truncErr := fmt.Errorf("anthropic stream: %w", &streamTruncatedError{emitted: emitted})
 		if strings.TrimSpace(fullContent) != "" || strings.TrimSpace(thinkingBuf.String()) != "" {
-			return &Response{
-				Content:            fullContent,
-				Reasoning:          thinkingBuf.String(),
-				ReasoningSignature: thinkingSignature(),
-				InputTokens:        inputTokens,
-				OutputTokens:       outputTokens,
-				CachedInputTokens:  cachedInputTokens,
-			}, truncErr
+			return response(nil, ""), truncErr
 		}
 		return nil, truncErr
 	}
@@ -408,16 +380,7 @@ func (p *anthropicProvider) Stream(ctx context.Context, messages []Message, tool
 		emit(StreamChunk{ToolCall: &tc})
 	}
 
-	return &Response{
-		Content:            fullContent,
-		ToolCalls:          toolCalls,
-		Reasoning:          thinkingBuf.String(),
-		ReasoningSignature: thinkingSignature(),
-		StopReason:         stopReason,
-		InputTokens:        inputTokens,
-		OutputTokens:       outputTokens,
-		CachedInputTokens:  cachedInputTokens,
-	}, nil
+	return response(toolCalls, stopReason), nil
 }
 
 // splitMessages extracts the system message and converts messages to Anthropic format.
@@ -515,7 +478,7 @@ func (p *anthropicProvider) buildParams(system string, messages []anthropic.Mess
 		// system prompt covers the tool definitions too, which render before
 		// it: the whole standing prefix is read back from the cache by every
 		// later request of the session.
-		params.System = []anthropic.TextBlockParam{{Type: "text", Text: system, CacheControl: anthropic.NewCacheControlEphemeralParam()}}
+		params.System = []anthropic.TextBlockParam{{Type: "text", Text: system, CacheControl: p.cacheControl()}}
 	}
 
 	budget := p.thinkingBudget()
@@ -595,7 +558,7 @@ func (p *anthropicProvider) requestParams(messages []Message, tools []ToolDefini
 		return anthropic.MessageNewParams{}, err
 	}
 	params := p.buildParams(system, msgs, tools)
-	params.Messages = withCacheTail(params.Messages, trailingEphemeral(messages))
+	params.Messages = p.withCacheTail(params.Messages, trailingEphemeral(messages))
 	return params, nil
 }
 
@@ -611,6 +574,16 @@ func trailingEphemeral(messages []Message) int {
 	return n
 }
 
+// Both breakpoints use the same TTL. Omit the default for compatible endpoints
+// that accept ephemeral markers but do not understand the ttl field.
+func (p *anthropicProvider) cacheControl() anthropic.CacheControlEphemeralParam {
+	cc := anthropic.NewCacheControlEphemeralParam()
+	if p.hourCache {
+		cc.TTL = anthropic.CacheControlEphemeralTTLTTL1h
+	}
+	return cc
+}
+
 // withCacheTail marks the last block of the last message before the
 // trailing request-only messages that takes a cache mark: the next request,
 // the next step of the turn or the next turn, starts with everything up to
@@ -622,7 +595,7 @@ func trailingEphemeral(messages []Message) int {
 // block are copies: the history the caller holds is never written to. Block
 // marks only, never the request-level field, which Anthropic-compatible
 // endpoints may not know.
-func withCacheTail(messages []anthropic.MessageParam, skip int) []anthropic.MessageParam {
+func (p *anthropicProvider) withCacheTail(messages []anthropic.MessageParam, skip int) []anthropic.MessageParam {
 	out := append([]anthropic.MessageParam(nil), messages...)
 	for at := len(out) - 1 - skip; at >= 0; at-- {
 		content := append([]anthropic.ContentBlockParamUnion(nil), out[at].Content...)
@@ -632,7 +605,7 @@ func withCacheTail(messages []anthropic.MessageParam, skip int) []anthropic.Mess
 				continue
 			}
 			if cc := block.GetCacheControl(); cc != nil {
-				*cc = anthropic.NewCacheControlEphemeralParam()
+				*cc = p.cacheControl()
 				content[i] = block
 				out[at].Content = content
 				return out
@@ -669,13 +642,8 @@ func copyBlock(b anthropic.ContentBlockParamUnion) (_ anthropic.ContentBlockPara
 }
 
 func (p *anthropicProvider) parseResponse(resp anthropic.Message) (*Response, error) {
-	r := &Response{
-		StopReason: mapAnthropicStopReason(string(resp.StopReason)),
-		InputTokens: anthropicTotalInputTokens(resp.Usage.InputTokens,
-			resp.Usage.CacheCreationInputTokens, resp.Usage.CacheReadInputTokens),
-		OutputTokens:      int(resp.Usage.OutputTokens),
-		CachedInputTokens: int(resp.Usage.CacheReadInputTokens),
-	}
+	r := p.responseUsage(&resp.Usage)
+	r.StopReason = mapAnthropicStopReason(string(resp.StopReason))
 
 	var blocks []anthropicReplayBlock
 	for _, block := range resp.Content {
@@ -705,10 +673,29 @@ func (p *anthropicProvider) parseResponse(resp anthropic.Message) (*Response, er
 	return r, nil
 }
 
-// Anthropic reports uncached input, cache writes and cache reads separately.
-// Response.InputTokens includes all three, like OpenAI prompt_tokens does.
-func anthropicTotalInputTokens(input, cacheCreation, cacheRead int64) int {
-	return int(input + cacheCreation + cacheRead)
+// Cache reads and writes are both part of the prompt. Only native Anthropic
+// rows use Anthropic's write premiums; OpenCode has its own tariffs.
+func (p *anthropicProvider) responseUsage(u *anthropic.Usage) *Response {
+	writes := u.CacheCreationInputTokens
+	r := &Response{
+		InputTokens:       int(u.InputTokens + writes + u.CacheReadInputTokens),
+		CachedInputTokens: int(u.CacheReadInputTokens),
+		OutputTokens:      int(u.OutputTokens),
+	}
+	if writes <= 0 || p.openCodeMessages {
+		return r
+	}
+	// A message_delta can replace the total without a new split. Trust the
+	// reported split when it matches, otherwise use the TTL of both markers.
+	five, hour := u.CacheCreation.Ephemeral5mInputTokens, u.CacheCreation.Ephemeral1hInputTokens
+	if five < 0 || hour < 0 || five != writes-hour {
+		five, hour = writes, 0
+		if p.hourCache {
+			five, hour = 0, writes
+		}
+	}
+	r.CacheWrites = statistics.CacheWrites{FiveMinutes: five, OneHour: hour}
+	return r
 }
 
 // anthropicDeltaReportsInput says whether a message_delta carries input

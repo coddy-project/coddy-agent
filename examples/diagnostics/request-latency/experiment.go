@@ -108,6 +108,7 @@ func inputFor(rm *config.ResolvedLLM, o options, reasoning string) llm.ProviderI
 		Name: rm.ProviderName, Type: rm.ProviderType, Mode: rm.Mode, Region: rm.Region, Model: rm.Model,
 		KimiIdentity: rm.KimiIdentity, KimiMetadata: rm.KimiMetadata,
 		APIKey: rm.APIKey, BaseURL: rm.BaseURL, ProxyURL: rm.ProxyURL,
+		CacheTTL: rm.CacheTTL,
 		AuthPath: rm.AuthPath, NoCLILogin: rm.NoCLILogin,
 		MaxTokens: o.maxTokens, Temperature: rm.Temperature,
 		ReasoningEffort: reasoning, RetryDisabled: true, Timeout: timeout,

@@ -705,6 +705,11 @@ func (c *conn) send(ctx context.Context, v map[string]any) error {
 		}
 		return tr.send(ctx, data, headers)
 	}
+	if tr, ok := c.tr.(*stdioTransport); ok && v["method"] != "initialize" {
+		if id, request := v["id"].(int64); request {
+			return tr.send(ctx, data, id)
+		}
+	}
 	return c.tr.Send(ctx, data)
 }
 
@@ -978,6 +983,10 @@ func newStdioTransport(_ context.Context, name, command string, args []string, e
 // A server that stopped reading holds the slot for every caller until the
 // Write completes or Close closes the pipe, which is what wakes it.
 func (t *stdioTransport) Send(ctx context.Context, data []byte) error {
+	return t.send(ctx, data, 0)
+}
+
+func (t *stdioTransport) send(ctx context.Context, data []byte, cancelID int64) error {
 	select {
 	case t.writeSlot <- struct{}{}:
 	case <-ctx.Done():
@@ -990,11 +999,23 @@ func (t *stdioTransport) Send(ctx context.Context, data []byte) error {
 		<-t.writeSlot
 		return err
 	}
-	res := make(chan error, 1)
+	res := make(chan error)
 	go func() {
+		defer func() { <-t.writeSlot }()
 		_, err := t.stdin.Write(append(data, '\n'))
-		res <- err
-		<-t.writeSlot
+		// An unbuffered handoff gives exactly one side responsibility for
+		// cancellation. If the caller left during Write, follow a successful
+		// request with its notice before handing the pipe to the next caller.
+		select {
+		case res <- err:
+		case <-ctx.Done():
+			if err == nil && cancelID != 0 {
+				_, err = fmt.Fprintf(t.stdin, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":%d}}`+"\n", cancelID)
+				if err != nil && t.log != nil {
+					t.log.Debug("mcp cancellation failed", "server", t.name, "error", err)
+				}
+			}
+		}
 	}()
 	select {
 	case err := <-res:
