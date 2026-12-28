@@ -19,6 +19,7 @@ type ResolvedLLM struct {
 	APIKey       string
 	BaseURL      string
 	UserAgent    string
+	CacheTTL     string
 	// ProxyURL is providers[].proxy as written: a keyword (inherit, none) or
 	// a proxy URL; see ParseProxySetting.
 	ProxyURL string
@@ -382,6 +383,7 @@ func (c *Config) resolveLLM(modelRef string, validateOnly bool) (*ResolvedLLM, e
 		APIKey:       prov.EffectiveAPIKey(),
 		BaseURL:      prov.APIBase,
 		UserAgent:    prov.UserAgent,
+		CacheTTL:     prov.CacheTTL,
 		ProxyURL:     prov.Proxy,
 		AuthPath:     ProviderConfigAuthPath(c.Paths.Home, *prov),
 		NoCLILogin:   !c.ProviderMayUseCLILogin(prov.Name, prov.Type),

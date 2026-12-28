@@ -147,7 +147,7 @@ func (p *resilientProvider) callWithRetry(ctx context.Context, fn func(context.C
 					cached = statistics.Int(int64(resp.CachedInputTokens))
 				}
 			}
-			statistics.RecordCall(ctx, p.opts.Name, p.opts.Model, "", input, output, cached)
+			statistics.RecordCall(ctx, p.opts.Name, p.opts.Model, "", input, output, cached, resp.CacheWrites)
 		}
 		p.observeAttempt(clock, resp, err)
 		p.markCallFinished()
