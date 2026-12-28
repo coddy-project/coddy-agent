@@ -1487,3 +1487,34 @@ func TestAnsweredHereLeavesAPromptNobodyShowedOpen(t *testing.T) {
 		}
 	}
 }
+
+func TestRemotePersistentChoiceAndUpdateReplay(t *testing.T) {
+	h, err := NewHandler(Options{BaseURL: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.models = []remoteModel{{ID: "work/fixture", ReasoningLevels: []string{"high", "persistent"}}}
+	st := &sessionState{modelID: "work/fixture", reasoning: "persistent"}
+	options := h.modelConfigOptions(st)
+	assertRemoteReasoningOptionLevels(t, options, "persistent", []string{"high", "persistent"})
+	for _, opt := range options {
+		if opt.ID == "reasoning" && opt.Options[1].Name != "∞ Persistent" {
+			t.Errorf("reasoning option = %+v", opt.Options[1])
+		}
+	}
+	sender := &collectSender{}
+	h.SetServer(sender)
+	var rows []messageRow
+	if err := json.Unmarshal([]byte(`[
+		{"role":"tool","tool_call_id":"question","content":"Sent","agent_update":"Which test?"},
+		{"role":"tool","tool_call_id":"other","content":"Skipped"},
+		{"role":"assistant","content":"Ready"},
+		{"role":"user","content":"Do not resume.","interrupted_turn":true}
+	]`), &rows); err != nil {
+		t.Fatal(err)
+	}
+	h.replayMessages("session", rows, nil)
+	if got := strings.Join(sender.texts(), "|"); got != "text:Which test?|text:Ready" {
+		t.Fatalf("replayed messages = %q", got)
+	}
+}

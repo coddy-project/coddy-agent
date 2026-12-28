@@ -138,6 +138,7 @@ type Agent struct {
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
 	callImages            []llm.ImagePart
+	callAgentUpdate       string
 	callWallpaper         *tools.WallpaperProposal
 	callDisplay           json.RawMessage
 	callData              json.RawMessage
@@ -495,10 +496,10 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	// The tools of every request of this turn are offered for the model of the
 	// transport built here, until the loop builds one for another model: a call
 	// is checked against that offer (toolsets.go).
-	a.setOfferModel(transport.model)
+	a.setToolOffer(transport)
 	a.evictionTransport = &transport
 	defer func() { a.evictionTransport = nil }()
-	defer a.setOfferModel("")
+	defer a.setToolOffer(llmTransport{})
 	toolDefs := a.currentToolDefinitions(mode)
 
 	// Restore existing plan via session/update if one was set by coddy todo tools in a previous turn.
@@ -972,7 +973,9 @@ func (a *Agent) runReActLoop(
 	var lastProjection llm.ResponsesProjection
 	var lastAuxiliary session.AuxiliaryProvenance
 	lastTransport := transport
-	appendOnlyClock := a.turnClock(sys).Format(time.RFC3339)
+	clock := persistentClock{start: a.turnClock(sys)}
+	appendOnlyClock := clock.start.Format(time.RFC3339)
+	var emptyFollowups int
 	thresholdRetriedTurn := -1
 	var thresholdExternal [][]string
 	var thresholdResume int
@@ -1158,6 +1161,7 @@ func (a *Agent) runReActLoop(
 		// estimation or a fold must not bless a prefix prepared under old policy.
 		auxiliary := a.captureAuxiliary(transport, llm.SupportsAppendOnlyResponses(transport.provider) || rev != transport.rev)
 		if rev != transport.rev {
+			wasPersistent := a.codexPersistent()
 			hadToolset := a.activeToolset() != nil
 			if key := a.transportKey(); key == transport.key {
 				transport.rev = rev
@@ -1188,9 +1192,9 @@ func (a *Agent) runReActLoop(
 			// next response is judged by this one. When either side has a
 			// toolset the tool set is built again, and if it moved the request
 			// below carries it and the system message that lists it is
-			// rendered again; without a toolset on either side nothing moves.
-			a.setOfferModel(transport.model)
-			if hadToolset || a.activeToolset() != nil {
+			// rendered again. Persistent also adds or removes its local tools.
+			a.setToolOffer(transport)
+			if hadToolset || a.activeToolset() != nil || wasPersistent != a.codexPersistent() {
 				if defs := a.currentToolDefinitions(mode); !sameToolNames(defs, toolDefs) {
 					toolDefs = defs
 					sys = a.buildSystemPromptParts(mode, activeSkills, toolDefs)
@@ -1241,6 +1245,7 @@ func (a *Agent) runReActLoop(
 		var evictedResults bool
 		var estimate llm.ResponsesProjection
 		prepareEstimate := func() int {
+			a.addCodexTime(&clock, transport.model, messages)
 			contextStart := latency.clock()
 			defer func() { latency.addContext(contextStart) }()
 			if runtimeContext.appendOnly != nil {
@@ -1325,15 +1330,15 @@ func (a *Agent) runReActLoop(
 		callMessageID := acp.MessageID(len(a.state.GetMessages()))
 		a.publishExtensionEvent("step.started", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 
-		// Cancel the stream if no tokens arrive within the configured window
-		// (agent.llm_first_token_timeout_ms, default 90 s; the API hang guard). A model
+		// Cancel a silent stream after agent.llm_first_token_timeout_ms.
+		// The default is 90 s, or 5 min for Codex Persistent. A model
 		// configured with stream: false produces nothing until the whole completion is
 		// ready, so the guard would cut every slow blocking answer: it is not armed for
 		// that transport, and the turn context remains the bound. An explicit 0 disables
 		// the guard for streaming too. firstTokenTimedOut
 		// records that this timer, and not the user or the loop guard, did the
 		// cancelling, which the error paths below cannot otherwise tell apart.
-		firstTokenTimeout := a.cfg.Agent.EffectiveLLMFirstTokenTimeout()
+		firstTokenTimeout := a.firstTokenTimeout(transport.in.Type, transport.in.ReasoningEffort)
 		if retryAllowance == nil {
 			retryAllowance = llm.NewRetryAllowance(a.cfg.Agent.EffectiveLLMRetryMax())
 		}
@@ -2402,6 +2407,25 @@ func (a *Agent) runReActLoop(
 			standing = nil
 		}
 
+		// A completed Codex step can explicitly leave the turn open even when
+		// it only sent progress. Continue with the same history and step cap.
+		if a.codexPersistent() && response.StopReason == "continue" && len(response.ToolCalls) == 0 {
+			if ctx.Err() != nil || a.state.IsUserCancelledTurn() {
+				return string(acp.StopReasonCancelled), nil
+			}
+			if strings.TrimSpace(response.Content) == "" && len(generatedParts) == 0 {
+				emptyFollowups++
+				if emptyFollowups > maxEmptyAssistantContinuations {
+					return string(acp.StopReasonRefused), fmt.Errorf("codex: repeated continuation without progress")
+				}
+			} else {
+				emptyFollowups = 0
+			}
+			resetRetries("codex_continue")
+			continue
+		}
+		emptyFollowups = 0
+
 		// If no tool calls, we're done — unless the model produced no visible answer at
 		// all (empty content). Some models (notably gpt-oss / harmony endpoints) sometimes
 		// end a turn with only internal reasoning — occasionally leaking a tool call into
@@ -2648,7 +2672,7 @@ func (a *Agent) runReActLoop(
 			// the next request is offered, and judged, by the lists the model
 			// carries now. When the reload moved the set, the system message
 			// that lists it is rendered again, as a model switch does.
-			a.setOfferModel(transport.model)
+			a.setToolOffer(transport)
 			defs := a.currentToolDefinitions(mode)
 			if !sameToolNames(defs, toolDefs) {
 				sys = a.buildSystemPromptParts(mode, activeSkills, defs)
@@ -2939,6 +2963,7 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 	}
 	env.ToolCallID = strings.TrimSpace(tc.ID)
 	a.currentToolCallID = env.ToolCallID
+	a.callAgentUpdate = ""
 	a.callImages = nil
 	a.callWallpaper = nil
 	a.callMutationPaths = nil
@@ -3262,8 +3287,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 		}
 		return a.completeToolCall(ctx, sessionDir, sessionID, tc, hookRes, mode, result, execErr, ranFor)
 	}
-	// Check if it's an MCP tool (name contains __).
-	if idx := strings.Index(tc.Name, "__"); idx >= 0 {
+	// Both host-side controls and MCP tools still pass the same gates above.
+	if persistentTool(tc.Name) && a.codexPersistent() {
+		result, execErr = a.runPersistentTool(ctx, tc)
+	} else if idx := strings.Index(tc.Name, "__"); idx >= 0 {
 		serverName := tc.Name[:idx]
 		toolName := tc.Name[idx+2:]
 		result, execErr = a.callMCPTool(ctx, serverName, toolName, tc.InputJSON)
@@ -3498,7 +3525,9 @@ func (a *Agent) completeToolCall(ctx context.Context, sessionDir, sessionID stri
 	}
 
 	status := "completed"
-	if execErr != nil {
+	if tc.Name == llm.CodexClockSleep && ctx.Err() != nil && errors.Is(execErr, ctx.Err()) {
+		status = "cancelled"
+	} else if execErr != nil {
 		status = "failed"
 	}
 	a.finishToolCall(sessionDir, sessionID, tc, result, execErr, status)
@@ -3774,6 +3803,9 @@ func withoutSiblingTools(defs []llm.ToolDefinition) []llm.ToolDefinition {
 // configuration leaves it, MCP tools and, in a child, its effective set.
 func (a *Agent) sessionToolDefinitions(mode string) []llm.ToolDefinition {
 	defs := a.inheritableToolDefinitions(mode)
+	if a.codexPersistent() {
+		defs = append(defs, a.modeToolDefinitions(mode, persistentTools())...)
+	}
 	if !a.canUseSiblingTools() {
 		return withoutSiblingTools(defs)
 	}
@@ -4172,9 +4204,8 @@ func (a *Agent) getProvider(mode string) (llmTransport, error) {
 	if mk == nil {
 		mk = llm.NewProvider
 	}
-	in := a.childProviderInput(a.turnProviderInput(rm))
 	reasoning := a.state.EffectiveReasoning(a.cfg)
-	in.ReasoningEffort = reasoning
+	in := a.childProviderInput(a.turnProviderInputWithReasoning(rm, reasoning))
 	var window int
 	if ent := a.cfg.FindModelEntry(modelID); ent != nil {
 		window = ent.MaxContextTokens
@@ -4378,8 +4409,7 @@ func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func
 			a.log.Warn("fallback model unavailable; skipped", "model", ref, "error", err)
 			continue
 		}
-		in := a.childProviderInput(a.turnProviderInput(rm))
-		in.ReasoningEffort = a.state.EffectiveReasoning(a.cfg)
+		in := a.childProviderInput(a.turnProviderInputWithReasoning(rm, a.state.EffectiveReasoning(a.cfg)))
 		provider, err := mk(in)
 		if err != nil {
 			a.log.Warn("fallback model unavailable; skipped", "model", ref, "error", err)
@@ -4401,12 +4431,23 @@ func (a *Agent) withChildFallbacks(primary llm.Provider, modelID string, mk func
 // (compaction, the memory subagent) use llmProviderInput alone and never
 // see the option.
 func (a *Agent) turnProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
+	return a.turnProviderInputWithReasoning(rm, "")
+}
+
+// The retry budget and the request must use the same setting even when the
+// user switches reasoning levels while the provider is being built.
+func (a *Agent) turnProviderInputWithReasoning(rm *config.ResolvedLLM, effort string) llm.ProviderInput {
 	in := a.llmProviderInput(rm)
+	// Only root Codex turns offer the local Persistent tools and continuation.
+	if effort == config.ReasoningPersistent && (a.subagent != nil || rm.ProviderType != "codex") {
+		effort = ""
+	}
+	in.ReasoningEffort = effort
 	// The first-token timer cuts a streamed call that stays silent, retry
 	// waits included: a server-requested pause the timer would cut anyway
 	// is reported as a quota reset instead of being slept through in vain.
 	if rm.Stream && rm.ProviderType != "acp" && rm.ProviderType != config.CursorProviderType {
-		if timeout := a.cfg.Agent.EffectiveLLMFirstTokenTimeout(); timeout > 0 {
+		if timeout := a.firstTokenTimeout(rm.ProviderType, effort); timeout > 0 {
 			in.CallBudget = timeout
 		}
 	}
@@ -4436,6 +4477,7 @@ func (a *Agent) llmProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 		APIKey:        rm.APIKey,
 		BaseURL:       rm.BaseURL,
 		UserAgent:     rm.UserAgent,
+		CacheTTL:      rm.CacheTTL,
 		ProxyURL:      rm.ProxyURL,
 		AuthPath:      rm.AuthPath,
 		NoCLILogin:    rm.NoCLILogin,
@@ -4444,6 +4486,8 @@ func (a *Agent) llmProviderInput(rm *config.ResolvedLLM) llm.ProviderInput {
 		DisableStream: !rm.Stream,
 		Timeout:       time.Duration(rm.TimeoutMS) * time.Millisecond,
 		ACP:           rm.ACP,
+
+		CodexUltraEffort: a.cfg.CodexUltraFor(rm.ProviderName, rm.Model),
 		// OpenCode, Codex and OpenAI Responses use this for a stable conversation identity.
 		SessionID: a.state.GetID(),
 	}

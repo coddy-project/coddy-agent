@@ -32,14 +32,16 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 	ok := func(description string, schema map[string]interface{}) map[string]interface{} {
 		return map[string]interface{}{"description": description, "content": map[string]interface{}{"application/json": map[string]interface{}{"schema": schema}}}
 	}
+	hidden := map[string]interface{}{"type": "string", "enum": []string{"collapsed", "zoom"}}
 	report := object(map[string]interface{}{
-		"stamp": prop("string"), "loaded": prop("boolean"), "closed": prop("boolean"), "error": prop("string"), "title": prop("string"),
+		"stamp": prop("string"), "loaded": prop("boolean"), "closed": prop("boolean"), "hidden": hidden, "error": prop("string"), "title": prop("string"),
 		"errors": prop("integer"), "warnings": prop("integer"), "at": map[string]interface{}{"type": "string", "format": "date-time"},
 	})
 	frame := object(map[string]interface{}{
 		"id": prop("string"), "path": prop("string"), "root": prop("string"), "title": prop("string"),
 		"device": map[string]interface{}{"type": "string", "enum": []string{"desktop", "tablet", "phone"}},
 		"width":  prop("integer"), "height": prop("integer"), "x": prop("integer"), "y": prop("integer"),
+		"rank": prop("integer"), "zIndex": prop("number"), "color": prop("string"),
 		"added_by":   prop("string"),
 		"gen":        map[string]interface{}{"type": "integer", "description": "The frame's generation; its address is signed for it, and a rotate moves it on."},
 		"stamp":      map[string]interface{}{"type": "string", "description": "Digest of the names, sizes and modification times of the files under the frame's root; it moves when they change."},
@@ -53,7 +55,8 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 		"x": prop("integer"), "y": prop("integer"), "width": prop("integer"), "height": prop("integer"),
 		"color": map[string]interface{}{"type": "string", "description": "A preset \"1\" to \"6\" or a hex color, as JSON Canvas writes it."},
 		"text":  prop("string"), "file": prop("string"), "url": prop("string"), "label": prop("string"),
-		"note":            map[string]interface{}{"type": "string", "description": "Why a file node naming a page is not a live frame."},
+		"note": map[string]interface{}{"type": "string", "description": "Why a file node naming a page is not a live frame."},
+		"rank": prop("integer"), "zIndex": prop("number"), "collapsed": prop("boolean"), "background": prop("string"), "backgroundStyle": prop("string"),
 		"sketch":          map[string]interface{}{"type": "boolean", "description": "True for a file node that holds a saved Canvas sketch."},
 		"truncated":       map[string]interface{}{"type": "boolean", "description": "The node's text or label is longer than the board sends; the file holds it whole."},
 		"styleAttributes": map[string]interface{}{"type": "object", "additionalProperties": prop("string"), "description": "Advanced Canvas style attributes, as the file writes them."},
@@ -74,6 +77,7 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 		"stamp":    map[string]interface{}{"type": "string", "description": "The file's stamp after the write."},
 		"revision": prop("integer"),
 		"undo":     undo,
+		"warning":  map[string]interface{}{"type": "string", "enum": []string{"trust_prune_failed"}, "description": "The move succeeded but page approvals on the source could not be pruned."},
 		"skipped":  strList("What the write left out, with the reason."),
 		"added":    strList("IDs recorded by the write: newly added nodes or edges, or the retained node ID for a sketch replacement. A link pull lists only newly added nodes."),
 		"over":     strList("The ids of the nodes a sketch covers."),
@@ -82,6 +86,8 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 	})
 	editResult["required"] = []string{"stamp", "revision"}
 	expect := map[string]interface{}{"type": "object", "additionalProperties": true, "description": "Expected current field values, or null for an absent optional field. Use styleAttributes.<key> or the whole styleAttributes object to check styles. A mismatch answers 409 without writing."}
+	collapsedPatch := map[string]interface{}{"type": "boolean", "nullable": true, "enum": []interface{}{true, nil}, "description": "Only on a group: true collapses it; null removes the key."}
+	nodeExpect := map[string]interface{}{"type": "object", "additionalProperties": true, "description": expect["description"], "properties": map[string]interface{}{"collapsed": collapsedPatch}}
 	side := map[string]interface{}{"type": "string", "enum": []string{"top", "right", "bottom", "left"}}
 	end := map[string]interface{}{"type": "string", "nullable": true, "enum": []interface{}{"none", "arrow", nil}}
 	optionalString := map[string]interface{}{"type": "string", "nullable": true}
@@ -93,6 +99,7 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 		"revision":   map[string]interface{}{"type": "integer", "description": "Moves with every change made through the canvas in any of the chat's files."},
 		"stamp":      map[string]interface{}{"type": "string", "description": "Moves when the file changes, by whoever changed it; \"missing\" when it is gone."},
 		"error":      map[string]interface{}{"type": "string", "description": "Why the file could not be read; nothing of it is shown or written then."},
+		"metadata":   map[string]interface{}{"type": "object", "additionalProperties": true},
 		"agentUndo":  map[string]interface{}{"type": "string", "description": "An opaque token for POST .../canvas/restore to undo the agent's last write, while the file is still as that write left it."},
 		"frames":     map[string]interface{}{"type": "array", "items": frame},
 		"items":      map[string]interface{}{"type": "array", "items": item, "description": "The file's nodes that are not live frames."},
@@ -167,14 +174,14 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 		},
 		"patch": map[string]interface{}{
 			"operationId": "coddyCanvasNodesUpdate", "summary": "Change nodes of a canvas",
-			"description": "Every element is one node's patch: id plus the keys to set - geometry (x, y, width, height, a frame's device) as the drag has always sent them, and content fields (text, file, url, label, color, styleAttributes) with expect naming each changed field's value as the board last sent it; a moved value answers 409 and changes nothing, and null removes an optional key (never a required one). All the elements, or none when one fails; the file is written once. At most 500.",
+			"description": "Every element is one node's patch: id plus the keys to set - geometry (x, y, width, height, a frame's device) as the drag has always sent them, and content fields (text, file, url, label, color, styleAttributes, and collapsed on a group only) with expect naming each changed field's value as the board last sent it; a moved value answers 409 and changes nothing, and null removes an optional key (never a required one). All the elements, or none when one fails; the file is written once. At most 500.",
 			"parameters":  []interface{}{id, theFile},
 			"requestBody": editBody(object(map[string]interface{}{"nodes": map[string]interface{}{"type": "array", "minItems": 1, "maxItems": 500, "items": object(map[string]interface{}{
 				"id": prop("string"), "x": prop("integer"), "y": prop("integer"), "width": prop("integer"), "height": prop("integer"),
 				"device": map[string]interface{}{"type": "string", "enum": []string{"desktop", "tablet", "phone"}, "description": "A frame's size by name, instead of width and height."},
 				"text":   prop("string"), "file": prop("string"), "url": prop("string"), "label": optionalString, "color": optionalString,
-				"styleAttributes": stylePatch,
-				"expect":          expect,
+				"styleAttributes": stylePatch, "collapsed": collapsedPatch,
+				"expect": nodeExpect,
 			}, "id")}}, "nodes")),
 			"responses": with(errs("400", "404", "409"), "200", ok("What the write did", editResult)),
 		},
@@ -269,12 +276,30 @@ func mergeCanvasOpenAPI(doc map[string]interface{}) {
 			"responses":   with(errs("400", "404", "409"), "200", ok("What the pull did", editResult)),
 		},
 	}
+	paths["/coddy/sessions/{id}/canvas/metadata"] = map[string]interface{}{"patch": map[string]interface{}{
+		"operationId": "coddyCanvasMetadataUpdate", "summary": "Change the presentation start node",
+		"parameters":  []interface{}{id, theFile},
+		"requestBody": editBody(object(map[string]interface{}{"startNode": optionalString, "expect": object(map[string]interface{}{"startNode": optionalString}, "startNode")}, "startNode", "expect")),
+		"responses":   with(errs("400", "404", "409"), "200", ok("What the write did", editResult)),
+	}}
+	paths["/coddy/sessions/{id}/canvas/organize"] = map[string]interface{}{"post": map[string]interface{}{
+		"operationId": "coddyCanvasOrganize", "summary": "Organize canvas nodes or reverse edges",
+		"parameters":  []interface{}{id, theFile},
+		"requestBody": editBody(object(map[string]interface{}{"action": map[string]interface{}{"type": "string", "enum": []string{"group", "swap", "horizontal", "vertical", "reverse"}}, "ids": map[string]interface{}{"type": "array", "items": prop("string")}, "stamp": prop("string")}, "action", "ids", "stamp")),
+		"responses":   with(errs("400", "404", "409"), "200", ok("What the write did", editResult)),
+	}}
+	paths["/coddy/sessions/{id}/canvas/encapsulate"] = map[string]interface{}{"post": map[string]interface{}{
+		"operationId": "coddyCanvasEncapsulate", "summary": "Encapsulate canvas nodes",
+		"parameters":  []interface{}{id, theFile},
+		"requestBody": editBody(object(map[string]interface{}{"ids": map[string]interface{}{"type": "array", "items": prop("string")}, "stamp": prop("string")}, "ids", "stamp")),
+		"responses":   with(errs("400", "404", "409"), "200", ok("What the write did", editResult)),
+	}}
 	paths["/coddy/sessions/{id}/canvas/frames/{frame}/report"] = map[string]interface{}{"post": map[string]interface{}{
 		"operationId": "coddyCanvasFrameReport", "summary": "Report what the browser saw in a frame",
 		"description": "Kept in memory, the newest per frame, at most 20 console lines of at most 1,000 characters; canvas_inspect reads it. stamp names the files the frame was loaded for; closed says the frame was put away.",
 		"parameters":  []interface{}{id, frameParam, theFile},
 		"requestBody": jsonBody(object(map[string]interface{}{
-			"stamp": prop("string"), "loaded": prop("boolean"), "closed": prop("boolean"), "error": prop("string"), "title": prop("string"),
+			"stamp": prop("string"), "loaded": prop("boolean"), "closed": prop("boolean"), "hidden": hidden, "error": prop("string"), "title": prop("string"),
 			"console": map[string]interface{}{"type": "array", "items": object(map[string]interface{}{"level": map[string]interface{}{"type": "string", "enum": []string{"error", "warning"}}, "message": prop("string"), "source": prop("string"), "line": prop("integer"), "column": prop("integer")})},
 		})),
 		"responses": with(errs("400", "404"), "204", map[string]interface{}{"description": "Stored"}),

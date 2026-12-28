@@ -150,6 +150,14 @@ On the [Canvas](../features/canvas.md), board shortcuts leave text fields alone.
 | F | board, where the browser supports full screen | toggle full screen |
 | Space + drag | board, including Draw | pan |
 | Shift+click | board item | add the item to the selection or remove it from the selection |
+| Ctrl+F / Cmd+F | board outside Draw | search nodes and edges |
+| Shift+1 / Shift+2 | board outside Draw | fit the board / fit the selection |
+| Arrow keys | board outside Draw and presentation, nothing selected | pan the board by 32 CSS pixels per keypress |
+| Arrow keys | board outside Draw and presentation, editable nodes selected | move the selection by one board pixel per keypress, whatever the zoom; a group carries every node inside it, and the repeats of a held key are one undoable edit on release |
+| Shift+Arrow keys | board outside Draw and presentation, one node selected | select the nearest visible text card or file in that direction |
+| Arrow keys | read-only board outside Draw and presentation, one node selected | select the nearest visible text card or file in that direction |
+| ArrowRight / ArrowDown / ArrowUp / PageDown; ArrowLeft / PageUp | presentation | next / previous slide |
+| Escape | search, focus or presentation | leave the active view |
 | Shift+F10 / Context Menu | board | open the board or selection menu |
 | Delete / Backspace | board with a selection | remove the selected items |
 | Ctrl+Z / Cmd+Z | board, outside Draw | undo the last available board edit |
@@ -159,7 +167,7 @@ On the [Canvas](../features/canvas.md), board shortcuts leave text fields alone.
 | Enter | editing a single-line label or URL | save the value |
 | Escape | editing a card, label or URL | cancel the edit |
 | V / P / O / R / A / T / E | Draw | select Move, Pen, Ellipse, Rectangle, Arrow, Text or Eraser |
-| Ctrl+Z / Cmd+Z | Draw | undo the last drawing change |
+| Ctrl+Z / Cmd+Z | Draw | undo the last drawing change, or a text edit while typing a label |
 | Escape | Draw | cancel the current gesture or leave Draw; confirm before discarding unsaved changes |
 
 ### Composer and workspace pickers

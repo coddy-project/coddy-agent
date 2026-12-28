@@ -13,6 +13,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
@@ -67,6 +68,11 @@ func newReasoningApp(t *testing.T) *App {
 // backend (the task list read), so swapping it afterwards races with them.
 func newReasoningAppOver(t *testing.T, wrap func(backend) backend) *App {
 	t.Helper()
+	return startReasoningApp(t, wrap, nil)
+}
+
+func startReasoningApp(t *testing.T, wrap func(backend) backend, setup func(*config.Config, *session.Manager)) *App {
+	t.Helper()
 	home := t.TempDir()
 	cfg := &config.Config{
 		Paths: config.Paths{Home: home, CWD: home},
@@ -82,6 +88,9 @@ func newReasoningAppOver(t *testing.T, wrap func(backend) backend) *App {
 	term := &bddTerminal{cols: 100, rows: 35}
 	late := &lateBoundSender{}
 	mgr := session.NewManager(cfg, late, nil, slog.New(slog.DiscardHandler), home, store)
+	if setup != nil {
+		setup(cfg, mgr)
+	}
 	var be backend = mgr
 	if wrap != nil {
 		be = wrap(mgr)
@@ -131,6 +140,25 @@ func waitForReasoning(t *testing.T, a *App, level string) {
 	// Both halves of the condition, so a failure says which one lagged.
 	t.Fatalf("selected reasoning = %q, footer option = %q, want %q for both",
 		got, reasoningOption(t, a).CurrentValue, level)
+}
+
+func TestCodexPickerUsesCatalogOnStartup(t *testing.T) {
+	a := startReasoningApp(t, nil, func(cfg *config.Config, mgr *session.Manager) {
+		cfg.Providers[0] = config.ProviderConfig{Name: "stub", Type: "codex"}
+		cfg.Models[0].Model = "stub/fixture"
+		cfg.Models[0].ReasoningDefault = ""
+		cfg.Agent.Model = cfg.Models[0].Model
+		mgr.SetContextWindowLister(func(context.Context, llm.ProviderInput) ([]llm.ModelEntry, error) {
+			levels := []string{"low", "xhigh", "max", "ultra"}
+			return []llm.ModelEntry{{ID: "fixture", ReasoningLevels: &levels, ReasoningDefault: "xhigh"}}, nil
+		}, nil)
+	})
+	opt := reasoningOption(t, a)
+	if opt.CurrentValue != "xhigh" || len(opt.Options) != 4 || opt.Options[3].Value != "ultra" {
+		t.Fatalf("reasoning option = %+v", opt)
+	}
+	a.setReasoning("ultra")
+	waitForReasoning(t, a, "ultra")
 }
 
 func TestReasoningSelectorPersistsAndRefreshesFooter(t *testing.T) {
@@ -474,6 +502,56 @@ type noLocalSessions struct{ backend }
 
 func (noLocalSessions) SessionByID(string) *session.State { return nil }
 
+func TestRemoteReasoningDoesNotUseLocalModelDefaults(t *testing.T) {
+	a := &App{mgr: noLocalSessions{}, foot: &footer{}, remoteURL: "http://127.0.0.1:1", modelID: "stub/gpt-5"}
+	a.cfgAt.Store(&config.Config{Models: []config.ModelEntry{{Model: a.modelID, ReasoningDefault: "medium"}}})
+	a.refreshFooterModel()
+	if got := a.reasoningLevels(); len(got) != 0 || a.foot.reasoning != "" {
+		t.Fatalf("server offered no levels, got %v and %q from the local model", got, a.foot.reasoning)
+	}
+}
+
+func TestRemoteConsoleReasoningFollowsSnapshot(t *testing.T) {
+	a := newReasoningAppOver(t, func(b backend) backend { return noLocalSessions{b} })
+	version := uint64(1 << 40)
+	update := func(v uint64, model, selected string, levels ...string) {
+		t.Helper()
+		a.applySettingsSnapshot(acp.SessionSettings{
+			SessionID: a.sessionID, Version: v, Model: model,
+			Reasoning: selected, ReasoningChoices: levels,
+		})
+	}
+	update(version, "codex/fixture", "max", "low", "max")
+	update(version-1, "codex/fixture", "low", "low")
+	if got := strings.Join(a.reasoningLevels(), ","); got != "low,max" {
+		t.Fatalf("choices = %q", got)
+	}
+	if a.currentReasoning() != "max" || !strings.Contains(a.foot.modelSegment(), "max") {
+		t.Fatalf("selection = %q, footer = %q", a.currentReasoning(), a.foot.modelSegment())
+	}
+	update(version+1, "codex/fixture", "low") // Older servers omit choices.
+	if a.currentReasoning() != "low" || len(a.reasoningLevels()) != 2 {
+		t.Fatalf("selection without choices = %+v", a.reasoningOption())
+	}
+	update(version+2, "codex/plain", "")
+	if a.reasoningOption() != nil || a.currentReasoning() != "" {
+		t.Fatal("old reasoning option survived a switch to a model without levels")
+	}
+	update(version+3, "codex/fixture", "high", "low", "high")
+	if a.currentReasoning() != "high" || strings.Join(a.reasoningLevels(), ",") != "low,high" {
+		t.Fatalf("restored option = %+v", a.reasoningOption())
+	}
+	update(version+4, "codex/fixture", "")
+	if len(a.reasoningLevels()) != 2 || a.currentReasoning() != "" {
+		t.Errorf("legacy reset discarded the picker: %+v", a.reasoningOption())
+	}
+	update(version+5, "codex/fixture", "low", "low", "high")
+	update(version+6, "codex/other", "max")
+	if a.reasoningOption() != nil || a.currentReasoning() != "max" {
+		t.Errorf("legacy switch kept the old options: %+v", a.reasoningOption())
+	}
+}
+
 // Over --remote the picker reads the toolset option, and the server's
 // settings snapshots keep it current: a preset a reload brings is offered, a
 // pick moves the current value, and the option goes with the last preset.
@@ -491,5 +569,29 @@ func TestRemoteConsoleToolsetFollowsTheServersSnapshot(t *testing.T) {
 	a.applySettingsSnapshot(acp.SessionSettings{SessionID: a.sessionID, Version: 1<<40 + 1, Model: "stub/gpt-5.6-terra"})
 	if a.toolsetOption() != nil {
 		t.Fatal("the toolset option outlived the last preset")
+	}
+}
+
+func TestPersistentReasoningLabelKeepsValue(t *testing.T) {
+	a := newReasoningApp(t)
+	a.reasoningOption().Options = []acp.ConfigOptionValue{{Value: "persistent", Name: "persistent"}}
+	a.openReasoningSelector()
+	choice := a.modal.(*selectorModal).list.SelectedItem()
+	if choice.Value != "persistent" || choice.Label != "∞ Persistent" {
+		t.Fatalf("choice=%+v", choice)
+	}
+	a.foot.SetModel("work/fixture", choice.Value)
+	if got := a.foot.modelSegment(); !strings.Contains(got, "∞ Persistent") {
+		t.Fatalf("footer=%q", got)
+	}
+	a.foot.SetSettings("", []acp.TurnOverride{
+		{Setting: "reasoning", Value: choice.Value, TurnsLeft: 1},
+		{Setting: "toolset", Value: choice.Value, Active: true},
+	})
+	if got := a.foot.overridesText(); got != "next turn: reasoning ∞ Persistent • this turn: toolset persistent" {
+		t.Fatalf("overrides=%q", got)
+	}
+	if a.foot.overrides[0].Value != "persistent" {
+		t.Fatal("formatting the next turn changed its reasoning level")
 	}
 }

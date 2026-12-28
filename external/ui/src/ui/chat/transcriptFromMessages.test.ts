@@ -1079,3 +1079,75 @@ test("an interrupted turn is a system notice and does not open a user turn", () 
   });
   expect(items[3]).toMatchObject({ id: "u_3", content: "two plus two" });
 });
+
+test("a delivered Persistent question survives reload without replaying skipped questions", () => {
+  const messages = history("USTSTA");
+  messages[2].agent_update = "Which test?\n- Unit\n- Integration";
+  messages[3].tool_calls[0].function.name = "request_user_input_async";
+  messages[3].tool_calls[0].function.arguments =
+    '{"questions":[{"title":"Skipped question?"}]}';
+  messages[4].content = "cancelled";
+  const { items } = transcriptItemsFromMessages({
+    messages,
+    window: windowAt(messages, 0),
+    uiLog: undefined,
+    newId,
+    reasoningDurations: new Map(),
+  });
+  const replies = items.filter((it) => it.type === "assistant_message");
+  expect(replies.map((row) => row.content)).toEqual([
+    messages[2].agent_update,
+    messages[5].content,
+  ]);
+  expect(new Set(items.map((item) => item.id)).size).toBe(items.length);
+});
+
+test("reload preserves cancelled tool status from stored tool call rows", () => {
+  const mapped = transcriptItemsFromMessages({
+    messages: [{ role: "tool", tool_call_id: "sleep", content: "cancelled" }],
+    window: { offset: 0, total: 1, turnsBefore: 0, userRowsBefore: 0 },
+    uiLog: undefined,
+    newId,
+    reasoningDurations: new Map(),
+  });
+  applyToolCallRows(mapped.items, mapped.toolIndex, [
+    { toolCallId: "sleep", status: "cancelled" },
+  ]);
+  expect(mapped.items[0]).toMatchObject({
+    type: "tool_call",
+    status: "cancelled",
+  });
+});
+
+test("replays cancellation markers without tool metadata", () => {
+  const messages = [
+    {
+      role: "assistant",
+      tool_calls: [{ id: "paired", function: { name: "clock.sleep" } }],
+    },
+    { role: "tool", tool_call_id: "paired", tool_cancelled: true },
+    { role: "tool", tool_call_id: "orphan", tool_cancelled: true },
+    { role: "tool", tool_call_id: "legacy" },
+  ];
+  const { items } = transcriptItemsFromMessages({
+    messages,
+    window: {
+      offset: 0,
+      total: messages.length,
+      turnsBefore: 0,
+      userRowsBefore: 0,
+    },
+    uiLog: undefined,
+    newId,
+    reasoningDurations: new Map(),
+  });
+  expect(
+    items
+      .filter((item) => item.type === "tool_call")
+      .map((item) => [item.toolCallId, item.status]),
+  ).toEqual([
+    ["paired", "cancelled"],
+    ["orphan", "cancelled"],
+    ["legacy", "completed"],
+  ]);
+});

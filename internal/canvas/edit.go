@@ -32,6 +32,7 @@ type EditResult struct {
 	Added    []string          `json:"added,omitempty"`
 	File     string            `json:"file,omitempty"`
 	Over     []string          `json:"over,omitempty"`
+	Warning  string            `json:"warning,omitempty"`
 }
 
 // Edit applies an entire request under the same lock as frame mutations.
@@ -59,6 +60,8 @@ type documentEdit struct {
 	agent         bool
 	restore       string
 	result        EditResult
+	noUndo        bool
+	afterCommit   func(*Board)
 }
 
 func editDocument(ref Ref, agent bool, fn func(*Board, *Document, *EditResult) error) (EditResult, error) {
@@ -131,15 +134,23 @@ func (e *documentEdit) commit(b *Board, ref Ref) error {
 		return nil
 	}
 	before := e.before
-	if b.removed {
-		// Removing a page revokes its capability. Undo must not bring it back.
+	if !e.noUndo && (b.removed || e.doc.migrated) {
 		original, err := parseDocument(before)
 		if err != nil {
 			return err
 		}
-		for id := range b.read {
-			if e.doc.findNode(id) < 0 {
-				original.removeNode(id)
+		// Removing a page revokes its capability. Undo must not bring it back.
+		if b.removed {
+			for id := range b.read {
+				if e.doc.findNode(id) < 0 {
+					original.removeNode(id)
+				}
+			}
+		}
+		// Migration is permanent even when the edit that triggered it is undone.
+		if e.doc.migrated {
+			if err := original.migrateAdvanced(); err != nil {
+				return err
 			}
 		}
 		before = original.Marshal()
@@ -149,7 +160,7 @@ func (e *documentEdit) commit(b *Board, ref Ref) error {
 	}
 	if e.restore != "" {
 		history.remove(e.restore)
-	} else if !bytes.Equal(before, e.after) {
+	} else if !e.noUndo && !bytes.Equal(before, e.after) {
 		e.result.Undo = rand.Text()
 		history.add(undoEntry{key: scope(ref, b.File), token: e.result.Undo, before: before, stamp: b.stamp, agent: e.agent})
 	}

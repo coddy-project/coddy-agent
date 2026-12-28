@@ -37,6 +37,7 @@ import {
 } from "./chat/promptSuggestion";
 import { useStableHandler } from "./components/useStableHandler";
 import type { QueuedMessage, QueueMode } from "./chat/Composer";
+import { CanvasComposerProvider } from "./chat/CanvasComposer";
 import { normalizeClipboardImageFile } from "./chat/clipboardImageFile";
 import { fileFromDataUrl } from "./chat/dataUrlFile";
 import {
@@ -1714,10 +1715,28 @@ export function App() {
   // A .canvas file is a tab of the Files window: the frame the agent's last
   // show points at, with a counter that asks for it again, and canvasEpoch,
   // which moves whenever a board of the chat may have changed.
-  const [canvasFocus, setCanvasFocus] = useState<CanvasFocus | undefined>();
-  const canvasFocusSeq = useRef(0);
+  const [canvasFocus, setCanvasFocus] = useState<CanvasFocus | undefined>(() =>
+    initialRoute.branch === "session" &&
+    initialRoute.filePath &&
+    initialRoute.fileNode
+      ? { file: initialRoute.filePath, frame: initialRoute.fileNode, seq: 1 }
+      : undefined,
+  );
+  const canvasFocusSeq = useRef(1);
   useEffect(() => {
-    setCanvasFocus(undefined);
+    const route = parseAppHash();
+    setCanvasFocus(
+      route.branch === "session" &&
+        route.filesOpen &&
+        route.filePath &&
+        route.fileNode
+        ? {
+            file: route.filePath,
+            frame: route.fileNode,
+            seq: ++canvasFocusSeq.current,
+          }
+        : undefined,
+    );
   }, [filesWindowKey]);
   useEffect(() => {
     if (!filesOpen) setCanvasFocus(undefined);
@@ -3319,9 +3338,21 @@ export function App() {
     [],
   );
 
-  const filesAddress = useRef({ path: filePath, line: fileLine });
-  if (!hasDrawGuard())
-    filesAddress.current = { path: filePath, line: fileLine };
+  const filesAddress = useRef({
+    path: filePath,
+    line: fileLine,
+    node: initialRoute.branch === "session" ? initialRoute.fileNode || "" : "",
+  });
+  if (!hasDrawGuard()) {
+    const route = parseAppHash();
+    const node =
+      route.branch === "session" &&
+      route.filesOpen &&
+      route.filePath === filePath
+        ? route.fileNode || ""
+        : "";
+    filesAddress.current = { path: filePath, line: fileLine, node };
+  }
 
   const applyLocationHash = useCallback(() => {
     const p = parseAppHash();
@@ -3389,9 +3420,18 @@ export function App() {
             wasOpen),
       );
       if (p.filesOpen) {
-        setCanvasFocus((focus) =>
-          focus?.file === p.filePath ? focus : undefined,
-        );
+        if (p.filePath && p.fileNode) {
+          const nextFocus = {
+            file: p.filePath,
+            frame: p.fileNode,
+            seq: ++canvasFocusSeq.current,
+          };
+          setCanvasFocus(nextFocus);
+        } else {
+          setCanvasFocus((focus) =>
+            focus?.file === p.filePath ? focus : undefined,
+          );
+        }
         setFilesOpen(true);
         setFilePath(p.filePath || "");
         setFileLine(p.fileLine || 1);
@@ -3520,6 +3560,7 @@ export function App() {
             sid,
             filesAddress.current.path,
             filesAddress.current.line,
+            filesAddress.current.node,
           );
       },
     );
@@ -7324,8 +7365,11 @@ export function App() {
           : 0;
       // The level the chip names for a session with none of its own is shown,
       // not chosen: sent, it would pin the session to it (#362).
+      // Workspace setup can publish an empty snapshot for a brand new
+      // session while this send waits. Its start-screen choice still applies.
       const sendReasoning =
-        reasoningSel !== "" && !(sid.trim() && reasoningImpliedRef.current);
+        reasoningSel !== "" &&
+        (isNewChatFirstSend || !reasoningImpliedRef.current);
       // The web UI names itself, so the turn's system prompt says what it
       // draws: Mermaid and SVG fences as pictures, LaTeX as formulas
       // (external/httpserver/webui_prompt.go).
@@ -8553,7 +8597,7 @@ export function App() {
       setFileLine(line || 1);
       if (path) setFileOpenSeq((n) => n + 1);
       setFilesOpen(true);
-      setSessionFilesHash(sid, path || "", line || 1);
+      setSessionFilesHash(sid, path || "", line || 1, canvasFrame || "");
     },
     [sessionId],
   );
@@ -10083,8 +10127,16 @@ export function App() {
             openSeq={fileOpenSeq}
             toolActivity={finishedToolCalls(transcriptItems)}
             onNavigate={(path, line) => {
-              filesAddress.current = { path, line };
-              setSessionFilesHash(sessionId, path, line);
+              const route = parseAppHash();
+              const node =
+                route.branch === "session" &&
+                route.sessionId === sessionId &&
+                route.filesOpen &&
+                route.filePath === path
+                  ? route.fileNode || ""
+                  : "";
+              filesAddress.current = { path, line, node };
+              setSessionFilesHash(sessionId, path, line, node);
             }}
             onClose={finishCloseFiles}
             {...(canvasFocus ? { canvasFocus } : {})}
@@ -10095,7 +10147,7 @@ export function App() {
                 activeComposerSidRef.current.has(sessionId.trim())
               ),
               multimodal: llmModelMultimodal,
-              onSend: (text, giveBack, files = []) => {
+              onSend: (text, giveBack, files = [], mode) => {
                 const sid = sessionId.trim();
                 if (!sid || subagentTranscript) {
                   giveBack();
@@ -10109,7 +10161,7 @@ export function App() {
                 ) {
                   handleQueueMessage(
                     text,
-                    queueMode ?? "after_turn",
+                    mode ?? queueMode ?? "after_turn",
                     files,
                     "canvas",
                     giveBack,
@@ -10542,7 +10594,9 @@ export function App() {
   );
   return (
     <PanelHelpContext.Provider value={localDocs && openDocsAt}>
-      <UpdateProvider>{shell}</UpdateProvider>
+      <UpdateProvider>
+        <CanvasComposerProvider>{shell}</CanvasComposerProvider>
+      </UpdateProvider>
     </PanelHelpContext.Provider>
   );
 }

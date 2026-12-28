@@ -251,8 +251,14 @@ func (s *sketchFeature) send() error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	s.cancel = cancel
+	// This covers the entire turn, including the permission round trips and
+	// the live page's write, show and two edits on a loaded Windows runner.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	s.cancel = func() {
+		cancel()
+		// Disconnecting the stream leaves a web turn waiting for its next reply.
+		s.srv.mgr.HandleSessionCancel(acp.SessionCancelParams{SessionID: s.sid})
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.ts.URL+"/v1/responses", bytes.NewReader(body))
 	if err != nil {
 		return err
@@ -268,7 +274,12 @@ func (s *sketchFeature) post(route string, body any) error {
 	if err != nil {
 		return err
 	}
-	resp, err := s.ts.Client().Post(s.ts.URL+"/coddy/sessions/"+s.sid+"/"+route, "application/json", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(s.stream.Request.Context(), http.MethodPost, s.ts.URL+"/coddy/sessions/"+s.sid+"/"+route, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.ts.Client().Do(req)
 	if err != nil {
 		return err
 	}
@@ -338,6 +349,9 @@ func (s *sketchFeature) answerExpect(choice, want string) error {
 		return err
 	}
 	if !asked || !done || (s.script.marked && !approved) {
+		if cause := s.stream.Request.Context().Err(); cause != nil {
+			return fmt.Errorf("sketch turn (asked=%v approved=%v): %w", asked, approved, cause)
+		}
 		return fmt.Errorf("incomplete interaction (asked=%v approved=%v): %.4500s", asked, approved, trace.String())
 	}
 	s.after, err = canvas.Load(s.ref)

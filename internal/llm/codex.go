@@ -45,6 +45,7 @@ type codexProvider struct {
 	httpClient      *http.Client
 	model           string
 	reasoningEffort string
+	ultraEffort     string
 	capabilities    responsesCapabilities
 	serviceTier     *string
 	sessionID       string
@@ -334,14 +335,15 @@ func (p *codexProvider) decodeReasoningCarrier(signature, scope string) ([]json.
 	return carrier.Items, ""
 }
 
-// codexReasoningEffort maps a coddy reasoning level onto a level the Codex
-// backend accepts. Its models advertise none/low/medium/high/xhigh and reject
-// the OpenAI "minimal" tier, which coddy offers for every gpt-5 model id, and
-// the "off" pseudo level, which the backend spells none.
+// codexReasoningEffort maps legacy values to the spelling the backend
+// accepts. Native effort names pass through unchanged.
 func codexReasoningEffort(level string) string {
 	// "off" turns thinking off; the backend's lowest tier is the closest it has.
 	if l := strings.ToLower(strings.TrimSpace(level)); l == "minimal" || l == reasoningOff {
 		return "none"
+	}
+	if level == config.ReasoningPersistent {
+		return "disabled"
 	}
 	return level
 }
@@ -412,23 +414,27 @@ func codexStopReason(toolCalls []ToolCall) string {
 }
 
 func (p *codexProvider) buildRequest(ctx context.Context, messages []Message, tools []ToolDefinition, scope string) (responses.ResponseNewParams, responsesReplayRequest) {
-	// The Codex backend serves gpt-5* ids yet accepts only none/low/medium/
-	// high/xhigh, so "minimal" (which coddy offers for every gpt-5 model) and
-	// the "off" pseudo level both become its lowest tier, "none".
+	effort, prefix := p.requestEffort(tools)
 	opts := p.capabilities.options(scope)
+	opts.instructionPrefix = prefix
 	if ctx.Value(responsesProjectionEstimateKey{}) == nil {
 		opts.replayDiagnostic = codexReplayAttemptFrom(ctx)
 	}
 	opts.leadingDeveloper = strings.TrimRight(p.baseURL, "/") == codexDefaultBaseURL
+	opts.codex = true
+	opts.persistent = p.reasoningEffort == config.ReasoningPersistent
 	opts.configure = func(params *responses.ResponseNewParams) {
 		if p.serviceTier != nil {
 			params.SetExtraFields(map[string]any{"service_tier": *p.serviceTier})
+		}
+		if opts.persistent {
+			configureCodexPersistent(params)
 		}
 		if ImageGenerationEnabled(ctx) {
 			addResponsesImageTool(params)
 		}
 	}
-	return buildResponsesRequest(p.model, codexReasoningEffort(p.reasoningEffort), func(signature string) []json.RawMessage {
+	return buildResponsesRequest(p.model, effort, func(signature string) []json.RawMessage {
 		items, rejection := p.decodeReasoningCarrier(signature, scope)
 		opts.replayDiagnostic.reject(rejection)
 		return items

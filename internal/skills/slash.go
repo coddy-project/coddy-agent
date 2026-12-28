@@ -274,6 +274,33 @@ func FilterSummariesByPrefix(sums []SkillSummary, prefix string) []SkillSummary 
 	return out
 }
 
+// SearchSlashCommands ranks names in a skill, built-in or console catalog.
+// Each group keeps its catalog order. An empty query returns the original rows.
+func SearchSlashCommands[T any](rows []T, query string, name func(T) string) []T {
+	q := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(query), "/"))
+	if q == "" {
+		return rows
+	}
+	exact := []T{}
+	var prefixes, others []T
+	for _, row := range rows {
+		n := strings.ToLower(name(row))
+		switch strings.Index(n, q) {
+		case -1:
+			continue
+		case 0:
+			if len(n) == len(q) {
+				exact = append(exact, row)
+			} else {
+				prefixes = append(prefixes, row)
+			}
+		default:
+			others = append(others, row)
+		}
+	}
+	return append(append(exact, prefixes...), others...)
+}
+
 // PaginateSkillSummaries returns a slice for the 1-based page index and whether more pages exist.
 func PaginateSkillSummaries(sums []SkillSummary, page, pageSize int) (items []SkillSummary, total int, hasMore bool) {
 	total = len(sums)
@@ -283,13 +310,11 @@ func PaginateSkillSummaries(sums []SkillSummary, page, pageSize int) (items []Sk
 	if pageSize < 1 {
 		pageSize = 1
 	}
-	start := (page - 1) * pageSize
-	if start >= total {
+	// Bound the client-supplied page before multiplying to avoid integer overflow.
+	if total == 0 || page-1 > (total-1)/pageSize {
 		return []SkillSummary{}, total, false
 	}
-	end := start + pageSize
-	if end > total {
-		end = total
-	}
+	start := (page - 1) * pageSize
+	end := start + min(pageSize, total-start)
 	return sums[start:end], total, end < total
 }

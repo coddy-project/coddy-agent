@@ -679,6 +679,11 @@
   padding-inline: var(--coddy-chat-scrollbar-gutter);
 }
 
+/* Keep the expanded controls above the sticky title's prompt history rail. */
+.chat-bottom:has(:where(.chat-expand-composer.is-expanded)) {
+  z-index: 5;
+}
+
 /* Full-width vignette above the docked composer (no side gaps vs narrow card stripe) */
 .chat-bottom:has(.composer-wrap-docked)::before {
   position: absolute;

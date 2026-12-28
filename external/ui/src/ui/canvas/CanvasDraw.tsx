@@ -15,7 +15,8 @@ import {
   type MarkupShape,
   type Pt,
 } from "../markup/markupModel";
-import { MarkupToolIcon } from "../markup/markupIcons";
+import { MarkupToolIcon, UndoIcon } from "../markup/markupIcons";
+import { letter } from "./CanvasNavigation";
 import {
   canvasWrite,
   type CanvasBoard,
@@ -149,7 +150,7 @@ export function CanvasDraw({
   onAsk,
   readOnly,
 }: Props) {
-  const { t, tp } = useT();
+  const { t } = useT();
   const cam = useSyncExternalStore(
     (cb) => camera.subscribe(cb),
     () => camera.get(),
@@ -660,6 +661,8 @@ export function CanvasDraw({
     const key = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (
+        e.defaultPrevented ||
+        e.isComposing ||
         el?.isContentEditable ||
         /^(INPUT|TEXTAREA|SELECT)$/.test(el?.tagName)
       )
@@ -678,7 +681,12 @@ export function CanvasDraw({
         return;
       }
       if (!canEdit()) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        letter(e, "z")
+      ) {
         e.preventDefault();
         e.stopImmediatePropagation();
         undo();
@@ -932,10 +940,14 @@ export function CanvasDraw({
           )}
           <button
             type="button"
+            data-testid="canvas-draw-undo"
+            aria-label={t("canvas.draw.undo")}
+            aria-keyshortcuts="Control+Z Meta+Z"
+            title={`${t("canvas.draw.undo")} (Ctrl+Z / ⌘Z)`}
             disabled={editDisabled || !history.length}
             onClick={undo}
           >
-            {t("canvas.draw.undo")}
+            <UndoIcon />
           </button>
           <button
             type="button"
@@ -971,14 +983,8 @@ export function CanvasDraw({
       <ConfirmDialog
         container={document.fullscreenElement}
         open={asking}
-        title={tp(
-          "canvas.draw.discard",
-          history.length + (textDraft?.value ? 1 : 0),
-        )}
-        ariaLabel={tp(
-          "canvas.draw.discard",
-          history.length + (textDraft?.value ? 1 : 0),
-        )}
+        title={t("canvas.draw.exitQuestion")}
+        ariaLabel={t("canvas.draw.exitQuestion")}
         cancelLabel={t("canvas.draw.keep")}
         confirmLabel={t("canvas.draw.discardAction")}
         variant="danger"

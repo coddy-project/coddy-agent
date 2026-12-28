@@ -240,7 +240,11 @@ func (f *footer) overridesText() string {
 		case !o.Active:
 			scope = "next " + itoa(o.TurnsLeft) + " turns"
 		}
-		parts = append(parts, scope+": "+label+" "+tui.SanitizeText(o.Value))
+		value := o.Value
+		if o.Setting == "reasoning" {
+			value = config.ReasoningLabel(value)
+		}
+		parts = append(parts, scope+": "+label+" "+tui.SanitizeText(value))
 	}
 	return strings.Join(parts, " • ")
 }
@@ -332,7 +336,7 @@ func (f *footer) modelSegment() string {
 		right = "(" + tui.SanitizeText(f.provider) + ") " + right
 	}
 	if f.reasoning != "" {
-		right += " • " + tui.SanitizeText(f.reasoning)
+		right += " • " + tui.SanitizeText(config.ReasoningLabel(f.reasoning))
 	}
 	if f.serviceTier != "" {
 		right += " • " + tui.SanitizeText(f.serviceTier)

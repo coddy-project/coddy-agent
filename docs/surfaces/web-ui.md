@@ -653,7 +653,7 @@ Session title
 
 *The reasoning level dropdown in the composer, levels fetched from the provider*
 
-- A **Reasoning** selector appears in the composer next to **Model** **only** when the active model exposes **`reasoning_levels`** from **`GET /v1/models`** (reasoning models such as gpt-5 / o-series / Claude thinking models). Levels are derived from **`models[].reasoning_levels`** (auto-detected from the model id when unset) and propagated through **`ModelInfo.reasoningLevels`** → **`llmReasoningLevels`** in **`App.tsx`** → **`Composer`**.
+- A **Reasoning** selector appears in the composer next to **Model** **only** when the active model exposes **`reasoning_levels`** from **`GET /v1/models`** (reasoning models such as gpt-5 / o-series / Claude thinking models). Levels are derived from **`models[].reasoning_levels`** (Codex uses the account catalog before model-id detection when unset) and propagated through **`ModelInfo.reasoningLevels`** → **`llmReasoningLevels`** in **`App.tsx`** → **`Composer`**.
 - **New chat** defaults the level from cookie **`coddy_llm_reasoning`**, then the model's **`reasoning_default`**, then **`medium`** (or the first offered level). **Opening a session** restores it from the snapshot's **`settings.reasoning`**, never from the cookie; a session running with thinking off shows **Off** when its logical model enabled **`allow_reasoning_off: true`**, and a session with no level of its own on a model with no **`reasoning_default`** shows **`medium`** or the first level, on entering and after every later snapshot, without sending it until a level is picked. The menu offers **Off** for a session whose snapshot names it. Switching to a model that does not offer the current level clamps it to a valid one (see **`pickReasoningLevel`** in **`chat/reasoningSelection.ts`**).
 - Changing the level writes the cookie and **`PATCH`** **`selectedReasoning`** on the active session; ReAct turns also send **`metadata.reasoning`** on **`POST /v1/responses`** so a brand-new session applies it on the first turn.
 
@@ -687,8 +687,9 @@ Session title
 Functional checklist for **Settings -> Logical models -> Reasoning levels**
 (**`ReasoningLevelsField.tsx`**, **`useReasoningLevels.ts`**):
 
-- The field owns the three states of **`models[].reasoning_levels`** and names the current one in a status line: **key absent** (auto-detected from the model id), **`[]`** (the composer **Reasoning** selector is hidden for this model), and a **non-empty list** (exactly these levels are offered). The generic array editor cannot express the first state, so a model added through Settings could otherwise never go back to auto-detection.
+- The field owns the three states of **`models[].reasoning_levels`** and names the current one in a status line: **key absent** (automatic detection), **`[]`** (the composer **Reasoning** selector is hidden for this model), and a **non-empty list** (exactly these levels are offered). The generic array editor cannot express the first state, so a model added through Settings could otherwise never go back to auto-detection.
 - **Fetch reasoning levels** calls **`GET /coddy/config/reasoning-levels?model=<id>&provider_type=<type>`** with the id currently in the form - the entry does not have to be saved yet - and fills the list with what the gateway detects, under the same Codex remap the composer applies (**`minimal`** becomes **`none`**). **`provider_type`** is the type of the provider row the id points at, taken from the settings document being edited rather than from the saved config, so a provider that is not saved yet or whose type was just changed resolves the way it will after **Save**. The button is disabled until a model id is present. An **`acp`** provider is asked instead of guessed from the id: the levels are the values of the agent's **`thought_level`** option for the model it is currently on. The fetch does not select another of its models, so the agent's saved parameters stay as they are, and a different model is reported as nothing detected. A provider not saved yet cannot be asked because the request does not carry its agent command, so the field gets an inline error rather than levels guessed from the id.
+- For Codex, each row suggests the levels returned by **Fetch reasoning levels**. You can remove a level and pick it again or type a value by hand. Changing the model ID or provider type clears the suggestions from that request.
 - A model id with **no** reasoning family leaves the field untouched and says so. Writing **`[]`** there would read as the explicit opt-out and hide the selector, which is the opposite of what the button was asked for. A failed request reports the error inline and also leaves the field alone.
 - The status line describes the list the operator is looking at before it repeats fetch feedback: once a level is present (fetched or added by hand) it reads as the override, and the "nothing detected" / error messages only apply while the key is still absent. Retyping the model id, or editing the list by hand (add, change, remove a level), clears that feedback and abandons any answer still in flight; an answer that arrives after the id changed, after a manual edit, or after the row was deleted from the list, is dropped rather than written over the operator's newer choice, and an answer that does land is written through the field's newest `onChange`, so a sibling field edited while the request was pending (for example the **Stream responses** switch) keeps its new value (**`useReasoningLevels`** tickets every request, so one that answers after the field moved on resolves to **`null`**).
 - **Use auto-detected** appears whenever the key is present and removes it, so the next save omits **`reasoning_levels`** and detection resumes. Removing the last level by hand is the way to reach the **`[]`** opt-out on purpose.
@@ -1215,6 +1216,12 @@ Wire and draft
 - **`textarea#composer`** holds **plain text** only. Invoked skills appear as **`/<name>`** tokens (space after picker selection). The UI **must not** persist **`[/<name>](coddy-skill:<name>)`** in the draft.
 - First user turn on **`POST /v1/responses`** carries the same plain slash tokens as the composer value (no client-side markdown injection for skills in the request body).
 
+Type any part of a name after `/`. The composer sends it as `q` to `GET /coddy/slash-commands` and searches built-in commands locally. In **Skills** and **Commands** separately, exact matches come first, then names starting with the query, then other matches. Case does not matter.
+
+![Skills matching /init](../assets/web-ui/slash-search-init-dark-1280.png)
+
+*`/init` and `/init-db` come before `/app-init`.*
+
 Picker and segmentation
 
 - **ArrowUp** and **ArrowDown** move through skills and commands. The list scrolls to keep the highlighted row in view, even when the pointer rests over another row. Focus stays in the composer.
@@ -1719,19 +1726,21 @@ The slash menu in an existing chat offers `/canvas`. Send it on its own to open 
 
 A `.canvas` file of the workspace opens in the Files window as a board, in its own
 tab: live frames, each a page of the workspace running in a sandbox, the file's cards,
-groups and edges, and a prompt bar under the board, with the permission and question
-cards of the turn above the bar. The Files window opens on it by itself when the agent
+groups and edges, and a compact **Message Coddy** control that opens the chat composer
+over the board. For a non-empty draft without marked elements, the button reads **Continue writing**.
+Permission and question cards appear above the button when the composer
+is minimized and above the composer when it is open. The Files window opens on it by itself when the agent
 puts a page on a canvas (never on a phone), from the canvas_show card of the transcript
 and from **Open on canvas** in the window's **More** menu for an HTML file; its address
 is the window's, `#/s/<id>/files?path=<file>.canvas`. The board's top left switches
-**Interact** and **Comment**, its top right holds the zoom controls, the same as the
+**Interact** and **Comment**, plus **Draw** when the board is editable; its top right holds the zoom controls, the same as the
 picture viewer's and the swarm map's (minus, the level, plus; the wheel zooms at the
 pointer), and **Preview** in **More** shows the file's JSON instead. While a board
 shows, the window is opaque and the chat it covers drops its glass: a blur over or
 under a moving board is drawn again on every frame. The guide is
 [Canvas](../features/canvas.md).
 
-![A .canvas file in the Files window in the light theme: two frames of one page, the prompt bar under the board](../assets/canvas/canvas-board-light-1280.png)
+![A .canvas file in the Files window in the light theme: two frames of one page, the board controls](../assets/canvas/canvas-board-light-1280.png)
 
 *A .canvas file in the Files window, in the light theme.*
 
@@ -2813,9 +2822,9 @@ The canvas is checked against the real binary by
 workspace on a canvas, edits its script and reads the browser's report, a node that
 asks for a bearer token sits behind a relay with its own client token, and the browser
 reaches the node through the relay's mount only. It checks that the Files window opens
-by itself on the `.canvas` file the page went on, with the prompt bar under the board,
+by itself on the `.canvas` file the page went on, with the **Message Coddy** button at the bottom of the board,
 that the page's module script runs in an opaque origin with the parent and the API out
-of reach, that a pick in Comment mode becomes the prompt of the chat, that the page's
+of reach, that a pick in Comment mode enters the draft and expands into the chat prompt on send, that the page's
 console error reaches `canvas_inspect`, that an edit reloads only the frame whose files
 moved, that the wheel zooms the board without drawing anything on it again and with
 the window's blur off, in about one frame of the screen, that a page which navigated
@@ -2979,6 +2988,14 @@ Other provider types hide the selector.
 ![Anthropic-compatible provider User-Agent selector](../assets/web-ui/provider-user-agent-anthropic-dark-1280.png)
 
 *The Anthropic-compatible provider offers its own SDK identity by default.*
+
+## Anthropic prompt cache
+
+In **LLM providers**, open an Anthropic provider and expand **Advanced settings**. **Prompt cache TTL** defaults to **5 minutes**. Choose **1 hour** to reuse the same prefix across longer pauses. A one-hour write costs more than a five-minute write. See [Estimated cost and export](../features/statistics.md#estimated-cost-and-export).
+
+![Prompt cache TTL in the Anthropic provider settings](../assets/web-ui/anthropic-cache-hour-dark-1280.png)
+
+*The provider requests a one-hour cache entry for both the system prompt and the conversation prefix.*
 
 ## Service tier
 

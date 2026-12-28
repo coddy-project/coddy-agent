@@ -70,6 +70,10 @@ export function stableInterruptedTurnItemId(messageIndex: number): string {
   return `stop_m${messageIndex}`;
 }
 
+export function isInterruptedTurnItemId(id: string): boolean {
+  return /^stop_m\d+$/.test(id);
+}
+
 /** Stable id for a compaction summary row: its message's index in the history. */
 export function stableCompactionItemId(messageIndex: number): string {
   return `cmp_m${messageIndex}`;

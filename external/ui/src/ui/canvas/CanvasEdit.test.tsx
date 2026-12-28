@@ -8,6 +8,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { CanvasBoard, resetCanvasDraftsForTests } from "./CanvasBoard";
+import {
+  canvasField,
+  canvasSend,
+  openCanvasComposer,
+  renderCanvasWithComposer,
+  typeInCanvasComposer,
+} from "./canvasComposerHarness";
 import type { CanvasBoard as Board, CanvasItem } from "./api";
 import * as sketches from "./sketch";
 
@@ -766,20 +773,32 @@ test("a restored sketch chip cannot send its text alone before the board loads",
     height: 40,
   });
   const onSend = vi.fn();
-  const v = render(<CanvasBoard {...props} onSend={onSend} />);
+  // The mounted composer asks the command catalog: it gets a real answer,
+  // not the catch-all board.
+  const orig = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    String(url).includes("/coddy/commands")
+      ? Promise.resolve(Response.json({ items: [] }))
+      : orig(url, init),
+  );
+  const v = renderCanvasWithComposer({ ...props, onSend });
   await waitFor(() => expect(node("s")).not.toBeNull());
   fireEvent.contextMenu(node("s"));
+  // Ask Coddy opens the composer itself, with the sketch chip.
   fireEvent.click(screen.getByText("Ask Coddy"));
-  fireEvent.change(screen.getByTestId("canvas-bar-field"), {
-    target: { value: "tidy" },
-  });
+  await waitFor(() =>
+    expect(screen.getByTestId("canvas-bar")).toContainElement(canvasField()),
+  );
+  typeInCanvasComposer("tidy");
   v.unmount();
   vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}));
-  render(<CanvasBoard {...props} onSend={onSend} />);
-  fireEvent.click(screen.getByTestId("canvas-send"));
+  renderCanvasWithComposer({ ...props, onSend });
+  // The board reads forever; the draft's composer is opened again by hand.
+  await openCanvasComposer();
+  fireEvent.click(canvasSend());
   expect(onSend).not.toHaveBeenCalled();
   expect(screen.getByTestId("canvas-sketch-remove")).toBeTruthy();
-  expect(screen.getByTestId("canvas-bar-field")).toHaveValue("tidy");
+  expect(canvasField()).toHaveValue("tidy");
 });
 test("lost implicit capture on a card retires the press before the drag starts", async () => {
   await mount();

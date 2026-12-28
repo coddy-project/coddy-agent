@@ -1,7 +1,9 @@
 package skills_test
 
 import (
+	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,6 +81,23 @@ func TestFilterSummariesByPrefix(t *testing.T) {
 	}
 }
 
+func TestFilterSummariesBySubstring(t *testing.T) {
+	rows := []skills.SkillSummary{{Name: "rpa-init"}, {Name: "init-z"}, {Name: "Init"}, {Name: "app-init"}, {Name: "init-a"}, {Name: "other", Description: "Initialize"}}
+	name := func(row skills.SkillSummary) string { return row.Name }
+	want := []skills.SkillSummary{rows[2], rows[1], rows[4], rows[0], rows[3]}
+	for _, q := range []string{"init", "INIT", " /Init "} {
+		if got := skills.SearchSlashCommands(rows, q, name); !slices.Equal(got, want) {
+			t.Errorf("%q: %v", q, got)
+		}
+	}
+	if got := skills.SearchSlashCommands(rows, " / ", name); !slices.Equal(got, rows) {
+		t.Errorf("empty search: %v", got)
+	}
+	if got := skills.SearchSlashCommands(rows, "//init", name); len(got) != 0 {
+		t.Errorf("ignored more than one slash: %v", got)
+	}
+}
+
 func TestPaginateSkillSummaries(t *testing.T) {
 	sums := []skills.SkillSummary{{Name: "a"}, {Name: "b"}, {Name: "c"}}
 	p1, total, more := skills.PaginateSkillSummaries(sums, 1, 2)
@@ -88,6 +107,13 @@ func TestPaginateSkillSummaries(t *testing.T) {
 	p2, total2, more2 := skills.PaginateSkillSummaries(sums, 2, 2)
 	if total2 != 3 || more2 || len(p2) != 1 || p2[0].Name != "c" {
 		t.Fatalf("page2: %#v", p2)
+	}
+}
+
+func TestPaginateSkillSummariesHugePage(t *testing.T) {
+	rows, total, more := skills.PaginateSkillSummaries([]skills.SkillSummary{{Name: "init"}}, math.MaxInt, 2)
+	if len(rows) != 0 || total != 1 || more {
+		t.Fatalf("got %v total=%d more=%v", rows, total, more)
 	}
 }
 

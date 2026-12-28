@@ -122,6 +122,12 @@ const rootSchema: JsonSchema = {
             enum: ["", "openai", "anthropic", "coddy"],
             default: "",
           },
+          cache_ttl: {
+            type: "string",
+            title: "Prompt cache TTL",
+            enum: ["", "5m", "1h"],
+            default: "",
+          },
           api_key: { type: "string", title: "API key" },
           api_key_command: { type: "string", title: "API key command" },
           proxy: { type: "string", title: "Proxy URL" },
@@ -134,6 +140,7 @@ const rootSchema: JsonSchema = {
           "acp",
           "api_base",
           "user_agent",
+          "cache_ttl",
           "api_key",
           "api_key_command",
           "proxy",
@@ -3384,6 +3391,86 @@ test("managed providers hide the compatible identity selector", () => {
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   fireEvent.click(screen.getByRole("button", { name: "Advanced settings" }));
   expect(screen.queryByLabelText("User-Agent")).toBeNull();
+});
+
+test("Anthropic prompt cache TTL can be set or reset in Advanced settings", () => {
+  let doc: Record<string, unknown> = {};
+  render(
+    <Harness
+      provider={{ name: "test", type: "anthropic" }}
+      onDoc={(next) => (doc = next)}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  openAdvanced();
+  const field = within(screen.getByTestId("settings-group-advanced")).getByRole(
+    "combobox",
+    { name: "Prompt cache TTL" },
+  );
+  expect(field).toHaveValue("");
+  expect(
+    within(field)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["5 minutes (default)", "1 hour"]);
+  for (const value of ["1h", ""]) {
+    fireEvent.change(field, { target: { value } });
+    expect(doc.providers).toEqual([
+      { name: "test", type: "anthropic", cache_ttl: value },
+    ]);
+  }
+});
+
+test("an explicit Anthropic 5m TTL displays the default without changing the saved value", () => {
+  let doc: Record<string, unknown> = {};
+  render(
+    <Harness
+      provider={{ name: "test", type: "anthropic", cache_ttl: "5m" }}
+      onDoc={(next) => (doc = next)}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  openAdvanced();
+  expect(screen.getByLabelText("Prompt cache TTL")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("API base URL"), {
+    target: { value: "https://example.com" },
+  });
+  expect(doc.providers).toEqual([
+    {
+      name: "test",
+      type: "anthropic",
+      cache_ttl: "5m",
+      api_base: "https://example.com",
+    },
+  ]);
+});
+
+test.each(["openai", "neuraldeep"])(
+  "%s providers cannot edit prompt cache TTL",
+  (type) => {
+    render(<Harness provider={{ name: "test", type }} />);
+    fireEvent.click(screen.getByTestId("settings-master-item-0"));
+    openAdvanced();
+    expect(screen.queryByLabelText("Prompt cache TTL")).toBeNull();
+  },
+);
+
+test("switching provider types drops the configured prompt cache TTL", () => {
+  let doc: Record<string, unknown> = {};
+  render(
+    <Harness
+      provider={{ name: "test", type: "anthropic", cache_ttl: "1h" }}
+      onDoc={(next) => (doc = next)}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  openAdvanced();
+  const type = screen.getByLabelText("Provider type");
+  fireEvent.change(type, { target: { value: "openai" } });
+  expect(doc.providers).toEqual([{ name: "test", type: "openai" }]);
+  expect(screen.queryByLabelText("Prompt cache TTL")).toBeNull();
+  fireEvent.change(type, { target: { value: "anthropic" } });
+  expect(screen.getByLabelText("Prompt cache TTL")).toHaveValue("");
 });
 
 test("a Kimi catalog selection stores its metadata in the settings document", async () => {

@@ -104,7 +104,7 @@ func applyPrice(e *Event, prices, listed map[string]Price, usdToRub float64) {
 		p, ok = listed[e.Provider+"/"+e.Model]
 	}
 	if !ok {
-		catalog, found := models.LookupPrice(e.Model)
+		catalog, found := models.LookupPriceForInput(e.Model, *e.Input)
 		if !found {
 			return
 		}
@@ -114,7 +114,13 @@ func applyPrice(e *Event, prices, listed map[string]Price, usdToRub float64) {
 	if e.Cached != nil {
 		cached = min(*e.Cached, *e.Input)
 	}
-	v := (float64(*e.Input-cached)*p.Input + float64(cached)*p.CachedRate() + float64(*e.Output)*p.Output) / 1e6
+	// Writes already count as input. Add only the premium and never charge
+	// it on cache reads, even if a gateway reports inconsistent counters.
+	uncached := max(0, *e.Input-cached)
+	five := min(max(0, e.CacheWrites.FiveMinutes), uncached)
+	hour := min(max(0, e.CacheWrites.OneHour), uncached-five)
+	inputCost := (float64(uncached) + 0.25*float64(five) + float64(hour)) * p.Input
+	v := (inputCost + float64(cached)*p.CachedRate() + float64(*e.Output)*p.Output) / 1e6
 	if p.Currency == CurrencyRUB {
 		if usdToRub <= 0 {
 			usdToRub = DefaultUSDToRubRate

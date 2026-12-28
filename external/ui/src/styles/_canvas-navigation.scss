@@ -1,0 +1,113 @@
+.canvas-frame-layer,
+.canvas-frame-rank {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.canvas-frame-rank:has(.is-menu-open) {
+  z-index: var(--canvas-menu-rank) !important;
+}
+.canvas-frame-rank :is(.canvas-frame, .canvas-frame-bar) {
+  border-color: var(--canvas-frame-color, var(--coddy-glass-panel-border));
+}
+.canvas-dim {
+  opacity: 0.22;
+}
+.canvas-mode[hidden] {
+  display: none;
+}
+.canvas-edit-tools .canvas-mode-btn svg {
+  vertical-align: middle;
+}
+.canvas-board .canvas-find {
+  top: 52px;
+  right: 10px;
+  width: 340px;
+  max-height: calc(100% - 65px);
+  padding: 8px;
+}
+.canvas-find > div {
+  display: flex;
+  position: sticky;
+  top: 0;
+  background: inherit;
+}
+.canvas-find input {
+  min-width: 0;
+  font: inherit;
+  font-size: 16px;
+}
+.canvas-edit-menu label {
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+}
+.canvas-edit-menu select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--coddy-glass-panel-border);
+  padding: 5px;
+  border-radius: 6px;
+}
+.canvas-presentation {
+  position: absolute;
+  z-index: 7;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--coddy-glass-panel-border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  cursor: default;
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  button {
+    padding: 7px;
+    border-radius: 6px;
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+  button:hover,
+  button:focus-visible {
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+  }
+  button:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+}
+@container (max-width:520px) {
+  .canvas-board .canvas-find {
+    top: 85px;
+    max-height: calc(100% - 92px);
+  }
+  .canvas-board .canvas-edit-tools .canvas-mode-btn {
+    width: 26px;
+  }
+  .canvas-presentation {
+    width: max-content;
+    box-sizing: border-box;
+    flex-wrap: wrap;
+    justify-content: center;
+    span {
+      order: -1;
+      flex-basis: 100%;
+      text-align: center;
+    }
+  }
+}

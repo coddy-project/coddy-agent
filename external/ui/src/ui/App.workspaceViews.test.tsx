@@ -230,6 +230,23 @@ const boardHash = `#/s/${SID}/files?path=flow.canvas`;
 const chatHash = `#/s/${SID}`;
 const editsHash = `${chatHash}/changes`;
 
+test("cancelled Draw navigation restores the node address", async () => {
+  const nodeHash = `${boardHash}&node=card-1`;
+  mountAt(nodeHash);
+  await screen.findByTestId("canvas-view");
+  const unregister = registerDrawGuard(
+    async () => false,
+    () => true,
+  );
+  try {
+    history.replaceState(null, "", chatHash);
+    fireEvent(window, new Event("hashchange"));
+    await waitFor(() => expect(window.location.hash).toBe(nodeHash));
+  } finally {
+    unregister();
+  }
+});
+
 test.each([
   ["header", chatHash],
   ["backdrop", chatHash],

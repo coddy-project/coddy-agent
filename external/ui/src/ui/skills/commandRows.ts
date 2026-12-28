@@ -9,16 +9,22 @@ export type CommandRow = {
   kind?: string;
 };
 
-// filterCommandRows returns the built-in command rows whose name starts with the
-// given prefix (case-insensitive). A leading "/" in the prefix is ignored and an
-// empty prefix returns every row.
+// Match the server's SearchSlashCommands ordering within the Commands group.
 export function filterCommandRows(
   rows: CommandRow[],
-  prefix: string,
+  query: string,
 ): CommandRow[] {
-  const p = prefix.trim().replace(/^\//, "").toLowerCase();
-  if (!p) {
-    return rows;
+  const q = query.trim().replace(/^\//, "").toLowerCase();
+  if (!q) return rows;
+
+  const exact: CommandRow[] = [];
+  const prefixes: CommandRow[] = [];
+  const others: CommandRow[] = [];
+  for (const row of rows) {
+    const name = row.name.toLowerCase();
+    if (name === q) exact.push(row);
+    else if (name.startsWith(q)) prefixes.push(row);
+    else if (name.includes(q)) others.push(row);
   }
-  return rows.filter((r) => r.name.toLowerCase().startsWith(p));
+  return [...exact, ...prefixes, ...others];
 }

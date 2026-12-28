@@ -11,6 +11,14 @@ import { CanvasBoard, resetCanvasDraftsForTests } from "./CanvasBoard";
 import { resetCanvasNodeCachesForTests } from "./CanvasNodes";
 import { FRAME_SANDBOX, LEFT_CANVAS_MS } from "./CanvasFrame";
 import { BRIDGE_PROTOCOL } from "./bridgeProtocol";
+import {
+  canvasField,
+  canvasSend,
+  openCanvasComposer,
+  renderCanvasWithComposer,
+  typeInCanvasComposer,
+  type CanvasComposerProps,
+} from "./canvasComposerHarness";
 import type { CanvasBoard as Board, CanvasFrame } from "./api";
 
 /**
@@ -164,6 +172,33 @@ async function renderBoard(over: Partial<Props> = {}) {
   return { props: p, view };
 }
 
+/** The board beside the conversation's one composer under the provider, as
+ *  the Files window mounts them; waits for the first read like renderBoard.
+ *  The composer props may be given, or built from the board's props when the
+ *  chat's callbacks (onStop) are shared between the two. */
+async function renderBoardWithComposer(
+  over: Partial<Props> = {},
+  composer: CanvasComposerProps | ((p: Props) => CanvasComposerProps) = {},
+) {
+  const p = props(over);
+  const view = renderCanvasWithComposer(
+    p,
+    typeof composer === "function" ? composer(p) : composer,
+  );
+  await waitFor(() =>
+    expect(
+      fetches.some((f) => /\/canvas\?file=/.test(f.url) && !f.init?.method),
+    ).toBe(true),
+  );
+  // The answer lands on its own time: a loaded runner takes more than one
+  // tick, and a test that reads the board before it sees an empty one.
+  await waitFor(() =>
+    expect(screen.getByTestId("canvas-view").dataset.board).not.toBe("reading"),
+  );
+  await act(async () => {});
+  return { props: p, view };
+}
+
 /** Moves the epoch, as a canvas_changed does, and waits for the read. */
 async function reread(view: ReturnType<typeof render>, p: Props) {
   p.epoch += 1;
@@ -297,7 +332,7 @@ function pick() {
 }
 
 test("a pick in Comment mode becomes a chip and, sent, the prompt of the chat", async () => {
-  const { props: p } = await renderBoard();
+  const { props: p } = await renderBoardWithComposer();
   fireEvent.click(screen.getByTestId("canvas-mode-comment"));
   fromFrame({ type: "ready" });
   pick();
@@ -305,11 +340,12 @@ test("a pick in Comment mode becomes a chip and, sent, the prompt of the chat", 
     target: { value: "Bigger" },
   });
   fireEvent.click(screen.getByTestId("canvas-popover-add"));
+  await openCanvasComposer();
   expect(screen.getByTestId("canvas-pick").textContent).toContain("h1.hero");
-  fireEvent.change(screen.getByTestId("canvas-bar-field"), {
-    target: { value: "And blue." },
-  });
-  fireEvent.click(screen.getByTestId("canvas-send"));
+  // The field already holds the literal text of the chip: the note is
+  // appended to it, not typed over it.
+  typeInCanvasComposer("\n\nAnd blue.");
+  fireEvent.click(canvasSend());
   expect(p.onSend).toHaveBeenCalledTimes(1);
   const sent = (p.onSend as ReturnType<typeof vi.fn>).mock
     .calls[0]![0] as string;
@@ -434,34 +470,46 @@ test("a file that cannot be read says so and shows nothing of it", async () => {
 });
 
 test("the bar has one button, as the composer: Stop while a turn runs and the field is empty, Queue once it is not", async () => {
-  const { props: p } = await renderBoard({ busy: true });
-  expect(screen.queryByTestId("canvas-send")).toBeNull();
-  const stop = screen.getByTestId("canvas-stop");
+  const { props: p } = await renderBoardWithComposer({ busy: true }, (p) => ({
+    generating: true,
+    queueMode: "after_turn",
+    onQueue: vi.fn(),
+    onStop: p.onStop,
+  }));
+  await openCanvasComposer();
+  // An empty draft while a turn runs: the stock Stop.
+  const stop = canvasSend();
   expect(stop.className).toContain("composer-send-stop");
   expect(
     stop.querySelector(".composer-send-glyph .composer-stop-square"),
   ).not.toBeNull();
+  expect(stop.getAttribute("aria-label")).toBe("Stop generation");
   fireEvent.click(stop);
   expect(p.onStop).toHaveBeenCalledTimes(1);
-  fireEvent.change(screen.getByTestId("canvas-bar-field"), {
-    target: { value: "later" },
-  });
-  expect(screen.queryByTestId("canvas-stop")).toBeNull();
-  const queue = screen.getByTestId("canvas-send");
-  expect(queue.getAttribute("aria-label")).toBe("Queue for the agent");
+  typeInCanvasComposer("later");
+  // A draft while a turn runs: the stock Queue.
+  const queue = canvasSend();
+  expect(queue.querySelector(".composer-stop-square")).toBeNull();
+  expect(queue.getAttribute("aria-label")).toBe("Queue this message");
   expect(queue.className).toContain("composer-run-icon--queue");
+  expect(queue).toHaveAttribute("data-queue", "true");
   fireEvent.click(queue);
-  expect(p.onSend).toHaveBeenCalledWith("later", expect.any(Function));
+  expect(p.onSend).toHaveBeenCalledTimes(1);
+  const call = (p.onSend as ReturnType<typeof vi.fn>).mock.calls[0]!;
+  expect(call[0]).toBe("later");
+  expect(call[1]).toEqual(expect.any(Function));
+  expect(call[3]).toBe("after_turn");
 });
 
 test("idle, the bar's one button is Send, held back while there is nothing to send", async () => {
-  await renderBoard();
-  expect(screen.queryByTestId("canvas-stop")).toBeNull();
-  const send = screen.getByTestId("canvas-send") as HTMLButtonElement;
+  await renderBoardWithComposer();
+  await openCanvasComposer();
+  const send = canvasSend();
+  // Idle: the stock Send - no Stop glyph, no Queue mode.
+  expect(send.querySelector(".composer-stop-square")).toBeNull();
+  expect(send.hasAttribute("data-queue")).toBe(false);
   expect(send.disabled).toBe(true);
-  fireEvent.change(screen.getByTestId("canvas-bar-field"), {
-    target: { value: "bigger" },
-  });
+  typeInCanvasComposer("bigger");
   expect(send.disabled).toBe(false);
   expect(send.getAttribute("aria-label")).toBe("Send");
 });
@@ -652,21 +700,25 @@ test("a frame renews its address on its own clock, never on every read of the bo
 
 test("a request the server never took comes back to the bar with its picks", async () => {
   const onSend = vi.fn();
-  await renderBoard({ onSend });
+  await renderBoardWithComposer({ onSend });
   fireEvent.click(screen.getByTestId("canvas-mode-comment"));
   fromFrame({ type: "ready" });
   pick();
   fireEvent.click(screen.getByTestId("canvas-popover-add"));
-  const field = screen.getByTestId("canvas-bar-field") as HTMLTextAreaElement;
-  fireEvent.change(field, { target: { value: "Make it blue." } });
-  fireEvent.click(screen.getByTestId("canvas-send"));
-  expect(field.value).toBe("");
+  await openCanvasComposer();
+  typeInCanvasComposer("\n\nMake it blue.");
+  fireEvent.click(canvasSend());
+  expect(canvasField().value).toBe("");
   expect(screen.queryByTestId("canvas-pick")).toBeNull();
   // Written meanwhile, then the refusal: both stay, the request first.
-  fireEvent.change(field, { target: { value: "Also the footer." } });
+  typeInCanvasComposer("Also the footer.");
   const giveBack = onSend.mock.calls[0]![1] as () => void;
   act(() => giveBack());
-  expect(field.value).toBe("Make it blue.\n\nAlso the footer.");
+  expect(canvasField().value).toContain("Make it blue.");
+  expect(canvasField().value).toContain("Also the footer.");
+  expect(canvasField().value.indexOf("Make it blue.")).toBeLessThan(
+    canvasField().value.indexOf("Also the footer."),
+  );
   expect(screen.getByTestId("canvas-pick").textContent).toContain("h1.hero");
 });
 
@@ -956,13 +1008,17 @@ test("a refused send reports its reason in the bar and keeps the draft", async (
   const onSend = vi.fn((_text: string, giveBack: (reason?: string) => void) =>
     giveBack("Queue unavailable"),
   );
-  await renderBoard({ onSend, busy: true });
-  fireEvent.change(screen.getByTestId("canvas-bar-field"), {
-    target: { value: "Keep this" },
-  });
-  fireEvent.click(screen.getByTestId("canvas-send"));
+  await renderBoardWithComposer({ onSend, busy: true }, (p) => ({
+    generating: true,
+    queueMode: "after_turn",
+    onQueue: vi.fn(),
+    onStop: p.onStop,
+  }));
+  await openCanvasComposer();
+  typeInCanvasComposer("Keep this");
+  fireEvent.click(canvasSend());
   const alert = screen.getByRole("alert");
   expect(alert).toHaveTextContent("Queue unavailable");
   expect(screen.getByTestId("canvas-bar")).toContainElement(alert);
-  expect(screen.getByTestId("canvas-bar-field")).toHaveValue("Keep this");
+  expect(canvasField()).toHaveValue("Keep this");
 });

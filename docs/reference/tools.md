@@ -91,6 +91,10 @@ On Bash hosts, `run_command` reads the exported environment from a fresh interac
 
 | Tool | Purpose | Arguments (short) | Permission | Modes |
 |---|---|---|---|---|
+| `clock.curr_time` | Read the current UTC time. | none | none | main agent in [Codex Persistent mode](../features/codex-persistent.md) |
+| `clock.sleep` | Wait up to 12 hours. A steer message or cancellation interrupts the wait. | `duration_ms` (1 to 43200000) | none | main agent in Codex Persistent mode |
+| `send_message_to_user_async` | Post an update while the turn continues. | `message` | none | main agent in Codex Persistent mode |
+| `request_user_input_async` | Show questions in chat and continue independent work. | `questions[]` with `title` and optional `options[]` | none | main agent in Codex Persistent mode |
 | `question` | Ask the user one or more multiple-choice questions and wait for the answers; a question also takes an answer the user types unless it sets `custom` to `false`, so the model offers no "Other" option of its own | `questions[]` of `header`, `question`, `options[]` (`label`, `description`), `multiple`, `custom` (default `true`) | none (the turn waits for the user) | agent, plan, ask |
 | `load_skill` | Load the full instructions of a catalogued skill by name; registered only while `skills.auto_discovery` is on ([Skills](../features/skills.md)) | `name`, `project` | none | agent, plan, ask |
 | `coddy_docs_search` | Search Coddy's own documentation, built into the binary, with BM25 over the sections, in English or Russian ([Built-in documentation](../features/built-in-docs.md#the-agents-tools)) | `query`, `limit`, `lang` | none | agent, plan, ask |

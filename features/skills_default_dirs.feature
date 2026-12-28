@@ -10,6 +10,17 @@ Feature: Default skill directories that every workspace reads
   Background:
     Given project folders "app" and "ops"
 
+  Scenario: Search finds part of a skill name in the session workspace
+    Given the project folder "app" has the skill "app-init" in ".agents/skills" described "Prepare the app"
+    And the project folder "ops" has the skill "ops-init" in ".agents/skills" described "Prepare the server"
+    And Coddy's own skills folder has the skill "setup" described "Initialize a project"
+    And a running coddy HTTP server with no skill directories configured
+    And a session anchored on the project folder "app"
+    When I search that session's slash commands for "init"
+    Then the slash commands include "app-init"
+    And the slash commands do not include "ops-init"
+    And the slash commands do not include "setup"
+
   Scenario: The project's agents skills are read with no configuration at all
     Given the project folder "app" has the skill "agents-app" in ".agents/skills" described "project agents"
     And a running coddy HTTP server with no skill directories configured

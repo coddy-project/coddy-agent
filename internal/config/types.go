@@ -3,6 +3,7 @@ package config
 
 // Config is the root configuration struct.
 type Config struct {
+	CodexCatalog    CodexCatalog              `yaml:"-" json:"-"`
 	Paths           Paths                     `yaml:"-"`
 	Extensions      ExtensionsConfig          `yaml:"extensions,omitempty"`
 	ExtensionValues map[string]map[string]any `yaml:"extension_values,omitempty"`

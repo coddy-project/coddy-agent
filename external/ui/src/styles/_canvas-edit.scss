@@ -5,8 +5,18 @@
 }
 .canvas-board {
   container-type: inline-size;
-  // Keep the decorative dots fixed; zooming must not repaint the board.
-  background-size: 20px 20px;
+  // Only the moving grid paints the dots. Simple mode removes the image.
+  background-size: 0 0;
+}
+.canvas-grid {
+  position: absolute;
+  inset: calc(-1 * var(--grid-step));
+  pointer-events: none;
+  background-image: inherit;
+  background-size: var(--grid-step) var(--grid-step);
+}
+.canvas-board.is-moving .canvas-grid {
+  will-change: transform;
 }
 .canvas-edit-tools {
   position: absolute;
@@ -35,11 +45,10 @@
 .canvas-board .canvas-mode {
   z-index: 7;
 }
-.canvas-board .canvas-hold,
 .canvas-board .canvas-popover {
   z-index: 8;
 }
-.canvas-board.is-drawing :is(.canvas-hold, .canvas-empty) {
+.canvas-board.is-drawing .canvas-empty {
   display: none;
 }
 .canvas-board .canvas-trust {

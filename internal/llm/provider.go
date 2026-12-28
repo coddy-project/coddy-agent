@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/statistics"
 )
 
 // Role is the role of a conversation message.
@@ -77,9 +78,14 @@ type Message struct {
 	// own a provider failure cut off is not marked, since the step run again
 	// may start it over; a part of a continued answer a provider failure cut
 	// off is, the step run again being asked to go on from it.
-	Truncated  bool       `json:"truncated,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"` // for RoleTool messages
+	Truncated bool `json:"truncated,omitempty"`
+	// ToolCancelled marks a cancelled clock.sleep result for transcript replay.
+	ToolCancelled bool       `json:"tool_cancelled,omitempty"`
+	ToolCalls     []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID    string     `json:"tool_call_id,omitempty"` // for RoleTool messages
+	// AgentUpdate is the text an asynchronous tool delivered to the user.
+	// Replaying it for display must not add another row to the model input.
+	AgentUpdate string `json:"agent_update,omitempty"`
 	// Rules, on a RoleTool message, are the project rules the call brought
 	// into play for the first time, rendered as the model reads them after
 	// Content. They are kept apart from the output, which every surface shows
@@ -162,6 +168,9 @@ type Message struct {
 	// Runtime classifies an agent-generated ephemeral user tail. Content keeps
 	// the legacy rendition for adapters that do not support dynamic instructions.
 	Runtime *RuntimeContext `json:"-"`
+	// CodexTime stays on the turn's working copy so subsequent steps replay
+	// the same developer items without storing them as conversation text.
+	CodexTime *CodexTime `json:"-"`
 	// AgentTools, on an assistant message, are the tool calls the agent
 	// behind an acp model ran on its own side while it wrote this answer,
 	// in the order it announced them: shown as tool rows on every surface,
@@ -305,6 +314,8 @@ type Response struct {
 	// cache_read_input_tokens). Zero when the provider reports nothing, which
 	// is not the same as a miss - most OpenAI-compatible servers omit it.
 	CachedInputTokens int
+	// CacheWrites breaks out Anthropic writes already counted in InputTokens.
+	CacheWrites statistics.CacheWrites `json:"-"`
 	// ReasoningTokens is the part of OutputTokens the model spent reasoning, when
 	// the provider breaks it out (see Message.ReasoningTokens); zero otherwise.
 	ReasoningTokens int
@@ -359,6 +370,7 @@ type ProviderInput struct {
 	APIKey       string
 	BaseURL      string
 	UserAgent    string
+	CacheTTL     string
 	// ProxyURL is the row's providers[].proxy setting as written: empty or
 	// "inherit" follows the environment's proxy, "none" connects directly,
 	// and a proxy URL goes through that proxy (config.ParseProxySetting).
@@ -383,7 +395,8 @@ type ProviderInput struct {
 	// the model supports it, or empty to keep the backend default.
 	// OpenAI maps it to reasoning_effort; Anthropic maps it to an extended-thinking
 	// token budget, or to output_config.effort for adaptive-thinking models.
-	ReasoningEffort string
+	ReasoningEffort  string
+	CodexUltraEffort string
 	// ServiceTier preserves explicit empty strings; nil omits the parameter.
 	ServiceTier *string
 	// SupportedParameters is what the provider's model listing says the model
@@ -540,6 +553,7 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		ap := newAnthropicProvider(p.Model, p.APIKey, providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, p.UserAgent)
 		ap.tempSet = p.TemperatureSet
 		ap.blocking = p.DisableStream
+		ap.hourCache = p.CacheTTL == "1h"
 		inner = ap
 	case "neuraldeep":
 		op := newOpenAIProvider(p.Model, neuralDeepEffectiveKey(p.APIKey, p.AuthPath), providerBaseURL(p.Type, p.BaseURL), hc, p.MaxTokens, p.Temperature, p.ReasoningEffort, "")
@@ -561,6 +575,7 @@ func NewProvider(p ProviderInput) (Provider, error) {
 		// intentionally ignored: OAuth tokens go to the official Codex backend unless
 		// the process itself opts out through CODDY_CODEX_BASE_URL.
 		cp := newCodexProvider(p.Model, p.AuthPath, !p.NoCLILogin, codexBaseURL(), hc, p.MaxTokens, p.ReasoningEffort)
+		cp.ultraEffort = p.CodexUltraEffort
 		cp.capabilities = effectiveResponsesCapabilities(p, cp.baseURL)
 		cp.scopeSession(p.SessionID, p.Name, p.ProxyURL)
 		if ServiceTierSupported(p.Type, p.BaseURL) {

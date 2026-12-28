@@ -119,6 +119,15 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 		}
 		tc.InputJSON = shown
 	}
+	if persistentTool(tc.Name) && a.subagent == nil && a.state.EffectiveReasoning(a.cfg) == config.ReasoningPersistent {
+		// A fresh agent has no offer yet. Restore it from the current settings
+		// before applying the same execution gates as a live tool call.
+		model := a.state.EffectiveModelID(a.cfg)
+		if rm, err := a.cfg.ResolveLLM(model); err == nil && rm.ProviderType == "codex" {
+			a.setToolOffer(llmTransport{model: model, in: llm.ProviderInput{Type: rm.ProviderType, ReasoningEffort: config.ReasoningPersistent}})
+			defer a.setToolOffer(llmTransport{})
+		}
+	}
 	// An http_request prompt showed the request as the configuration built it
 	// then, the headers it adds to every request included. When the
 	// configuration has moved since, the answer was given for another request:
@@ -473,10 +482,10 @@ func (a *Agent) continueReAct(ctx context.Context, mode string, toolEnv *tools.E
 		return string(acp.StopReasonRefused), fmt.Errorf("no LLM configured: %w", err)
 	}
 	// Offered for the model of the transport built here, like a turn's.
-	a.setOfferModel(transport.model)
+	a.setToolOffer(transport)
 	a.evictionTransport = &transport
 	defer func() { a.evictionTransport = nil }()
-	defer a.setOfferModel("")
+	defer a.setToolOffer(llmTransport{})
 	toolDefs := a.currentToolDefinitions(mode)
 	sys := a.buildSystemPromptParts(mode, activeSkills, toolDefs)
 	messages := a.buildTurnMessages(sys)

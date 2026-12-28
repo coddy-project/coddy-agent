@@ -276,6 +276,7 @@ export function useChoicePopup<K extends string>({
 
   return {
     opening,
+    panel,
     close,
     toggle,
     triggerProps,

@@ -90,6 +90,7 @@ providers:
   # - name: anthropic
   #   type: anthropic
   #   api_key: "${ANTHROPIC_API_KEY}"
+  #   cache_ttl: 1h  # Optional. Omit or set 5m for a five-minute prompt cache.
 
   # NeuralDeep serves the same OpenAI-compatible API from two deployments:
   # https://api.neuraldeep.ru/v1 (Russia, used when api_base is empty) and
@@ -219,13 +220,14 @@ models:
     # image_generation: true      # include the provider's image generation tool in every chat request for this model
 
   # Reasoning models expose a reasoning-level selector in the composer.
-  # Levels are auto-detected from the model id (gpt-5*/gpt-6* -> minimal,low,medium,high;
+  # Codex reads levels from the ChatGPT account's model catalog. Without catalog
+  # data, Coddy detects levels by model id (gpt-5*/gpt-6* -> minimal,low,medium,high;
   # o-series, gpt-oss*, qwen3* — qwen3, qwen3.5, qwen3.6, ... — and Claude thinking
   # models -> low,medium,high). Override or disable below.
   # - model: "openai/gpt-5"
   #   max_tokens: 8192
   #   reasoning_default: medium       # level pre-selected for new chats (must be a valid level)
-  #   # reasoning_levels: [low, high] # optional: override the offered levels; [] hides the selector; omit the key to auto-detect from the model id
+  #   # reasoning_levels: [low, high] # optional: override the offered levels; [] hides the selector; omit the key for automatic detection
   #   # allow_reasoning_off: true     # optional: add Off only after verifying this deployment honours Coddy's disable-reasoning request
 
   # - model: "claude/default"          # an acp row: the agent's own model
@@ -316,7 +318,9 @@ agent:
   # llm_retry_max: 3              # shared extra attempts (0 disables retries and no-answer recovery)
   # llm_retry_base_ms: 1000       # initial backoff between retries
   # llm_min_interval_ms: 0        # min gap between LLM calls; e.g. 12000 on strict free tiers
-  # llm_first_token_timeout_ms: 90000  # cancel a silent streamed call after this long (0 disables)
+  # Codex Persistent waits up to 300000 ms for the first output by default.
+  # An explicit value applies to every mode. Set 0 to disable the check.
+  # llm_first_token_timeout_ms: 90000
   # llm_stream_idle_timeout_ms: 300000 # cut a streamed answer that goes silent mid-way for this long (0 disables)
   # Runaway-loop protection. Cuts a streamed response that degenerates into
   # repeating the same passage, and blocks a tool requested over and over with

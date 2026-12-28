@@ -117,3 +117,25 @@ test("a board read again differs only when something on it changed", () => {
     boardFingerprint(b("/a"), now + CANVAS_ADDRESS_REFRESH_MS),
   );
 });
+
+test("a distant pan moves only the world and a single tile offset, not the scale", () => {
+  const camera = new CameraStore();
+  const board = document.createElement("div");
+  const grid = document.createElement("div");
+  grid.className = "canvas-grid";
+  board.append(grid);
+  const world = document.createElement("div");
+  camera.attach(world, board);
+  const write = vi.spyOn(board.style, "setProperty");
+  camera.move({ x: 1000007, y: -250003, scale: 1 });
+  flush();
+  expect(world.style.transform).toBe(
+    "translate(1000007px, -250003px) scale(1)",
+  );
+  expect(grid.style.transform).toBe("translate(7px, -3px)");
+  expect(write).not.toHaveBeenCalled();
+  camera.move({ x: 1123, y: 123, scale: 2 });
+  flush();
+  expect(grid.style.transform).toBe("translate(7px, -3px)");
+  camera.dispose();
+});

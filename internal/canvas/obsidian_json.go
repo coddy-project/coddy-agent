@@ -157,7 +157,7 @@ var geometryKeys = []string{"x", "y", "width", "height"}
 // geometry and the colour: its setData takes them out of the node's other
 // keys (a text, file or link node keeps its text, file, subpath or url among
 // them).
-var groupOwnKeys = []string{"label", "background"}
+var groupOwnKeys = []string{"label", "background", "backgroundStyle"}
 
 // obsidianOrder puts the keys of a node Coddy wrote in the order Obsidian's
 // getData gives a node it changed (read from version 1.14.4): every other key
@@ -178,9 +178,13 @@ func (o *object) obsidianOrder() {
 		return false
 	}
 	var out object
+	collapsed, hasCollapsed := o.get("collapsed")
 	for _, m := range *o {
-		if m.Key != "color" && !in(m.Key, geometryKeys) && !in(m.Key, own) {
+		if m.Key != "color" && !in(m.Key, geometryKeys) && !in(m.Key, own) && (own == nil || m.Key != "collapsed") {
 			out = append(out, m)
+		}
+		if own != nil && m.Key == "type" && hasCollapsed {
+			out = append(out, member{Key: "collapsed", Value: collapsed})
 		}
 	}
 	for _, k := range append(append(append([]string{}, geometryKeys...), "color"), own...) {

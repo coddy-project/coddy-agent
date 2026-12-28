@@ -228,6 +228,7 @@ func NewManager(cfg *config.Config, server acp.UpdateSender, runner AgentRunner,
 	m.mcpPool.SetWanted(m.mcpServerWanted)
 	m.mcpTrust.Store(cfg.MCP.ResolvedProjectTrust())
 	m.mcpDecls = globalMCPDeclarations(cfg, m.log)
+	cfg.CodexCatalog = &m.windows
 	m.cfgAt.Store(cfg)
 	return m
 }
@@ -596,6 +597,9 @@ func (m *Manager) storeConfig(next *config.Config) (*config.Config, string) {
 	// same order as the configurations themselves.
 	previousTrust, _ := m.mcpTrust.Swap(next.MCP.ResolvedProjectTrust()).(string)
 	m.skillsLoad = skills.NewLoader(next.Skills.SearchDirs())
+	if next != previous {
+		next.CodexCatalog = &m.windows
+	}
 	m.cfgAt.Store(next)
 	m.resetPromptSuggestions()
 	// The global servers the pool keeps follow the configuration: a server
@@ -936,9 +940,15 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 
 	return &acp.SessionNewResult{
 		SessionID:     id,
-		ConfigOptions: BuildACPConfigOptions(m.activeCfg(), state),
+		ConfigOptions: m.initialConfigOptions(ctx, state),
 		Modes:         m.sessionResultModes(state),
 	}, nil
+}
+
+func (m *Manager) initialConfigOptions(ctx context.Context, st *State) []acp.ConfigOption {
+	cfg := m.activeCfg()
+	m.AwaitCodexReasoning(ctx, cfg, st.SessionModelID(cfg))
+	return BuildACPConfigOptions(cfg, st)
 }
 
 // DefaultPermissionMode is the permission mode a new session starts in: the
@@ -1063,7 +1073,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		}
 		return &acp.SessionLoadResult{
 			Modes:         m.sessionResultModes(live),
-			ConfigOptions: BuildACPConfigOptions(m.activeCfg(), live),
+			ConfigOptions: m.initialConfigOptions(ctx, live),
 		}, nil
 	}
 
@@ -1226,7 +1236,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		st.CloseAll()
 		return &acp.SessionLoadResult{
 			Modes:         m.sessionResultModes(winner),
-			ConfigOptions: BuildACPConfigOptions(m.activeCfg(), winner),
+			ConfigOptions: m.initialConfigOptions(ctx, winner),
 		}, nil
 	}
 	// Roots and a system prompt the request moved are written now: the bundle
@@ -1265,7 +1275,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 
 	return &acp.SessionLoadResult{
 		Modes:         m.sessionResultModes(st),
-		ConfigOptions: BuildACPConfigOptions(m.activeCfg(), st),
+		ConfigOptions: m.initialConfigOptions(ctx, st),
 	}, nil
 }
 

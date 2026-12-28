@@ -1,5 +1,13 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { CSSProperties } from "react";
+import { SETTLE_MS, type CameraStore } from "./cameraStore";
 import { useT } from "../i18n/I18nProvider";
 import {
   frameBase,
@@ -11,6 +19,7 @@ import {
 } from "./api";
 import {
   bridgeCommand,
+  bridgeHighlight,
   keepConsole,
   parseBridgeMessage,
   staysInFrame,
@@ -66,6 +75,10 @@ interface Props {
   readOnly: boolean;
   mode: "interact" | "comment";
   focused: boolean;
+  collapsed?: boolean;
+  camera?: CameraStore;
+  pinned?: boolean;
+  highlight?: PickedElement | undefined;
   /** An element picked in the page, its rectangle in the page's pixels. */
   onPick: (frame: Frame, element: PickedElement) => void;
   onEscape: () => void;
@@ -73,6 +86,20 @@ interface Props {
   onRemove: (frame: Frame) => void;
   /** The page navigated away from the canvas: revoke its address. */
   onLeft: (frame: Frame) => void;
+}
+
+interface HighlightDocument {
+  win: Window;
+  gen: number;
+  frame: string;
+  selector: string;
+}
+
+function sendHighlight(doc: HighlightDocument, selector: string) {
+  // The sandbox has an opaque origin. Send only to the verified frame window;
+  // the bridge checks the document generation and the frame id again.
+  doc.win.postMessage(bridgeHighlight(doc.gen, doc.frame, selector), "*"); // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
+  doc.selector = selector;
 }
 
 /**
@@ -107,6 +134,68 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
   const [left, setLeft] = useState(false);
   const [errors, setErrors] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [zoomHidden, setZoomHidden] = useState(false);
+  const zoomHiddenRef = useRef(false);
+  const hidden = props.collapsed
+    ? "collapsed"
+    : zoomHidden && !props.pinned
+      ? "zoom"
+      : undefined;
+
+  useEffect(() => {
+    const camera = props.camera;
+    if (!camera) return;
+    let previous = camera.get().scale;
+    let restoreTimer: number | undefined;
+    let settleTimer: number | undefined;
+    let zoomedOut = false;
+    const update = () => {
+      const scale = camera.get().scale;
+      if (camera.fitted()) zoomedOut = false;
+      else if (scale < previous) zoomedOut = true;
+      else if (scale > previous) zoomedOut = false;
+      previous = scale;
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      if (restoreTimer !== undefined) {
+        window.clearTimeout(restoreTimer);
+        restoreTimer = undefined;
+      }
+      settleTimer = window.setTimeout(() => {
+        settleTimer = undefined;
+        const width = frame.width * camera.get().scale;
+        if (
+          zoomHiddenRef.current &&
+          (camera.fitted() || props.pinned || width >= 384)
+        ) {
+          const delay = props.pinned
+            ? 0
+            : [...frame.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 400;
+          restoreTimer = window.setTimeout(() => {
+            restoreTimer = undefined;
+            zoomHiddenRef.current = false;
+            setZoomHidden(false);
+          }, delay);
+        } else if (
+          !zoomHiddenRef.current &&
+          !props.pinned &&
+          !camera.fitted() &&
+          zoomedOut &&
+          width < 320
+        ) {
+          zoomHiddenRef.current = true;
+          setZoomHidden(true);
+        }
+        zoomedOut = false;
+      }, SETTLE_MS);
+    };
+    const unsubscribe = camera.subscribe(update);
+    update();
+    return () => {
+      unsubscribe();
+      if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+      if (restoreTimer !== undefined) window.clearTimeout(restoreTimer);
+    };
+  }, [props.camera, props.pinned, frame.id, frame.width]);
 
   // Bridge bookkeeping, outside React state: messages come fast.
   const bridge = useRef({
@@ -133,6 +222,70 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
   const baseRef = useRef("");
   baseRef.current = frameBase(loaded.src);
 
+  const highlightDoc = useRef<HighlightDocument | null>(null);
+  const highlightSelection = useRef<{
+    element?: PickedElement | undefined;
+    scope: string;
+  }>({ scope: "" });
+  const highlightScope = JSON.stringify([
+    props.sessionId,
+    props.file,
+    frame.id,
+    frame.root,
+    frame.path,
+    frame.stamp,
+    frame.gen,
+  ]);
+  const syncHighlight = useCallback(() => {
+    const doc = highlightDoc.current;
+    if (!doc || !bridge.current.loadedFlag) return;
+    const selection = highlightSelection.current;
+    const selector =
+      selection.scope === highlightScope
+        ? (selection.element?.selector ?? "")
+        : "";
+    if (selector !== doc.selector) sendHighlight(doc, selector);
+  }, [highlightScope]);
+  const clearHighlight = useCallback(() => {
+    const doc = highlightDoc.current;
+    highlightDoc.current = null;
+    if (doc?.selector) sendHighlight(doc, "");
+  }, []);
+  useLayoutEffect(() => {
+    if (highlightSelection.current.element !== props.highlight)
+      highlightSelection.current = {
+        element: props.highlight,
+        scope: highlightScope,
+      };
+    syncHighlight();
+  }, [props.highlight, highlightScope, syncHighlight]);
+  // Clear through the original window even when React has detached the ref.
+  useLayoutEffect(
+    () => clearHighlight,
+    [loaded.seq, hidden, left, clearHighlight],
+  );
+  const highlightTarget = useRef({ src: loaded.src, sync: syncHighlight });
+  highlightTarget.current = { src: loaded.src, sync: syncHighlight };
+
+  useEffect(() => {
+    if (!hidden) return;
+    for (const timer of [loadTimer, leavingTimer]) {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = null;
+    }
+    const b = bridge.current;
+    b.dirty = false;
+    b.loadedFlag = false;
+    b.helloed = false;
+    ownReload.current = true;
+    void postReport(props.sessionId, props.file, frame.id, {
+      stamp: frame.stamp,
+      loaded: false,
+      console: [],
+      hidden,
+    });
+  }, [hidden, props.sessionId, props.file, frame.id, frame.stamp]);
+
   // A new stamp, a new generation or an address near its end: reload. A
   // page that left the canvas is not brought back by itself - only Back to
   // the page does that - so a page that leaves again cannot loop.
@@ -140,14 +293,14 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     if (left) return;
     // Renewed only with an address the board signed since: the same one
     // again would end as soon.
-    const nearEnd = Date.now() >= loaded.renewAt && frame.url !== loaded.url;
+    const nearEnd = Date.now() >= loaded.renewAt;
     // The frame pointed at another page or root keeps its stamp and its
     // generation, and its page changes all the same.
     if (
       frame.stamp !== loaded.stamp ||
       frame.gen !== loaded.gen ||
       pageOf(frame) !== loaded.page ||
-      nearEnd
+      ((!loaded.src || nearEnd) && frame.url !== loaded.url)
     ) {
       ownReload.current = true;
       setLoaded((cur) => ({
@@ -171,6 +324,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     loaded.stamp,
     loaded.gen,
     loaded.url,
+    loaded.src,
     loaded.page,
     loaded.renewAt,
   ]);
@@ -193,7 +347,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
   useEffect(() => {
     const timer = window.setInterval(() => {
       const b = bridge.current;
-      if (!b.dirty) return;
+      if (hidden || !b.dirty) return;
       b.dirty = false;
       void postReport(props.sessionId, props.file, frame.id, {
         stamp: loaded.stamp,
@@ -203,7 +357,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
       });
     }, REPORT_EVERY_MS);
     return () => window.clearInterval(timer);
-  }, [props.sessionId, props.file, frame.id, loaded.stamp]);
+  }, [props.sessionId, props.file, frame.id, loaded.stamp, hidden]);
 
   // Put away (the window closing, the frame removed): say so, best effort.
   useEffect(() => {
@@ -241,6 +395,8 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
       }
       const b = bridge.current;
       if (msg.type === "ready") {
+        if (highlightDoc.current) highlightSelection.current.scope = "";
+        clearHighlight();
         ownReload.current = false;
         for (const timer of [loadTimer, leavingTimer]) {
           if (timer.current !== null) {
@@ -271,15 +427,31 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
       if (msg.gen !== b.loadGen && !leavingUngreeted) return; // an older document
       switch (msg.type) {
         case "location":
+          if (msg.frame !== propsRef.current.frame.id) return;
           if (!staysInFrame(msg.href, baseRef.current)) {
+            clearHighlight();
             setLeft(true);
             propsRef.current.onLeft(propsRef.current.frame);
+          } else if (
+            !highlightDoc.current &&
+            ev.origin === "null" &&
+            b.helloed &&
+            msg.href.split("#", 1)[0] === highlightTarget.current.src
+          ) {
+            highlightDoc.current = {
+              win,
+              gen: msg.gen,
+              frame: msg.frame,
+              selector: "",
+            };
           }
           return;
         case "loaded":
+          if (msg.frame !== propsRef.current.frame.id) return;
           b.loadedFlag = true;
           b.title = msg.title;
           b.dirty = true;
+          highlightTarget.current.sync();
           return;
         case "console":
           b.console = keepConsole(b.console, {
@@ -301,6 +473,12 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
           propsRef.current.onEscape();
           return;
         case "leaving": {
+          if (msg.frame !== propsRef.current.frame.id && !leavingUngreeted)
+            return;
+          if (highlightDoc.current) {
+            highlightSelection.current.scope = "";
+            clearHighlight();
+          }
           // The page navigates. Its next document must say ready, or it left.
           if (ownReload.current) return;
           const count = b.readyCount;
@@ -318,7 +496,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [post]);
+  }, [clearHighlight, post]);
 
   useEffect(() => {
     if (bridge.current.helloed)
@@ -342,6 +520,10 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     b.readyAtLastLoad = b.readyCount;
     if (loadTimer.current !== null) window.clearTimeout(loadTimer.current);
     if (b.readyCount > before) return;
+    if (highlightDoc.current) {
+      highlightSelection.current.scope = "";
+      clearHighlight();
+    }
     loadTimer.current = window.setTimeout(() => {
       loadTimer.current = null;
       if (bridge.current.readyCount > before || ownReload.current) return;
@@ -351,6 +533,8 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
   };
 
   const reload = () => {
+    highlightSelection.current.scope = "";
+    clearHighlight();
     ownReload.current = true;
     setLoaded((cur) => ({
       src: frameSrc(frame.url),
@@ -363,6 +547,8 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
     }));
     setLeft(false);
   };
+
+  if (props.collapsed) return null;
 
   return (
     <>
@@ -484,21 +670,33 @@ export const CanvasFrame = memo(function CanvasFrame(props: Props) {
         data-testid="canvas-frame"
         data-frame-id={frame.id}
       >
-        <iframe
-          key={loaded.seq}
-          ref={iframeRef}
-          className="canvas-frame-page"
-          title={frameTitle(frame)}
-          src={loaded.src}
-          sandbox={FRAME_SANDBOX}
-          data-stamp={loaded.stamp}
-          data-gen={loaded.gen}
-          data-seq={loaded.seq}
-          referrerPolicy="no-referrer"
-          allow=""
-          loading="lazy"
-          onLoad={onLoad}
-        />
+        {hidden === "zoom" ? (
+          <div
+            className="canvas-frame-placeholder"
+            data-testid="canvas-frame-placeholder"
+            aria-hidden="true"
+          />
+        ) : !loaded.src ? (
+          <div className="canvas-frame-left" role="status">
+            <p>{t("canvas.frame.invalidAddress")}</p>
+          </div>
+        ) : (
+          <iframe
+            key={loaded.seq}
+            ref={iframeRef}
+            className="canvas-frame-page"
+            title={frameTitle(frame)}
+            src={loaded.src}
+            sandbox={FRAME_SANDBOX}
+            data-stamp={loaded.stamp}
+            data-gen={loaded.gen}
+            data-seq={loaded.seq}
+            referrerPolicy="no-referrer"
+            allow=""
+            loading="lazy"
+            onLoad={onLoad}
+          />
+        )}
         {left ? (
           <div
             className="canvas-frame-left"

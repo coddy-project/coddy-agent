@@ -208,6 +208,12 @@ pages:
     en:
       title: "Session settings"
       summary: "Switching the model, reasoning level, mode and permission mode from the conversation with /model, /reasoning, /think, /nothink, /agent, /plan, /ask and /permissions, for the session or the next turns, the permission dialog's session switch, and the model switching itself."
+  features/codex-persistent.md:
+    title: "Режим Persistent в Codex"
+    summary: "Как выбрать ∞ Persistent при входе через ChatGPT, ответить на вопрос во время хода, прервать ожидание и задать ограничения времени."
+    en:
+      title: "Codex Persistent mode"
+      summary: "Choose ∞ Persistent with ChatGPT, answer a question during a turn, interrupt a wait and set time limits."
   features/session-supervisor.md:
     title: "Цель сессии и супервизор"
     summary: "/goal держит агента за работой, пока вторая модель, оценив факты, не признает цель достигнутой, а проверяющий с правами только на чтение не подтвердит это; продолжения, бюджеты, сторож от зависаний и циклов, шлюз рисков, который блокирует цель при изменениях docker и миграций."

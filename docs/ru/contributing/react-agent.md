@@ -505,7 +505,7 @@ messages: [
    calls including transport-layer retries), `transport_retries`, `call_reason`
    (one of `step`, `empty_reissue`, `empty_nudge`, `output_limit_nudge`,
    `first_token_retry`, `provider_recovery`, `loop_guard`, `quota_reset_wait`,
-   `stop_hook`, `queued_followup`, `context_compaction`, `responses_context_compaction`,
+   `stop_hook`, `queued_followup`, `codex_continue`, `context_compaction`, `responses_context_compaction`,
    `context_overflow_recovery`), and
    `retries_remaining` (budget slots left after this call). Записи о завершении и расходе токенов
    также содержат `session` и возрастающий в пределах процесса `call_id`.
@@ -515,16 +515,17 @@ messages: [
    описаны в разделе
    [Длинная сессия начинает работать медленнее](../getting-started/troubleshooting.md#a-long-session-becomes-slower).
 
-   Two guards bound a streamed call that stops answering. The first-token guard
-   (**`llm_first_token_timeout_ms`**, 90 s) cuts a call that produced nothing;
-   the stream idle guard (**`llm_stream_idle_timeout_ms`**, five minutes, in
-   **`internal/llm/transport.go`**) cuts a response whose server sent nothing
-   for that long after its first bytes. The text the user already watched
-   stream in is persisted like a truncation, and the turn ends with the stall
-   named. Neither guard applies to a **`stream: false`** model, whose answer
-   arrives in one piece: **`providers[].timeout_ms`** is the only bound on
-   such a call, next to the HTTP/2 liveness pings that close a connection
-   whose far side stopped answering.
+   Если потоковый вызов перестаёт отвечать, Coddy ограничивает ожидание двумя
+   тайм-аутами. Если модель ничего не прислала, Coddy прерывает вызов по
+   тайм-ауту ожидания первого токена (**`llm_first_token_timeout_ms`**). По
+   умолчанию это 90 с, а в режиме Persistent в Codex - 5 мин. Если сервер после
+   первых байтов ничего не присылает 5 мин, Coddy прерывает ответ по тайм-ауту
+   простоя потока (**`llm_stream_idle_timeout_ms`** в **`internal/llm/transport.go`**).
+   Coddy сохраняет уже показанный пользователю текст как при усечении ответа и
+   завершает ход с сообщением о зависании. Модель с **`stream: false`** присылает
+   ответ целиком, и оба тайм-аута к ней не применяются. Такой вызов ограничивает
+   только **`providers[].timeout_ms`**. Транспорт закрывает соединение, если
+   другая сторона перестаёт отвечать на пинги HTTP/2.
 
 7. FINAL_RESPONSE
    - Send session/prompt response with stopReason

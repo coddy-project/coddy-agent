@@ -774,8 +774,8 @@ func (s *skCWDFeatureState) switchSessionWorkspaceToProject(project string) erro
 	return nil
 }
 
-func (s *skCWDFeatureState) listSlashCommands(withSession bool) error {
-	if err := s.do(http.MethodGet, "/coddy/slash-commands?page=1&page_size=200", nil, withSession); err != nil {
+func (s *skCWDFeatureState) listSlashCommands(withSession bool, query string) error {
+	if err := s.do(http.MethodGet, "/coddy/slash-commands?page=1&page_size=200"+query, nil, withSession); err != nil {
 		return err
 	}
 	if s.status != http.StatusOK {
@@ -784,10 +784,10 @@ func (s *skCWDFeatureState) listSlashCommands(withSession bool) error {
 	return nil
 }
 
-func (s *skCWDFeatureState) listSlashCommandsForSession() error { return s.listSlashCommands(true) }
+func (s *skCWDFeatureState) listSlashCommandsForSession() error { return s.listSlashCommands(true, "") }
 
 func (s *skCWDFeatureState) listSlashCommandsWithoutSession() error {
-	return s.listSlashCommands(false)
+	return s.listSlashCommands(false, "")
 }
 
 // pickedFolderQuery is the query the SPA adds to a cwd-scoped listing while a
@@ -805,13 +805,7 @@ func (s *skCWDFeatureState) listSlashCommandsPicked(project string, withSession 
 	if err != nil {
 		return err
 	}
-	if err := s.do(http.MethodGet, "/coddy/slash-commands?page=1&page_size=200"+q, nil, withSession); err != nil {
-		return err
-	}
-	if s.status != http.StatusOK {
-		return fmt.Errorf("slash-commands status %d body %v", s.status, s.body)
-	}
-	return nil
+	return s.listSlashCommands(withSession, q)
 }
 
 func (s *skCWDFeatureState) listSlashCommandsWithoutSessionPicked(project string) error {
@@ -1240,6 +1234,9 @@ func initializeSkillsDefaultDirsScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^I list slash commands without a session for the picked folder "([^"]*)"$`, s.listSlashCommandsWithoutSessionPicked)
 	sc.Step(`^the slash commands include "([^"]*)"$`, s.slashCommandsInclude)
 	sc.Step(`^the slash commands do not include "([^"]*)"$`, s.slashCommandsExclude)
+	sc.Step(`^I search that session's slash commands for "([^"]*)"$`, func(q string) error {
+		return s.listSlashCommands(true, "&q="+url.QueryEscape(q))
+	})
 	sc.Step(`^the slash command "([^"]*)" is described "([^"]*)"$`, s.slashCommandDescribed)
 }
 

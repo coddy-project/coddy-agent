@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openai/openai-go/packages/ssestream"
 	"github.com/openai/openai-go/responses"
@@ -165,6 +166,42 @@ func BenchmarkResponsesRuntimeHistory(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
+		})
+	}
+}
+
+func BenchmarkCodexUltraEffort(b *testing.B) {
+	p := &codexProvider{reasoningEffort: "ultra", ultraEffort: "xhigh"}
+	tools := []ToolDefinition{{Name: "spawn_agent"}}
+	b.ReportAllocs()
+	for b.Loop() {
+		p.requestEffort(tools)
+	}
+}
+
+func BenchmarkCodexPersistentHistory(b *testing.B) {
+	for _, effort := range []string{"high", "persistent"} {
+		b.Run(effort, func(b *testing.B) {
+			p := &codexProvider{model: "fixture", reasoningEffort: effort}
+			now := time.Unix(0, 0)
+			history := make([]Message, 128)
+			for i := range history {
+				history[i] = Message{Role: RoleUser, Content: "next"}
+				if effort == "persistent" {
+					history[i].CodexTime = &CodexTime{Now: now.Add(time.Duration(i) * time.Minute), Deadline: now.Add(24 * time.Hour)}
+				}
+			}
+			b.ReportAllocs()
+			var size int
+			for b.Loop() {
+				params, _ := p.buildRequest(b.Context(), history, nil, "benchmark")
+				data, err := json.Marshal(params)
+				if err != nil {
+					b.Fatal(err)
+				}
+				size = len(data)
+			}
+			b.ReportMetric(float64(size), "wire-bytes/request")
 		})
 	}
 }

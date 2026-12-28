@@ -104,6 +104,9 @@ type Frame struct {
 	X         int
 	Y         int
 	AddedBy   string
+	Color     string   `json:"color,omitempty"`
+	ZIndex    *float64 `json:"zIndex,omitempty"`
+	Rank      int      `json:"rank,omitempty"`
 	// Gen is the frame's generation: its address is signed for one, so moving
 	// the frame to the next (Rotate, or pointing it at another page) revokes
 	// every address handed out before.
@@ -147,6 +150,8 @@ type Board struct {
 	// Items and Edges are the file's other nodes and its lines.
 	Items []Item
 	Edges []Edge
+	// Metadata holds the plugin's board-wide settings, including its start slide.
+	Metadata json.RawMessage `json:"metadata,omitempty"`
 	// Error says why the file cannot be read now; nothing of it is shown and
 	// nothing is written to it then.
 	Error string
@@ -830,6 +835,9 @@ func mutateFile(ref Ref, fn func(*Board) (string, error), reason func() string, 
 		if err := b.edit.commit(&b, ref); err != nil {
 			return errors.Join(err, writeState(ref.Bundle, b.edit.previous))
 		}
+	}
+	if b.edit != nil && b.edit.afterCommit != nil {
+		b.edit.afterCommit(&b)
 	}
 	if b.removed && b.edit == nil {
 		history.forgetFrame(scope(ref, b.File), frameID, before, b.stamp)

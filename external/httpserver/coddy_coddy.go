@@ -1571,6 +1571,12 @@ func llmMsgsToCoddyOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm
 		}
 		if m.Role == llm.RoleTool && m.ToolCallID != "" {
 			item["tool_call_id"] = m.ToolCallID
+			if m.ToolCancelled {
+				item["tool_cancelled"] = true
+			}
+			if m.AgentUpdate != "" {
+				item["agent_update"] = m.AgentUpdate
+			}
 		}
 		if len(m.Artifacts) > 0 {
 			item["artifacts"] = artifactDTOs(sessionID, cwd, m.Artifacts)
@@ -1594,6 +1600,9 @@ func llmMsgsToCoddyOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm
 		}
 		if cat := strings.TrimSpace(m.CreatedAt); cat != "" {
 			item["created_at"] = cat
+		}
+		if m.Role == llm.RoleUser && m.InterruptedTurn {
+			item["interrupted_turn"] = true
 		}
 		if m.CompactionSummary {
 			item["compaction_summary"] = true
@@ -2125,7 +2134,9 @@ func (s *Server) coddySessionPatch(w http.ResponseWriter, r *http.Request) {
 	if body.SelectedReasoning != nil {
 		level := strings.TrimSpace(*body.SelectedReasoning)
 		if change.Model == nil {
-			if err := applySessionReasoning(s.activeCfg(), st, level); err != nil {
+			cfg := s.activeCfg()
+			s.mgr.AwaitCodexReasoning(r.Context(), cfg, st.SessionModelID(cfg))
+			if err := applySessionReasoning(cfg, st, level); err != nil {
 				http.Error(w, errorJSON(err.Error()), http.StatusBadRequest)
 				return
 			}

@@ -72,11 +72,18 @@ export interface EdgeShape {
   controls: [Point, Point, Point, Point];
   /** The SVG path of the curve. */
   d: string;
-  /** The arrowheads, as SVG polygon points, at the ends that have one. */
+  /** Default triangle points for the compact sketch renderer. */
   arrows: string[];
+  /** Styled arrowheads at the ends that have one. */
+  arrowheads?: EdgeArrow[];
   /** Where the label goes: the middle of the curve. */
   mid: Point;
 }
+
+type EdgeArrow =
+  | { kind: "polygon"; points: string; outline?: boolean }
+  | { kind: "circle"; cx: number; cy: number; r: number; outline: boolean }
+  | { kind: "line"; points: string };
 
 function bezierAt(p: Point[], t: number): Point {
   const u = 1 - t;
@@ -90,21 +97,78 @@ function bezierAt(p: Point[], t: number): Point {
   };
 }
 
-function arrowAt(tip: Point, from: Point, size: number): string {
+function arrowAt(
+  tip: Point,
+  from: Point,
+  size: number,
+): Extract<EdgeArrow, { kind: "polygon" }>;
+function arrowAt(
+  tip: Point,
+  from: Point,
+  size: number,
+  style: string | undefined,
+): EdgeArrow;
+function arrowAt(
+  tip: Point,
+  from: Point,
+  size: number,
+  style?: string,
+): EdgeArrow {
   let ux = tip.x - from.x;
   let uy = tip.y - from.y;
   const len = Math.hypot(ux, uy) || 1;
   ux /= len;
   uy /= len;
-  const bx = tip.x - ux * size;
-  const by = tip.y - uy * size;
   const half = size * 0.55;
-  const pts = [
-    [tip.x, tip.y],
-    [bx - uy * half, by + ux * half],
-    [bx + uy * half, by - ux * half],
-  ];
-  return pts.map(([x, y]) => `${round(x!)},${round(y!)}`).join(" ");
+  const at = (depth: number, side = 0) => ({
+    x: round(tip.x - ux * depth - uy * side),
+    y: round(tip.y - uy * depth + ux * side),
+  });
+  const points = (...positions: Point[]) =>
+    positions.map(({ x, y }) => `${x},${y}`).join(" ");
+  switch (style) {
+    case "circle":
+    case "circle-outline": {
+      const { x, y } = at(half);
+      return {
+        kind: "circle",
+        cx: x,
+        cy: y,
+        r: half,
+        outline: style === "circle-outline",
+      };
+    }
+    case "blunt":
+      return { kind: "line", points: points(at(0, half), at(0, -half)) };
+    case "diamond":
+    case "diamond-outline":
+      return {
+        kind: "polygon",
+        points: points(
+          at(0),
+          at(size * 0.65, half),
+          at(size * 1.3),
+          at(size * 0.65, -half),
+        ),
+        outline: style === "diamond-outline",
+      };
+    case "thin-triangle":
+      return {
+        kind: "polygon",
+        points: points(at(0), at(size, half / 2), at(size, -half / 2)),
+      };
+    case "halved-triangle":
+      return {
+        kind: "polygon",
+        points: points(at(0), at(size, half), at(size)),
+      };
+    default:
+      return {
+        kind: "polygon",
+        points: points(at(0), at(size, half), at(size, -half)),
+        outline: style === "triangle-outline",
+      };
+  }
 }
 
 function round(n: number): number {
@@ -141,15 +205,22 @@ export function edgeShape(
   const pts: EdgeShape["controls"] = [p0, p1, p2, p3];
   const size = Math.min(16, Math.max(6, 14 * scale));
   const arrows: string[] = [];
+  const arrow = edge.styleAttributes?.arrow;
+  const arrowheads: EdgeArrow[] | undefined = arrow ? [] : undefined;
+  const addArrow = (tip: Point, from: Point) => {
+    arrows.push(arrowAt(tip, from, size).points);
+    arrowheads?.push(arrowAt(tip, from, size, arrow));
+  };
   // JSON Canvas: an edge ends in an arrow unless it says none, and starts
   // without one unless it says arrow.
-  if ((edge.toEnd ?? "arrow") === "arrow") arrows.push(arrowAt(p3, p2, size));
-  if (edge.fromEnd === "arrow") arrows.push(arrowAt(p0, p1, size));
+  if ((edge.toEnd ?? "arrow") === "arrow") addArrow(p3, p2);
+  if (edge.fromEnd === "arrow") addArrow(p0, p1);
   const r = (p: Point) => `${round(p.x)} ${round(p.y)}`;
   return {
     d: `M ${r(p0)} C ${r(p1)}, ${r(p2)}, ${r(p3)}`,
     controls: pts,
     arrows,
+    ...(arrowheads ? { arrowheads } : {}),
     mid: bezierAt(pts, 0.5),
   };
 }

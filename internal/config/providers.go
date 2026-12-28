@@ -47,7 +47,9 @@ type ProviderConfig struct {
 	// UserAgent selects the SDK identity (empty, openai, anthropic) or Coddy.
 	// Only OpenAI-compatible and Anthropic-compatible providers use it.
 	UserAgent string `yaml:"user_agent,omitempty"`
-	APIKey    string `yaml:"api_key"`
+	// CacheTTL sets the lifetime of Anthropic prompt cache entries. Empty uses the provider default.
+	CacheTTL string `yaml:"cache_ttl,omitempty"`
+	APIKey   string `yaml:"api_key"`
 	// APIKeyCommand is an optional credential-helper command. When api_key is empty,
 	// the command is run via the shell and its trimmed stdout is used as the key
 	// (akin to git/docker credential helpers or AWS credential_process). This lets a
@@ -409,6 +411,14 @@ func (p *ProviderConfig) Validate() error {
 	}
 	if p.UserAgent != "" && p.UserAgent != "openai" && p.UserAgent != "anthropic" && p.UserAgent != "coddy" {
 		return fmt.Errorf("providers[%s]: user_agent must be openai, anthropic or coddy", p.Name)
+	}
+	if p.CacheTTL != "" {
+		if p.Type != "anthropic" {
+			return fmt.Errorf("providers[%s].cache_ttl: only supported for type anthropic", p.Name)
+		}
+		if p.CacheTTL != "5m" && p.CacheTTL != "1h" {
+			return fmt.Errorf("providers[%s].cache_ttl: must be empty, 5m or 1h", p.Name)
+		}
 	}
 	if err := validateProxySetting(p.Proxy); err != nil {
 		// The message opens with "proxy:", so the path it names is the key

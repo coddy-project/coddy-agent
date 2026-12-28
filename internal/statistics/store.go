@@ -23,29 +23,35 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
+type CacheWrites struct {
+	FiveMinutes int64 `json:"fiveMinutes,omitempty"`
+	OneHour     int64 `json:"oneHour,omitempty"`
+}
+
 // Event contains counters and identities only, never prompts or responses.
 // Input includes Cached; reasoning output is already part of Output.
 type Event struct {
-	ID         string    `json:"id"`
-	Dataset    string    `json:"dataset"`
-	Session    string    `json:"session"`
-	Project    string    `json:"project,omitempty"`
-	Source     string    `json:"source,omitempty"`
-	Provider   string    `json:"provider,omitempty"`
-	Model      string    `json:"model,omitempty"`
-	Reasoning  string    `json:"reasoning,omitempty"`
-	Kind       string    `json:"kind"`
-	At         time.Time `json:"at"`
-	RecordedAt time.Time `json:"recordedAt"`
-	StartedAt  time.Time `json:"startedAt,omitempty"`
-	Input      *int64    `json:"inputTokens"`
-	Output     *int64    `json:"outputTokens"`
-	Cached     *int64    `json:"cachedTokens"`
-	ActiveMS   *int64    `json:"activeMs"`
-	CostUSD    *float64  `json:"costUsd"`
-	Requests   int64     `json:"requests"`
-	Skills     []string  `json:"skills,omitempty"`
-	Imported   bool      `json:"imported,omitempty"`
+	ID          string      `json:"id"`
+	Dataset     string      `json:"dataset"`
+	Session     string      `json:"session"`
+	Project     string      `json:"project,omitempty"`
+	Source      string      `json:"source,omitempty"`
+	Provider    string      `json:"provider,omitempty"`
+	Model       string      `json:"model,omitempty"`
+	Reasoning   string      `json:"reasoning,omitempty"`
+	Kind        string      `json:"kind"`
+	At          time.Time   `json:"at"`
+	RecordedAt  time.Time   `json:"recordedAt"`
+	StartedAt   time.Time   `json:"startedAt,omitempty"`
+	Input       *int64      `json:"inputTokens"`
+	Output      *int64      `json:"outputTokens"`
+	Cached      *int64      `json:"cachedTokens"`
+	CacheWrites CacheWrites `json:"cacheWrites,omitzero"`
+	ActiveMS    *int64      `json:"activeMs"`
+	CostUSD     *float64    `json:"costUsd"`
+	Requests    int64       `json:"requests"`
+	Skills      []string    `json:"skills,omitempty"`
+	Imported    bool        `json:"imported,omitempty"`
 }
 
 // Price is a custom tariff per million tokens in Currency, which defaults to

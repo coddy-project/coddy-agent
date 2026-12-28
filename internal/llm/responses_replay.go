@@ -172,6 +172,8 @@ func responsesReplayRow(content, reasoning string, calls []ToolCall) string {
 }
 
 type responsesWireOptions struct {
+	instructionPrefix                                     string
+	codex, persistent                                     bool
 	leadingDeveloper, dynamicInstructions, losslessReplay bool
 	validateTerminal                                      bool
 	scope                                                 string
@@ -184,6 +186,7 @@ type responsesWireOptions struct {
 }
 
 type responsesReplayRequest struct {
+	persistent       bool
 	enabled          bool
 	skipCapture      bool
 	validateTerminal bool
@@ -324,6 +327,7 @@ type replayWireItem struct {
 	Role      string `json:"role,omitempty"`
 	Status    string `json:"status"`
 	CallID    string `json:"call_id"`
+	Namespace string `json:"namespace,omitempty"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
 	Content   []struct {
@@ -349,7 +353,7 @@ func unambiguousResponsesObject(item gjson.Result, kind string) bool {
 	item.ForEach(func(key, value gjson.Result) bool {
 		name := key.String()
 		switch strings.ToUpper(name) {
-		case "TYPE", "ROLE", "ID", "CALL_ID", "NAME", "ARGUMENTS", "STATUS", "CONTENT", "SUMMARY":
+		case "TYPE", "ROLE", "ID", "CALL_ID", "NAMESPACE", "NAME", "ARGUMENTS", "STATUS", "CONTENT", "SUMMARY":
 			valid = !seen[name] && name == strings.ToLower(name)
 			seen[name] = true
 			if name == "type" {
@@ -411,8 +415,32 @@ func validResponsesTextParts(item gjson.Result, kind string) bool {
 	return valid
 }
 
+// Only Persistent declares a namespace. A name from an undeclared namespace
+// must never resolve to a local tool. Older Responses routes keep their
+// existing flat names. Saved items retain the clock name for replay.
+func (s *responsesReplayStream) resolveNamespace(i *replayWireItem) bool {
+	if s != nil && !s.persistent {
+		return i.Namespace == ""
+	}
+	switch i.Namespace {
+	case "":
+		return s == nil || i.Name != CodexClockTime && i.Name != CodexClockSleep
+	case "clock":
+		return i.Name == "" || i.Name == "curr_time" || i.Name == "sleep"
+	default:
+		return false
+	}
+}
+
+func (i replayWireItem) toolName() string {
+	if i.Namespace != "" && i.Name != "" {
+		return i.Namespace + "." + i.Name
+	}
+	return i.Name
+}
+
 func (i replayWireItem) call() ToolCall {
-	return ToolCall{ID: i.CallID, Name: i.Name, InputJSON: i.Arguments}
+	return ToolCall{ID: i.CallID, Name: i.toolName(), InputJSON: i.Arguments}
 }
 
 type projectedResponsesOutput struct {
@@ -485,13 +513,13 @@ func parseObservedOutput(raw []json.RawMessage, stop string, live bool, stream *
 			}
 		case "function_call":
 			id := strings.TrimSpace(item.CallID)
-			if id == "" || strings.TrimSpace(item.Name) == "" || callIDs[id] || output.cut != nil {
+			if id == "" || strings.TrimSpace(item.Name) == "" || callIDs[id] || output.cut != nil || !stream.resolveNamespace(&item) {
 				return projectedResponsesOutput{}, false
 			}
 			callIDs[id] = true
 			if stream != nil {
-				identity, ok := stream.callAliases.bind(position, item.ID, item.CallID, item.Name)
-				if !ok {
+				identity, ok := stream.callAliases.bind(position, item.ID, item.CallID, item.Name, item.Namespace)
+				if !ok || identity.namespace != replayFieldDigest(item.Namespace) {
 					return projectedResponsesOutput{}, false
 				}
 				terminalCalls[identity.keys[responsesCallID]] = item.Arguments
@@ -541,6 +569,9 @@ func replayItemsMatch(raw []json.RawMessage, resp *Response) bool {
 // servers omit it; their indexed done events can stand in only when the
 // observed indexes are contiguous and none of their item identities conflict.
 type responsesReplayStream struct {
+	persistent                                             bool
+	continueTurn                                           bool
+	progressName                                           string
 	finished, invalid, invalidFallback, fallbackOverBudget bool
 	sawCall, sawDone                                       bool
 	transformed                                            bool
@@ -587,7 +618,7 @@ func replayFieldDigest(field string) [32]byte {
 }
 
 func (s *responsesReplayStream) observeArguments(ev responses.ResponseStreamEventUnion) {
-	fields, ok := responsesWireFields(gjson.Parse(ev.RawJSON()), "output_index", "item_id", "call_id", "name", "delta", "arguments")
+	fields, ok := responsesWireFields(gjson.Parse(ev.RawJSON()), "output_index", "item_id", "call_id", "name", "namespace", "delta", "arguments")
 	index, indexOK := responsesWireIndex(fields["output_index"])
 	done := ev.Type == "response.function_call_arguments.done"
 	value := fields["delta"]
@@ -599,7 +630,14 @@ func (s *responsesReplayStream) observeArguments(ev responses.ResponseStreamEven
 		s.invalid = true
 		return
 	}
-	identity, ok := s.callAliases.bind(index, fields["item_id"].Str, fields["call_id"].Str, fields["name"].Str)
+	// Argument fragments may repeat the short function name without its
+	// namespace. Bind both parts independently across the whole stream.
+	namespace := fields["namespace"].Str
+	if !responsesWireType(fields["namespace"], gjson.String, true) || namespace != "" && (!s.persistent || namespace != "clock") {
+		s.invalid = true
+		return
+	}
+	identity, ok := s.callAliases.bind(index, fields["item_id"].Str, fields["call_id"].Str, fields["name"].Str, namespace)
 	if !ok || identity == nil || len(s.arguments) >= maxResponsesArgumentFragments || len(value.Str) > maxResponsesCanonicalBytes-s.argumentBytes {
 		s.invalid = true
 		return
@@ -616,6 +654,7 @@ func (s *responsesReplayStream) observeArguments(ev responses.ResponseStreamEven
 
 func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion, strict bool) {
 	s.currentCall = nil
+	s.progressName = ""
 	if s.finished || s.invalid {
 		s.invalid = true
 		return
@@ -648,6 +687,15 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion, s
 			if !ok {
 				s.invalid = true
 				return
+			}
+			if s.persistent {
+				fields, valid := responsesWireFields(response, "end_turn")
+				flag := fields["end_turn"]
+				if !valid || flag.Type != gjson.Null && flag.Type != gjson.True && flag.Type != gjson.False {
+					s.invalid = true
+					return
+				}
+				s.continueTurn = flag.Type == gjson.False
 			}
 			s.output = terminal["output"].Raw
 			s.transformed = terminal["input_transformations"].Get("0").Exists()
@@ -683,7 +731,11 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion, s
 		}
 		if kind == "function_call" {
 			s.sawCall = true
-			identity, ok := s.callAliases.bind(index, canonical.ID, canonical.CallID, canonical.Name)
+			if !s.resolveNamespace(&canonical) {
+				s.invalid = true
+				return
+			}
+			identity, ok := s.callAliases.bind(index, canonical.ID, canonical.CallID, canonical.Name, canonical.Namespace)
 			if !ok {
 				s.invalid = true
 				return
@@ -695,6 +747,7 @@ func (s *responsesReplayStream) observe(ev responses.ResponseStreamEventUnion, s
 				}
 			}
 			call := canonical.call()
+			s.progressName = call.Name
 			if done {
 				s.recordCall(&s.provisionalCalls, call, canonical.Status)
 			} else if call.ID != "" && call.Name != "" {

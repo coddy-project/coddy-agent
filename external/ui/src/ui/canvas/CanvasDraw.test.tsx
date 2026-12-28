@@ -116,6 +116,70 @@ function drawing(editing?: CanvasItem) {
 }
 
 describe("CanvasDraw", () => {
+  it("distinguishes undoing a step from exiting Draw", async () => {
+    const { layer, onExit } = drawing();
+    const undo = screen.getByRole("button", { name: "Undo last action" });
+    expect(undo).toHaveAttribute("title", expect.stringContaining("Ctrl+Z"));
+    expect(undo).toBeDisabled();
+    expect(undo.querySelector("svg")).not.toBeNull();
+    expect(ru["canvas.draw.cancel"]).toBe("Выйти");
+    for (const x of [10, 30]) {
+      pointer(layer, "pointerdown", x, 20);
+      pointer(layer, "pointerup", x, 20);
+    }
+    fireEvent.click(undo);
+    const expectFirstMark = () => {
+      expect(layer.querySelectorAll("circle")).toHaveLength(1);
+      expect(layer.querySelector("circle")).toHaveAttribute("cx", "10");
+    };
+    expectFirstMark();
+    const exit = screen.getByRole("button", { name: "Exit" });
+    fireEvent.click(exit);
+    expect(await screen.findByRole("dialog")).toHaveAccessibleName(
+      "Exit drawing mode?",
+    );
+    const stay = screen.getByRole("button", { name: "Stay" });
+    await waitFor(() => expect(stay).toHaveFocus());
+    fireEvent.click(stay);
+    expect(onExit).not.toHaveBeenCalled();
+    expectFirstMark();
+    fireEvent.click(exit);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Exit without saving" }),
+    );
+    await waitFor(() => expect(onExit).toHaveBeenCalledOnce());
+    expect(canvasWrite).not.toHaveBeenCalled();
+  });
+  it.each([{ ctrlKey: true }, { metaKey: true }])(
+    "undoes a stroke with KeyZ on a Russian layout (%o)",
+    (modifier) => {
+      const { layer, onExit } = drawing();
+      pointer(layer, "pointerdown", 10, 20);
+      pointer(layer, "pointerup", 10, 20);
+      const shortcut = { key: "я", code: "KeyZ", ...modifier };
+      expect(fireEvent.keyDown(layer, shortcut)).toBe(false);
+      expect(layer.querySelector("circle")).toBeNull();
+      expect(onExit).not.toHaveBeenCalled();
+      expect(canvasWrite).not.toHaveBeenCalled();
+    },
+  );
+  it("leaves text undo and modified shortcuts alone", () => {
+    const { layer } = drawing();
+    pointer(layer, "pointerdown", 10, 20);
+    pointer(layer, "pointerup", 10, 20);
+    const shortcut = { key: "z", code: "KeyZ", ctrlKey: true };
+    for (const extra of [
+      { shiftKey: true },
+      { altKey: true },
+      { isComposing: true },
+    ]) {
+      expect(fireEvent.keyDown(layer, { ...shortcut, ...extra })).toBe(true);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Text" }));
+    pointer(layer, "pointerdown", 20, 30);
+    expect(fireEvent.keyDown(screen.getByRole("textbox"), shortcut)).toBe(true);
+    expect(layer.querySelectorAll("circle")).toHaveLength(1);
+  });
   it("blocks edits and saves until an existing sketch loads", async () => {
     const read = deferred<SketchData>();
     vi.mocked(readSketch).mockReturnValue(read.promise);
@@ -136,7 +200,7 @@ describe("CanvasDraw", () => {
     pointer(layer, "pointerdown", 30, 30);
     pointer(layer, "pointerup", 30, 30);
     expect(screen.getByRole("button", { name: "Done" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exit" }));
     await waitFor(() => expect(onExit).toHaveBeenCalledOnce());
   });
 
@@ -317,7 +381,7 @@ describe("CanvasDraw", () => {
     const touch = (el: Element) =>
       fireEvent.touchStart(el, { cancelable: true });
     expect(touch(surface)).toBe(false);
-    expect(touch(screen.getByRole("button", { name: "Cancel" }))).toBe(true);
+    expect(touch(screen.getByRole("button", { name: "Exit" }))).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Text" }));
     Object.defineProperty(surface, "setPointerCapture", { value: vi.fn() });
     pointer(surface, "pointerdown", 10, 10);
@@ -413,14 +477,15 @@ describe("CanvasDraw", () => {
     act(() => {
       answer = leaveDraw();
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Keep" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
     expect(await answer).toBe(false);
     expect(hasDrawGuard()).toBe(true);
     fireEvent.keyDown(window, { key: "z", ctrlKey: true });
     expect(hasDrawGuard()).toBe(false);
   });
   it("labels the safe action as continuing, not saving", () => {
-    expect(ru["canvas.draw.keep"]).toBe("Продолжить рисовать");
+    expect(ru["canvas.draw.keep"]).toBe("Остаться");
+    expect(ru["canvas.draw.discardAction"]).toBe("Выйти без сохранения");
   });
   it("opens the discard dialog inside the fullscreen pane", async () => {
     const board: CanvasBoard = {
@@ -458,7 +523,7 @@ describe("CanvasDraw", () => {
     Object.defineProperty(layer, "setPointerCapture", { value: vi.fn() });
     pointer(layer, "pointerdown", 20, 30);
     pointer(layer, "pointerup", 20, 30);
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exit" }));
     expect(pane.contains(await screen.findByRole("dialog"))).toBe(true);
     Object.defineProperty(document, "fullscreenElement", {
       configurable: true,

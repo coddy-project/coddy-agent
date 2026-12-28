@@ -862,6 +862,41 @@ async function checkCardEditing(sid) {
   const { page, context } = await openPage();
   try {
     await openEditingBoard(page, sid, file);
+    // Repeated real mouse pans must not turn a text selection into native drag.
+    if (ENGINE === "chromium") {
+      await page.getByTestId("canvas-mode-interact").click();
+      const start = await page.evaluate(() => {
+        const board = document.querySelector("[data-testid=canvas-board]");
+        const r = board.getBoundingClientRect();
+        const x = r.left + 14;
+        const y = r.top + r.height * 0.66;
+        return { x, y, empty: document.elementFromPoint(x, y) === board };
+      });
+      check("the pan starts on empty board background", start.empty);
+      const cameraX = () =>
+        page.$eval(
+          "[data-testid=canvas-world]",
+          (world) =>
+            new DOMMatrixReadOnly(getComputedStyle(world).transform).m41,
+        );
+      const moves = [];
+      for (let i = 0; i < 2; i++) {
+        const before = await cameraX();
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        await page.mouse.move(start.x + 237, start.y + 73, { steps: 36 });
+        await page.mouse.up();
+        moves.push((await cameraX()) - before);
+      }
+      check(
+        "repeated empty board mouse pans move the camera fully",
+        start.empty && moves.every((move) => Math.abs(move - 237) < 1),
+        JSON.stringify(moves),
+      );
+      await page.evaluate(() => window.getSelection()?.removeAllRanges());
+      await page.getByTestId("canvas-fit").click();
+    }
+
     const board = page.getByTestId("canvas-board");
     const empty = await board.evaluate((el) => {
       const { x, y, width, height } = el.getBoundingClientRect();
@@ -875,13 +910,14 @@ async function checkCardEditing(sid) {
     });
     if (!empty) throw new Error("no empty board at the fixture's click points");
     const editor = page.getByTestId("canvas-edit-source");
-    const field = page.getByTestId("canvas-bar-field");
+    const field = page.locator("#composer");
     const nodes = () =>
       JSON.parse(fs.readFileSync(path.join(workspace, file), "utf8")).nodes;
 
     await page.mouse.dblclick(empty.x, empty.y);
     await editor.waitFor({ timeout: writeTimeout });
     await editor.fill("## Receipt");
+    await page.getByTestId("canvas-compose-open").click();
     await field.click();
     const created = await until(
       "the new card saved on blur",
@@ -1017,6 +1053,51 @@ async function checkDraw(sid, width) {
       () => done.isEnabled(),
       writeTimeout,
     );
+    if (!phone && ENGINE === "chromium") {
+      const strokes = surface.locator(":scope > g > g");
+      const firstStroke = await strokes.first().innerHTML();
+      const addStroke = async () => {
+        await page.mouse.move(stroke[0][0], stroke[0][1] + 30);
+        await page.mouse.down();
+        for (const [px, py] of stroke.slice(1))
+          await page.mouse.move(px, py + 30, { steps: 3 });
+        await page.mouse.up();
+        await until(
+          "a second draw stroke",
+          async () => (await strokes.count()) === 2,
+          writeTimeout,
+        );
+      };
+      const oneOriginal = async () =>
+        (await strokes.count()) === 1 &&
+        (await strokes.first().innerHTML()) === firstStroke;
+      const checkUndo = async (label, action) => {
+        await addStroke();
+        await action();
+        check(label, await until(label, oneOriginal, writeTimeout));
+      };
+      await checkUndo("the draw Undo button removes only the last stroke", () =>
+        toolbar.getByTestId("canvas-draw-undo").click(),
+      );
+      await checkUndo("Ctrl+Z removes only the last draw stroke", () =>
+        page.keyboard.press("Control+z"),
+      );
+      await checkUndo(
+        "Ctrl+я with KeyZ removes only the last draw stroke",
+        () =>
+          page.evaluate(() => {
+            document.activeElement.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "я",
+                code: "KeyZ",
+                ctrlKey: true,
+                bubbles: true,
+                cancelable: true,
+              }),
+            );
+          }),
+      );
+    }
     await shoot(page, `canvas-draw-dark-${width}`);
     await done.click({ timeout: writeTimeout });
     const sketch = await until(
@@ -1114,7 +1195,17 @@ async function checkAskSketch() {
     await bar
       .getByText(ASK_SKETCH.file, { exact: true })
       .waitFor({ timeout: writeTimeout });
-    await page.getByTestId("canvas-bar-field").fill(ASK_TEXT);
+    check(
+      "Ask Coddy opens the shared composer with a removable sketch",
+      (await bar.locator("#composer").isVisible()) &&
+        (await bar
+          .locator(".canvas-pick--sketch")
+          .getByTestId("canvas-sketch-remove")
+          .isVisible()) &&
+        (await page.locator("#composer").count()) === 1,
+    );
+    await bar.locator("#composer").press("End");
+    await bar.locator("#composer").pressSequentially(ASK_TEXT);
     const firstProviderRequest = model.requests.length;
     const [post] = await Promise.all([
       page.waitForRequest(
@@ -1123,7 +1214,7 @@ async function checkAskSketch() {
           new URL(req.url()).pathname.endsWith("/v1/responses"),
         { timeout: 15000 },
       ),
-      bar.getByTestId("canvas-send").click(),
+      bar.locator("#btn-send").click(),
     ]);
     const payload = post.postDataJSON();
     const files = payload.inline_files ?? [];
@@ -1199,6 +1290,11 @@ async function checkAskSketch() {
         ),
     );
 
+    check(
+      "composer stays open after sending a sketch",
+      await bar.locator("#composer").isVisible(),
+    );
+    await bar.getByTestId("canvas-compose-close").click();
     await bar.getByTestId("canvas-chat").click();
     const rendered = page.getByTestId("md-figure-img");
     await until(
@@ -1291,7 +1387,7 @@ try {
       );
     }),
   );
-  const shop = await frameFor(page, "Shop");
+  let shop = await frameFor(page, "Shop");
   const before = await shop.evaluate(
     () => document.getElementById("count").textContent,
   );
@@ -1374,34 +1470,267 @@ try {
   );
 
   // ------------------------------------------------------------- comment mode
+  const canvasBar = page.getByTestId("canvas-bar");
+  const draft = page.locator("#composer");
+  check("there is exactly one main composer", (await draft.count()) === 1);
+  await canvasBar.getByTestId("canvas-chat").click();
+  await draft.fill("Existing draft. ");
+  await showCanvas(page, sid);
+  shop = await frameFor(page, "Shop");
   await page.getByTestId("canvas-mode-comment").click();
-  await clickInFrame(page, shop, "h1.hero");
-  await page.getByTestId("canvas-popover").waitFor();
-  await page.getByTestId("canvas-popover-note").fill("Make it larger");
-  await shoot(page, "canvas-comment-relay");
-  await page.getByTestId("canvas-popover-add").click();
+  for (const [selector, note] of [
+    ["h1.hero", "Make it larger"],
+    ["p.lead", "Remove this pick"],
+    ["#add", "Remove with Backspace"],
+  ]) {
+    await clickInFrame(page, shop, selector);
+    await page.getByTestId("canvas-popover").waitFor();
+    await page.getByTestId("canvas-popover-note").fill(note);
+    await page.getByTestId("canvas-popover-add").click();
+  }
   check(
-    "the pick is a chip of the bar",
-    (await page.getByTestId("canvas-pick").textContent()).includes("h1.hero"),
+    "three picks accumulate without opening the composer",
+    (await canvasBar.getByTestId("canvas-compose-open").isVisible()) &&
+      (
+        await canvasBar.getByTestId("canvas-compose-count").textContent()
+      ).trim() === "3" &&
+      !(await canvasBar.locator("#composer").isVisible()),
   );
-  await page.getByTestId("canvas-bar-field").fill("Keep the colours.");
-  await page.getByTestId("canvas-send").click();
+  const geometry = () =>
+    page.getByTestId("canvas-world").evaluate((el) => ({
+      transform: getComputedStyle(el).transform,
+      rect: [
+        ...[
+          el.getBoundingClientRect().x,
+          el.getBoundingClientRect().y,
+          el.getBoundingClientRect().width,
+          el.getBoundingClientRect().height,
+        ],
+      ],
+    }));
+  const checkComposeTools = async (state) => {
+    const result = await canvasBar.evaluate((bar) => {
+      const tools = bar.querySelector(".canvas-compose-tools");
+      const container = bar.getBoundingClientRect();
+      const rect = tools.getBoundingClientRect();
+      const buttons = [...tools.querySelectorAll(":scope > button")]
+        .filter((button) => button.getBoundingClientRect().width > 0)
+        .sort(
+          (a, b) =>
+            a.getBoundingClientRect().left - b.getBoundingClientRect().left,
+        )
+        .map((button) => button.dataset.testid);
+      return {
+        offset: (rect.left + rect.right - container.left - container.right) / 2,
+        buttons,
+      };
+    });
+    const expected = [
+      "canvas-chat",
+      ...(result.buttons.includes("canvas-hold") ? ["canvas-hold"] : []),
+      `canvas-compose-${state === "closed" ? "open" : "close"}`,
+    ];
+    check(
+      `canvas tools are centered and ordered in the ${state} state`,
+      Math.abs(result.offset) <= 1 &&
+        JSON.stringify(result.buttons) === JSON.stringify(expected),
+      JSON.stringify(result),
+    );
+  };
+  if (ENGINE === "chromium") await checkComposeTools("closed");
+  const beforeOpen = await geometry();
+  await canvasBar.getByTestId("canvas-compose-open").click();
+  const afterOpen = await geometry();
+  if (ENGINE === "chromium") {
+    await checkComposeTools("open");
+    const target = canvasBar.locator(".canvas-compose-target");
+    const ring = target.getByTestId("composer-context-ring-host");
+    await ring.hover();
+    await page.waitForTimeout(300);
+    const overflow = await target.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      scrollLeft: el.scrollLeft,
+    }));
+    check(
+      "hovering the context ring causes no horizontal composer overflow",
+      overflow.scrollWidth <= overflow.clientWidth + 1 &&
+        Math.abs(overflow.scrollLeft) <= 1,
+      JSON.stringify(overflow),
+    );
+    await ring.click();
+    const panel = page.getByTestId("context-breakdown-popover");
+    await panel.waitFor({ state: "visible" });
+    const panelGeometry = await panel.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      let unclipped =
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.left >= 0 &&
+        rect.top >= 0 &&
+        rect.right <= innerWidth &&
+        rect.bottom <= innerHeight;
+      for (
+        let parent = el.parentElement;
+        parent;
+        parent = parent.parentElement
+      ) {
+        const style = getComputedStyle(parent);
+        const r = parent.getBoundingClientRect();
+        if (["hidden", "clip", "auto", "scroll"].includes(style.overflowX))
+          unclipped &&= rect.left >= r.left - 1 && rect.right <= r.right + 1;
+        if (["hidden", "clip", "auto", "scroll"].includes(style.overflowY))
+          unclipped &&= rect.top >= r.top - 1 && rect.bottom <= r.bottom + 1;
+      }
+      const hit = document.elementFromPoint(
+        (rect.left + rect.right) / 2,
+        (rect.top + rect.bottom) / 2,
+      );
+      return {
+        unclipped,
+        hit: !!hit && el.contains(hit),
+        rect: [rect.left, rect.top, rect.right, rect.bottom],
+      };
+    });
+    check(
+      "the context panel is visible, unclipped and receives pointer hits",
+      panelGeometry.unclipped && panelGeometry.hit,
+      JSON.stringify(panelGeometry),
+    );
+    await ring.click();
+    await panel.waitFor({ state: "hidden" });
+  }
+  check(
+    "opening the overlay leaves the fitted board in place",
+    JSON.stringify(beforeOpen) === JSON.stringify(afterOpen),
+  );
+  check(
+    "the shared composer moves into the canvas bar",
+    (await draft.count()) === 1 &&
+      (await canvasBar.locator("#composer").isVisible()),
+  );
+  check(
+    "the canvas draft does not contain the background chat draft",
+    !(await draft.inputValue()).includes("Existing draft."),
+  );
+  const picks = canvasBar.getByTestId("canvas-pick");
+  await until(
+    "three visible mirror picks",
+    async () => (await picks.count()) === 3,
+  );
+  await shop.evaluate(() => {
+    window.__testCanvasHighlight = null;
+    window.addEventListener("message", (event) => {
+      if (
+        event.source === window.parent &&
+        event.data?.proto === "coddy-canvas/1" &&
+        event.data?.type === "highlight"
+      ) {
+        window.__testCanvasHighlight = event.data.selector;
+      }
+    });
+  });
+  await picks.first().hover();
+  const highlighted = await until(
+    "the hovered pick highlights its frame element",
+    () =>
+      shop.evaluate(() => {
+        const selector = window.__testCanvasHighlight;
+        if (typeof selector !== "string" || !selector) return "";
+        try {
+          return document.querySelector(selector) ===
+            document.querySelector("h1.hero")
+            ? selector
+            : "";
+        } catch {
+          return "";
+        }
+      }),
+  );
+  check(
+    "hovering the mirror token highlights h1.hero",
+    !!highlighted,
+    highlighted,
+  );
+  await page.mouse.move(0, 0);
+  const cleared = await until("the highlight clears on pointer leave", () =>
+    shop.evaluate(() => window.__testCanvasHighlight === ""),
+  );
+  check("leaving the mirror token clears the highlight", cleared);
+  await draft.focus();
+  await draft.evaluate((el) =>
+    el.setSelectionRange(el.value.length, el.value.length),
+  );
+  await page.keyboard.insertText(" Keep the colours.");
+  await shoot(page, "canvas-compose-picks-dark-1280", { blur: false });
+  await picks.nth(1).locator("button").click();
+  await until(
+    "two picks after removing one by button",
+    async () => (await picks.count()) === 2,
+  );
+  // The mirror exposes the same literal as the textarea, including NBSP.
+  const lastLiteral = await picks.last().textContent();
+  const value = await draft.inputValue();
+  const tokenEnd = value.indexOf(lastLiteral) + lastLiteral.length;
+  if (tokenEnd < lastLiteral.length)
+    throw new Error("last pick missing from draft");
+  await draft.focus();
+  await draft.evaluate((el, end) => el.setSelectionRange(end, end), tokenEnd);
+  await draft.press("Backspace");
+  await until(
+    "one pick after Backspace",
+    async () => (await picks.count()) === 1,
+  );
+  check(
+    "only the intended pick remains",
+    (await picks.first().textContent()).includes("h1.hero"),
+    JSON.stringify({ lastLiteral, tokenEnd }),
+  );
+  const [pickPost] = await Promise.all([
+    page.waitForRequest(
+      (req) =>
+        req.method() === "POST" &&
+        new URL(req.url()).pathname.endsWith("/v1/responses"),
+    ),
+    canvasBar.locator("#btn-send").click(),
+  ]);
+  const pickInput = pickPost.postDataJSON().input;
+  check(
+    "only the remaining pick and note are sent",
+    pickInput.includes("h1.hero") &&
+      pickInput.includes("Make it larger") &&
+      !pickInput.includes("Remove this pick") &&
+      !pickInput.includes("Remove with Backspace") &&
+      !pickInput.includes("Existing draft.") &&
+      pickInput.includes("Keep the colours."),
+  );
   await until(
     "the turn of the pick to end",
     async () => {
-      const res = await relayApi(`/coddy/sessions/${sid}/messages`);
-      const body = await res.text();
-      return body.includes("h1.hero`:") &&
+      const body = await (
+        await relayApi(`/coddy/sessions/${sid}/messages`)
+      ).text();
+      return (
+        body.includes("h1.hero`:") &&
         body.includes("On the canvas, `site/index.html`") &&
         body.includes("Make it larger")
-        ? body
-        : "";
+      );
     },
     30000,
   );
   check(
-    "the pick reached the chat as a prompt with the selector and the note",
-    true,
+    "composer stays open after sending a pick",
+    await canvasBar.locator("#composer").isVisible(),
+  );
+  await canvasBar.getByTestId("canvas-compose-close").click();
+  check(
+    "closing canvas composition restores the untouched chat draft",
+    (await draft.isVisible()) &&
+      (await draft.inputValue()) === "Existing draft. ",
+  );
+  check(
+    "chat navigation is available when collapsed",
+    await canvasBar.getByTestId("canvas-chat").isVisible(),
   );
 
   // --------------------------------------------------------- inspect reports
@@ -1464,8 +1793,9 @@ try {
     e.dataset.mark = "kept";
   });
   // The edit is asked from the canvas's own bar, so the window stays open.
-  await page.getByTestId("canvas-bar-field").fill("Make the button say Buy");
-  await page.getByTestId("canvas-send").click();
+  await page.getByTestId("canvas-compose-open").click();
+  await page.locator("#composer").fill("Make the button say Buy");
+  await page.locator("#btn-send").click();
   const reloaded = await until(
     "the shop frame to reload",
     async () => {
@@ -1953,11 +2283,9 @@ try {
     check("a frame on the open node", false, JSON.stringify(openBoard));
   }
 
-  // ------------------------------------------- a long prompt bar on a phone
-  // Many picks and a long prompt on a phone: the bar stays within the window,
-  // Send stays on screen and every pick can be scrolled to (issue #569).
+  // ------------------------------------------- a long shared composer on a phone
   {
-    const ph = await openPage({ width: 390, height: 540 });
+    const ph = await openPage({ width: 390, height: 540, hasTouch: true });
     await ph.page.goto(
       `${RELAY}/?lang=en#/s/${sid}/files?path=canvas%2Fsite.canvas`,
     );
@@ -1979,135 +2307,100 @@ try {
       ".card:nth-child(2)",
       ".card:nth-child(3)",
     ];
-    for (const sel of targets) {
-      const had = await ph.page.getByTestId("canvas-pick").count();
+    for (const [i, sel] of targets.entries()) {
       await clickInFrame(ph.page, shopPh, sel);
       await ph.page.getByTestId("canvas-popover").waitFor({ timeout: 3000 });
       await ph.page
         .getByTestId("canvas-popover-note")
-        .fill(`Make ${sel} clearer and closer to the brand`);
+        .fill(`Make ${sel} clearer`);
       await ph.page.getByTestId("canvas-popover-add").click();
-      await until("the pick", async () =>
-        (await ph.page.getByTestId("canvas-pick").count()) > had ? 1 : 0,
+      await until(
+        "the collapsed pick count",
+        async () =>
+          (
+            await ph.page.getByTestId("canvas-compose-count").textContent()
+          ).trim() === String(i + 1),
       );
     }
-    await ph.page
-      .getByTestId("canvas-bar-field")
-      .fill(
+    const bar = ph.page.getByTestId("canvas-bar");
+    await bar.getByTestId("canvas-compose-open").click();
+    const field = bar.locator("#composer");
+    await field.focus();
+    await field.evaluate((el) =>
+      el.setSelectionRange(el.value.length, el.value.length),
+    );
+    await ph.page.keyboard.insertText(
+      "\n" +
         Array.from(
           { length: 14 },
           (_, i) => `Line ${i + 1} of the prompt.`,
         ).join("\n"),
-      );
+    );
+    await shoot(ph.page, "canvas-compose-picks-dark-390", { blur: false });
     for (const height of [540, 360]) {
       await ph.page.setViewportSize({ width: 390, height });
-      const bar = await ph.page.evaluate(() => {
-        // Filling the field may make the browser scroll the outer Files body
-        // to its caret. Reset that outer position once; the assertions below
-        // may move only the two local prompt-bar scrollers.
-        for (const el of document.querySelectorAll(".files-file-body")) {
-          el.scrollTop = 0;
-        }
-        const rect = (el) => {
-          const b = el.getBoundingClientRect();
-          return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
-        };
-        const rounded = (el) => {
-          const b = rect(el);
-          return { top: Math.round(b.top), bottom: Math.round(b.bottom) };
-        };
-        const pane = rect(document.querySelector("[data-testid=canvas-view]"));
-        const win = rect(document.querySelector("[data-testid=files-view]"));
-        // Intersect the target with the pane and every clipping ancestor. A
-        // rectangle alone does not prove that a zero-height clip shows anything.
-        const visibleRect = (target) => {
-          const t = rect(target);
-          const visible = {
-            top: Math.max(0, pane.top, win.top, t.top),
-            bottom: Math.min(innerHeight, pane.bottom, win.bottom, t.bottom),
-            left: Math.max(0, pane.left, win.left, t.left),
-            right: Math.min(innerWidth, pane.right, win.right, t.right),
-          };
-          for (let el = target.parentElement; el; el = el.parentElement) {
-            const style = getComputedStyle(el);
-            const clips = ["auto", "scroll", "hidden", "clip"];
-            if (
-              clips.includes(style.overflowY) ||
-              clips.includes(style.overflowX)
-            ) {
-              const b = rect(el);
-              visible.top = Math.max(visible.top, b.top);
-              visible.bottom = Math.min(visible.bottom, b.bottom);
-              visible.left = Math.max(visible.left, b.left);
-              visible.right = Math.min(visible.right, b.right);
-            }
-          }
-          return visible;
-        };
-        // A finger scrolls the picks or, on a very short pane, the bar itself.
-        // The rest of the Files window must not move to make the check pass.
-        const reach = (target, whole = true) => {
-          for (const el of [
-            target.closest(".canvas-picks"),
-            target.closest(".canvas-bar"),
-          ]) {
-            if (!el || el.scrollHeight <= el.clientHeight + 1) continue;
-            const t = rect(target);
-            const b = rect(el);
-            if (t.top < b.top) el.scrollTop -= b.top - t.top;
-            else if (t.bottom > b.bottom) el.scrollTop += t.bottom - b.bottom;
-          }
-          const t = rect(target);
-          const v = visibleRect(target);
-          const width = Math.max(
-            0,
-            Math.min(t.right, v.right) - Math.max(t.left, v.left),
+      const measurements = await ph.page.evaluate(() => {
+        const board = document
+          .querySelector("[data-testid=canvas-board]")
+          .getBoundingClientRect();
+        const visible = (el) => {
+          const r = el.getBoundingClientRect();
+          return (
+            r.width > 0 &&
+            r.height > 0 &&
+            r.top >= 0 &&
+            r.bottom <= innerHeight &&
+            r.left >= 0 &&
+            r.right <= innerWidth
           );
-          const height = Math.max(
-            0,
-            Math.min(t.bottom, v.bottom) - Math.max(t.top, v.top),
-          );
-          return whole
-            ? height >= t.bottom - t.top - 1 && width >= t.right - t.left - 1
-            : height >= Math.min(24, t.bottom - t.top) &&
-                width >= t.right - t.left - 1;
         };
-        const all = [...document.querySelectorAll("[data-testid=canvas-pick]")];
-        const unreachable = all
-          .map((el, i) => (reach(el) ? -1 : i))
-          .filter((i) => i >= 0);
-        const send = document.querySelector("[data-testid=canvas-send]");
-        const field = document.querySelector("[data-testid=canvas-bar-field]");
+        const picks = [
+          ...document.querySelectorAll(
+            "[data-testid=canvas-bar] [data-testid=canvas-pick]",
+          ),
+        ];
         return {
-          picks: all.length,
-          unreachable,
-          sendReached: reach(send),
-          fieldReached: reach(field, false),
-          shown: {
-            top: Math.round(Math.max(0, pane.top, win.top)),
-            bottom: Math.round(Math.min(innerHeight, pane.bottom, win.bottom)),
-          },
-          send: rounded(send),
-          field: rounded(field),
-          firstPick: all[0] ? rounded(all[0]) : null,
+          board: board.height,
+          picks: picks.length,
+          scroll: document.documentElement.scrollWidth <= innerWidth + 1,
+          send: visible(
+            document.querySelector("[data-testid=canvas-bar] #btn-send"),
+          ),
+          field: visible(
+            document.querySelector("[data-testid=canvas-bar] #composer"),
+          ),
         };
       });
       check(
-        `the phone at ${height}px has every pick`,
-        bar.picks === targets.length,
-        JSON.stringify(bar),
+        `phone ${height}px keeps board, composer and Send visible without horizontal overflow`,
+        measurements.board >= 100 &&
+          measurements.scroll &&
+          measurements.send &&
+          measurements.field,
+        JSON.stringify(measurements),
       );
       check(
-        `with many picks and a long prompt at ${height}px the field and Send can be reached`,
-        bar.sendReached && bar.fieldReached,
-        JSON.stringify(bar),
+        `phone ${height}px retains every pick`,
+        measurements.picks === targets.length,
+        JSON.stringify(measurements),
       );
-      check(
-        `every pick can be scrolled to at ${height}px`,
-        bar.unreachable.length === 0,
-        JSON.stringify(bar),
-      );
+      for (let i = 0; i < targets.length; i++) {
+        const pick = bar.getByTestId("canvas-pick").nth(i);
+        await pick.scrollIntoViewIfNeeded();
+        check(
+          `phone ${height}px reaches pick ${i + 1} and its remove button`,
+          (await pick.isVisible()) &&
+            (await pick.locator("button").isVisible()),
+        );
+      }
     }
+    await bar.getByTestId("canvas-pick").first().locator("button").click();
+    check(
+      "phone removes a pick",
+      (await bar.getByTestId("canvas-pick").count()) === targets.length - 1,
+    );
+    await bar.locator("#btn-send").click();
+    check("phone composer remains open after sending", await field.isVisible());
     await ph.context.close();
   }
 

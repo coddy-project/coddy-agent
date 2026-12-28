@@ -32,11 +32,12 @@ type ModelEntry struct {
 	// route; the session manager also reads it for models whose
 	// max_context_tokens is unset.
 	ContextWindow int `json:"context_window,omitempty"`
-	// Live OpenCode metadata. An explicit empty list suppresses id-based detection.
+	// Live provider metadata. An explicit empty list suppresses id-based detection.
 	MaxOutputTokens  int           `json:"max_output_tokens,omitempty"`
 	MaxTokens        int           `json:"max_tokens,omitempty"`
 	ReasoningLevels  *[]string     `json:"reasoning_levels,omitempty"`
 	ReasoningDefault string        `json:"reasoning_default,omitempty"`
+	CodexUltraEffort string        `json:"-"`
 	Price            *models.Price `json:"price,omitempty"`
 	// SupportedParameters is the listing's supported_parameters for the model:
 	// the request parameters it takes, as OpenRouter-style aggregators publish
@@ -49,6 +50,7 @@ type ModelEntry struct {
 	KimiThinkingType     string                        `json:"kimi_thinking_type,omitempty"`
 	KimiReasoningLevels  []string                      `json:"kimi_reasoning_levels,omitempty"`
 	KimiDefaultReasoning string                        `json:"kimi_default_reasoning,omitempty"`
+	PersistentBudget     CodexTurnBudget               `json:"-"`
 	Decisions            *config.DecisionsModelOptions `json:"decisions,omitempty"`
 }
 
@@ -483,8 +485,11 @@ func fetchCodexCatalogOnline(ctx context.Context, in ProviderInput, baseURL stri
 // codexModelCacheEntry is one row of the Codex model catalog, as served by the
 // backend and cached by the Codex CLI.
 type codexModelCacheEntry struct {
-	Slug        string `json:"slug"`
-	DisplayName string `json:"display_name"`
+	SupportedReasoningLevels  json.RawMessage `json:"supported_reasoning_levels"`
+	DefaultReasoningLevel     json.RawMessage `json:"default_reasoning_level"`
+	MultiAgentReasoningEffort json.RawMessage `json:"multi_agent_reasoning_effort"`
+	Slug                      string          `json:"slug"`
+	DisplayName               string          `json:"display_name"`
 	// Visibility is "list" for the models Codex offers in its own picker;
 	// "hide" (gpt-reserve, codex-auto-review) and "none" keep a model out of
 	// it, as does any other value. An empty value means the catalog does not
@@ -499,6 +504,7 @@ type codexModelCacheEntry struct {
 	// only the ceiling Codex lets an operator raise it to. Raw, so a value in an unexpected shape reads
 	// as no window instead of failing the whole catalog.
 	ContextWindow json.RawMessage `json:"context_window"`
+	ModelMessages json.RawMessage `json:"model_messages"`
 }
 
 // codexVisibilityListed marks a catalog row Codex offers in its own picker;
@@ -546,10 +552,14 @@ func normalizeCodexModels(models []codexModelCacheEntry) []ModelEntry {
 	visible := visibleCodexModels(models)
 	out := make([]ModelEntry, 0, len(visible))
 	for _, m := range visible {
+		levels, def, ultra := m.reasoning()
 		out = append(out, ModelEntry{
+			ReasoningLevels: levels, ReasoningDefault: def, CodexUltraEffort: ultra,
 			ID:            m.Slug,
 			Name:          strings.TrimSpace(m.DisplayName),
 			ContextWindow: positiveTokenCount(m.ContextWindow),
+
+			PersistentBudget: m.persistentBudget(),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

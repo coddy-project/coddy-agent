@@ -72,6 +72,9 @@ func applyEdits(b *Board, d *Document, ops []EditOp, out *EditResult, agent bool
 			return fmt.Errorf("canvas edit operation %d: %w", i+1, err)
 		}
 	}
+	if d.advancedWrite {
+		return d.migrateAdvanced()
+	}
 	return nil
 }
 
@@ -204,7 +207,7 @@ func (e editOps) file(value string) (string, error) {
 	return rel, nil
 }
 
-var editHexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var editHexColor = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 
 type editField struct {
 	key      string
@@ -238,7 +241,7 @@ func (e editOps) setField(o *object, value any, f editField) error {
 		}
 	case "color":
 		if !slices.Contains([]string{"1", "2", "3", "4", "5", "6"}, s) && !editHexColor.MatchString(s) {
-			return errors.New("color must be 1 through 6 or #rrggbb")
+			return errors.New("color must be 1 through 6, #rgb or #rrggbb")
 		}
 	}
 	o.set(f.key, s)
@@ -515,7 +518,7 @@ func (e editOps) patchNode(op EditOp) error {
 	if fields == nil {
 		return fmt.Errorf("unknown node type %q for %q", n.str("type"), id)
 	}
-	if err := editKeys(op, editFieldKeys(fields, "op", "id", "expect", "x", "y", "width", "height", "device", "styleAttributes")...); err != nil {
+	if err := editKeys(op, editFieldKeys(fields, "op", "id", "expect", "x", "y", "width", "height", "device", "styleAttributes", "collapsed")...); err != nil {
 		return err
 	}
 	if _, change := op["file"]; change && e.pageReference(n) {
@@ -525,8 +528,38 @@ func (e editOps) patchNode(op EditOp) error {
 	if err != nil {
 		return err
 	}
-	if err := editCheckExpect(n, expect); err != nil {
+	comparison := n
+	_, versioned := editChild(e.d.top, "metadata").get("version")
+	if _, has := n.get("collapsed"); !has && advancedCollapsed(n, !versioned) != nil {
+		comparison = slices.Clone(n)
+		comparison.set("collapsed", true)
+	}
+	if err := editCheckExpect(comparison, expect); err != nil {
 		return err
+	}
+	if value, present := op["collapsed"]; present {
+		if n.str("type") != NodeGroup {
+			return errors.New("collapsed is only for a group")
+		}
+		if _, present := expect["collapsed"]; !present {
+			return errors.New("expect must include collapsed")
+		}
+		if collapsed, ok := value.(bool); value != nil && (!ok || !collapsed) {
+			return errors.New("collapsed must be true or null")
+		}
+		if value != nil || advancedCollapsed(n, !versioned) != nil {
+			if err := e.d.advancedEdit(); err != nil {
+				return err
+			}
+		}
+		if value == nil {
+			n.del("collapsed")
+		} else {
+			n.set("collapsed", true)
+		}
+		if !versioned {
+			n.del("isCollapsed")
+		}
 	}
 	if err := e.setFields(&n, op, fields, expect, true); err != nil {
 		return err
@@ -642,29 +675,10 @@ func (e editOps) style(o *object, op EditOp, allowed map[string][]string, expect
 	if len(prior) == 0 {
 		o.del("styleAttributes")
 	} else {
-		if err := e.ensureEditMetadata(); err != nil {
+		if err := e.d.advancedEdit(); err != nil {
 			return err
 		}
 		o.set("styleAttributes", prior)
 	}
-	return nil
-}
-
-func (e editOps) ensureEditMetadata() error {
-	meta, err := editChildForWrite(e.d.top, "metadata")
-	if err != nil {
-		return err
-	}
-	if _, exists := meta.get("version"); exists {
-		return nil
-	}
-	meta.set("version", "1.0-1.0")
-	if _, exists := meta.get("frontmatter"); !exists {
-		meta.set("frontmatter", object{})
-	}
-	if _, exists := e.d.top.get("edges"); !exists {
-		e.d.top.set("edges", []object{})
-	}
-	e.d.top.set("metadata", meta)
 	return nil
 }

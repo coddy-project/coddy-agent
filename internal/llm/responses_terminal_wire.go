@@ -78,8 +78,9 @@ func validLiveResponsesItem(raw gjson.Result, item replayWireItem, done bool) bo
 	if item.Type != "function_call" {
 		return true
 	}
-	fields, ok := responsesWireFields(raw, "id", "call_id", "name", "arguments", "status")
+	fields, ok := responsesWireFields(raw, "id", "call_id", "namespace", "name", "arguments", "status")
 	if !ok || !responsesWireType(fields["id"], gjson.String, true) ||
+		!responsesWireType(fields["namespace"], gjson.String, true) ||
 		!responsesWireType(fields["call_id"], gjson.String, !done) || !responsesWireType(fields["name"], gjson.String, !done) ||
 		!responsesWireType(fields["arguments"], gjson.String, !done) || !responsesWireType(fields["status"], gjson.String, !fields["status"].Exists()) {
 		return false

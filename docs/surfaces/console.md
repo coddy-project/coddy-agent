@@ -455,6 +455,12 @@ use this feature.
 
 *The hint accepted with Tab into an editable draft, dark theme, 1280px. [Accepted with Right at 390px](../assets/cli-tui/remote-suggestion-accepted-dark-390.png).*
 
+Start the first line with `/` and type any part of a command or skill name. The console searches the combined list without regard to case, including in `--remote` mode.
+
+![Console suggestions for /init](../assets/cli-tui/slash-search-init-dark-1280.png)
+
+*The exact match `init` comes first, followed by `init-db` and names that contain `init` later.*
+
 Slash commands: the settings commands `/model`, `/reasoning` (`/effort`),
 `/think`, `/nothink`, `/toolset`, `/agent`, `/plan`, `/ask` and `/permissions`, each with
 `--once` or `--count=N` for the next turns only
@@ -474,6 +480,8 @@ added to the configuration brings both without a restart
 ([Toolsets](../getting-started/configuration.md#toolsets)).
 
 **Pictures** - **ctrl+v** (**alt+v** where the terminal keeps ctrl+v for its own paste) takes the picture the clipboard holds and puts an `[image #N]` marker into the editor; the prompt that holds the marker carries the picture to a model marked `multimodal`. With an X display the picture first opens in a markup window - pencil, ellipse, rectangle, arrow, text, crop, rotate, undo - and Done attaches it as marked up. A picture a prompt was sent with from the web UI or Telegram shows as `[image #N]` too, and the web UI shows a picture pasted here as a picture ([Pasting and marking up pictures](../features/picture-markup.md)).
+
+For a Codex model that offers [Persistent](../features/codex-persistent.md), the picker and footer show **∞ Persistent**. Type `/reasoning persistent` to select it. Escape interrupts a wait.
 
 **Model memory** — the console is a surface of its own. A session-scoped pick
 (`/model`, the picker, or `/model <id>` ahead of a prompt) is remembered in
@@ -966,6 +974,8 @@ is held and sent as command lines ahead of the first prompt. `/reasoning`
 and `shift+tab` persist the selected reasoning level on the server session. Sessions persist only on the server; the startup banner shows
 `remote: <url>` and the exit hint prints a reconnect command with `--remote`
 included.
+
+With `--remote`, the server supplies the levels in `/reasoning` and the selection in the footer. If you also have a local model with the same ID, its defaults stay local.
 
 Subagents run on the remote host: the definitions, the trust receipts and the
 child sessions are the server's. Approve a project definition there (`coddy

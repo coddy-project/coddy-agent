@@ -700,6 +700,8 @@ func initializeCanvasScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the events stream announced the frame as added$`, s.eventsAnnouncedAdded)
 	sc.Step(`^the frame's address serves the page with the bridge under a sandbox policy$`, s.frameServesThePage)
 	sc.Step(`^the frame's module script loads from the frame's opaque origin$`, s.moduleLoadsFromOpaqueOrigin)
+	sc.Step(`^the browser reports the frame hidden by a collapsed group$`, s.reportCollapsed)
+	sc.Step(`^the canvas summary says the frame is hidden by a collapsed group$`, s.summaryCollapsed)
 	sc.Step(`^the browser reports the console error "([^"]*)" for the frame's current files$`, s.browserReportsError)
 	sc.Step(`^the agent read "([^"]*)" as untrusted output of the page$`, s.agentReadPageOutput)
 	sc.Step(`^the person takes the frame off the canvas$`, s.personRemovesFrame)
@@ -736,4 +738,30 @@ func TestCanvasFeature(t *testing.T) {
 	if suite.Run() != 0 {
 		t.Fatal("canvas feature suite failed")
 	}
+}
+
+func (s *canvasFeature) reportCollapsed() error {
+	body := bytes.NewBufferString(`{"hidden":"collapsed"}`)
+	res, err := http.Post(s.ts.URL+"/coddy/sessions/"+s.sid+"/canvas/frames/"+s.frame.ID+"/report?file="+s.file, "application/json", body)
+	if err != nil {
+		return err
+	}
+	if err := res.Body.Close(); err != nil {
+		return err
+	}
+	if res.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("report: %s", res.Status)
+	}
+	return nil
+}
+
+func (s *canvasFeature) summaryCollapsed() error {
+	b, err := s.readBoard()
+	if err != nil {
+		return err
+	}
+	if len(b.Frames) != 1 || b.Frames[0].Report == nil || b.Frames[0].Report.Hidden != "collapsed" {
+		return fmt.Errorf("hidden report missing from %d frame(s)", len(b.Frames))
+	}
+	return nil
 }

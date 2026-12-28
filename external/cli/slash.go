@@ -190,6 +190,7 @@ func (a *App) applySettingsSnapshot(snap acp.SessionSettings) {
 		return
 	}
 	a.settingsVersion = snap.Version
+	a.adoptReasoningOption(snap)
 	if snap.Model != "" {
 		a.modelID = snap.Model
 	}
@@ -204,6 +205,37 @@ func (a *App) applySettingsSnapshot(snap acp.SessionSettings) {
 	a.adoptToolsetOption(snap)
 	a.refreshFooterModel()
 	a.screen.RequestRender()
+}
+
+// The remote footer and picker read the option from the initial handshake.
+// A slash command or a model change can deliver a newer settings snapshot
+// without a config_option_update. Adopt both the value and the offered levels.
+func (a *App) adoptReasoningOption(snap acp.SessionSettings) {
+	opt := a.reasoningOption()
+	if len(snap.ReasoningChoices) == 0 {
+		if opt == nil {
+			return
+		}
+		// Older servers omit choices even on reset. Never carry the old
+		// model's options over to a different model.
+		if snap.ReasoningChoices == nil && (snap.Model == "" || snap.Model == a.modelID) {
+			opt.CurrentValue = snap.Reasoning
+		} else {
+			a.configOpts = slices.DeleteFunc(a.configOpts, func(o acp.ConfigOption) bool { return o.ID == "reasoning" })
+		}
+		return
+	}
+	if opt == nil {
+		a.configOpts = append(a.configOpts, acp.ConfigOption{
+			ID: "reasoning", Name: "Reasoning", Category: "thought_level", Type: "select",
+		})
+		opt = &a.configOpts[len(a.configOpts)-1]
+	}
+	opt.CurrentValue = snap.Reasoning
+	opt.Options = make([]acp.ConfigOptionValue, 0, len(snap.ReasoningChoices))
+	for _, level := range snap.ReasoningChoices {
+		opt.Options = append(opt.Options, acp.ConfigOptionValue{Value: level, Name: level})
+	}
 }
 
 // adoptToolsetOption brings the toolset option in line with a settings

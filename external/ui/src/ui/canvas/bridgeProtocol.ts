@@ -24,8 +24,8 @@ export interface PickedElement {
 
 export type BridgeMessage =
   | { type: "ready" }
-  | { type: "location"; gen: number; href: string }
-  | { type: "loaded"; gen: number; title: string }
+  | { type: "location"; gen: number; frame: string; href: string }
+  | { type: "loaded"; gen: number; frame: string; title: string }
   | {
       type: "console";
       gen: number;
@@ -57,9 +57,19 @@ export function parseBridgeMessage(data: unknown): BridgeMessage | null {
   const gen = num(d.gen);
   switch (d.type) {
     case "location":
-      return { type: "location", gen, href: str(d.href, 4096) };
+      return {
+        type: "location",
+        gen,
+        frame: str(d.frame, 64),
+        href: str(d.href, 4096),
+      };
     case "loaded":
-      return { type: "loaded", gen, title: str(d.title, MAX_TEXT) };
+      return {
+        type: "loaded",
+        gen,
+        frame: str(d.frame, 64),
+        title: str(d.title, MAX_TEXT),
+      };
     case "console":
       return {
         type: "console",
@@ -125,6 +135,19 @@ export function bridgeCommand(
   body: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return { proto: BRIDGE_PROTOCOL, type, ...body };
+}
+
+/** A highlight uses only the existing selector, never the pick's contents. */
+export function bridgeHighlight(
+  gen: number,
+  frame: string,
+  selector: string,
+): Record<string, unknown> {
+  return bridgeCommand("highlight", {
+    gen,
+    frame,
+    selector: selector.length <= MAX_TEXT ? selector : "",
+  });
 }
 
 /** Keeps a frame's console lines for its report: the newest 20. */

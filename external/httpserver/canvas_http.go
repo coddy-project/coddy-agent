@@ -42,6 +42,9 @@ func (s *Server) registerCanvasRoutes() {
 	s.mux.HandleFunc("PATCH /coddy/sessions/{id}/canvas/nodes", s.canvasPatchNodes)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/edges", s.canvasAddEdge)
 	s.mux.HandleFunc("PATCH /coddy/sessions/{id}/canvas/edges", s.canvasPatchEdges)
+	s.mux.HandleFunc("PATCH /coddy/sessions/{id}/canvas/metadata", s.canvasMetadata)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/organize", s.canvasOrganize)
+	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/encapsulate", s.canvasEncapsulate)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/delete", s.canvasDelete)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/restore", s.canvasRestore)
 	s.mux.HandleFunc("POST /coddy/sessions/{id}/canvas/sketches", s.canvasSketch)
@@ -117,6 +120,7 @@ type canvasReportSummary struct {
 	Stamp    string    `json:"stamp"`
 	Loaded   bool      `json:"loaded"`
 	Closed   bool      `json:"closed,omitempty"`
+	Hidden   string    `json:"hidden,omitempty"`
 	Error    string    `json:"error,omitempty"`
 	Title    string    `json:"title,omitempty"`
 	Errors   int       `json:"errors"`
@@ -125,18 +129,21 @@ type canvasReportSummary struct {
 }
 
 type canvasFrameJSON struct {
-	ID      string `json:"id"`
-	Path    string `json:"path"`
-	Root    string `json:"root"`
-	Title   string `json:"title,omitempty"`
-	Device  string `json:"device,omitempty"`
-	Width   int    `json:"width"`
-	Height  int    `json:"height"`
-	X       int    `json:"x"`
-	Y       int    `json:"y"`
-	AddedBy string `json:"added_by,omitempty"`
-	Gen     int    `json:"gen"`
-	Stamp   string `json:"stamp"`
+	ID      string   `json:"id"`
+	Path    string   `json:"path"`
+	Root    string   `json:"root"`
+	Title   string   `json:"title,omitempty"`
+	Device  string   `json:"device,omitempty"`
+	Width   int      `json:"width"`
+	Height  int      `json:"height"`
+	X       int      `json:"x"`
+	Y       int      `json:"y"`
+	AddedBy string   `json:"added_by,omitempty"`
+	Gen     int      `json:"gen"`
+	Stamp   string   `json:"stamp"`
+	Rank    int      `json:"rank"`
+	ZIndex  *float64 `json:"zIndex,omitempty"`
+	Color   string   `json:"color,omitempty"`
 	// Held is a page that waits for the person: it has no address.
 	Held      bool                 `json:"held,omitempty"`
 	URL       string               `json:"url,omitempty"`
@@ -164,6 +171,7 @@ type canvasBoardJSON struct {
 	Frames   []canvasFrameJSON `json:"frames"`
 	Items    []canvas.Item     `json:"items"`
 	Edges    []canvas.Edge     `json:"edges"`
+	Metadata json.RawMessage   `json:"metadata,omitempty"`
 	Trust    *canvasTrustJSON  `json:"trust,omitempty"`
 	// AgentUndo is the token POST .../canvas/restore takes to undo the agent's
 	// last write, while the file is still as that write left it.
@@ -175,7 +183,7 @@ type canvasBoardJSON struct {
 func (s *Server) frameJSON(ctx context.Context, sessionID, file string, f canvas.Frame, now time.Time) canvasFrameJSON {
 	out := canvasFrameJSON{
 		ID: f.ID, Path: f.Path, Root: f.Root, Title: f.Title, Device: f.Device, Width: f.Width, Height: f.Height,
-		X: f.X, Y: f.Y, AddedBy: f.AddedBy, Gen: f.Gen,
+		X: f.X, Y: f.Y, AddedBy: f.AddedBy, Gen: f.Gen, Rank: f.Rank, ZIndex: f.ZIndex, Color: f.Color,
 		Stamp: canvas.Stamp(f.Workspace, f.Root),
 		Held:  f.Held,
 	}
@@ -190,7 +198,7 @@ func (s *Server) frameJSON(ctx context.Context, sessionID, file string, f canvas
 		out.ExpiresAt = &expires
 	}
 	if rep, ok := canvas.DefaultReports().Get(sessionID, canvas.NodeKey(file, f.ID)); ok {
-		sum := &canvasReportSummary{Stamp: rep.Stamp, Loaded: rep.Loaded, Closed: rep.Closed, Error: rep.Error, Title: rep.Title, At: rep.At}
+		sum := &canvasReportSummary{Stamp: rep.Stamp, Loaded: rep.Loaded, Closed: rep.Closed, Hidden: rep.Hidden, Error: rep.Error, Title: rep.Title, At: rep.At}
 		for _, e := range rep.Console {
 			if e.Level == "warning" {
 				sum.Warnings++
@@ -216,7 +224,7 @@ func (s *Server) boardJSON(ctx context.Context, ref canvas.Ref, b canvas.Board) 
 	now := time.Now()
 	out := canvasBoardJSON{
 		SessionID: sid, File: b.File, Revision: b.Revision, Stamp: canvas.FileStamp(b), Error: b.Error,
-		Frames: make([]canvasFrameJSON, 0, len(b.Frames)), Items: b.Items, Edges: b.Edges,
+		Frames: make([]canvasFrameJSON, 0, len(b.Frames)), Items: b.Items, Edges: b.Edges, Metadata: b.Metadata,
 	}
 	if out.Items == nil {
 		out.Items = []canvas.Item{}
@@ -623,6 +631,7 @@ func (s *Server) canvasReport(w http.ResponseWriter, r *http.Request) {
 		Stamp   string                `json:"stamp"`
 		Loaded  bool                  `json:"loaded"`
 		Closed  bool                  `json:"closed"`
+		Hidden  string                `json:"hidden"`
 		Error   string                `json:"error"`
 		Title   string                `json:"title"`
 		Console []canvas.ConsoleEntry `json:"console"`
@@ -631,9 +640,13 @@ func (s *Server) canvasReport(w http.ResponseWriter, r *http.Request) {
 		writeSubagentsError(w, http.StatusBadRequest, "invalid report")
 		return
 	}
+	if req.Hidden != "" && (req.Hidden != "collapsed" && req.Hidden != "zoom" || req.Loaded || req.Closed) {
+		writeSubagentsError(w, http.StatusBadRequest, "invalid hidden reason")
+		return
+	}
 	canvas.DefaultReports().Put(canvas.Report{
 		SessionID: canvas.SessionIDOfBundle(ref.Bundle), FrameID: canvas.NodeKey(b.File, frame), Stamp: req.Stamp,
-		Loaded: req.Loaded, Closed: req.Closed, Error: req.Error, Title: req.Title, Console: req.Console,
+		Loaded: req.Loaded, Closed: req.Closed, Hidden: req.Hidden, Error: req.Error, Title: req.Title, Console: req.Console,
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -721,4 +734,33 @@ func (s *Server) publishCanvasChanged(c canvas.Change) {
 	if frame := canvasChangedFrame(c, time.Now()); frame != nil {
 		s.events.publish(frame)
 	}
+}
+
+func (s *Server) canvasMutation(w http.ResponseWriter, r *http.Request, kind string, mutate func(canvas.Ref, canvas.EditOp) (canvas.EditResult, error)) {
+	ref, ok := s.canvasRef(w, r, true)
+	if !ok {
+		return
+	}
+	op, err := canvasOp(r, kind)
+	if err != nil {
+		writeSubagentsError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	delete(op, "op")
+	res, err := mutate(ref, op)
+	if err != nil {
+		writeCanvasError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) canvasMetadata(w http.ResponseWriter, r *http.Request) {
+	s.canvasMutation(w, r, "metadata", canvas.SetStartNode)
+}
+func (s *Server) canvasOrganize(w http.ResponseWriter, r *http.Request) {
+	s.canvasMutation(w, r, "organize", canvas.Organize)
+}
+func (s *Server) canvasEncapsulate(w http.ResponseWriter, r *http.Request) {
+	s.canvasMutation(w, r, "encapsulate", canvas.Encapsulate)
 }
