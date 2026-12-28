@@ -67,6 +67,26 @@ test("reasoning selector shows the current level and opens its menu", () => {
   ).toBeTruthy();
 });
 
+test("Persistent displays infinity and submits the provider value", () => {
+  const onChange = vi.fn();
+  renderComposerWithReasoning({
+    levels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+    reasoning: "persistent",
+    onChange,
+  });
+  const button = screen.getByRole("button", {
+    name: /Persistent, Reasoning level/,
+  });
+  expect(button).toHaveTextContent("∞");
+  fireEvent.click(button);
+  const choice = screen.getByRole("menuitemradio", {
+    name: "∞ Persistent",
+    checked: true,
+  });
+  fireEvent.click(choice);
+  expect(onChange).toHaveBeenCalledWith("persistent");
+});
+
 test("choosing a level calls onLlmReasoningChange", () => {
   const onChange = vi.fn();
   renderComposerWithReasoning({ reasoning: "medium", onChange });

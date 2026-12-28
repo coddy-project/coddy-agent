@@ -14,6 +14,7 @@ import {
 import { formatElapsedSeconds } from "../chat/liveStatus";
 import { CoddyWorkIndicator } from "./CoddyWorkIndicator";
 import { TurnTasksSegment } from "./TypingDotsMessage";
+import { isInterruptedTurnItemId } from "../chat/transcriptItemIds";
 import { formatTurnTokens } from "../chat/turnProgress";
 
 export const SystemNoticeMessage = memo(function SystemNoticeMessage(props: {
@@ -84,6 +85,10 @@ export const SystemNoticeMessage = memo(function SystemNoticeMessage(props: {
       </div>
     );
   }
+  const message =
+    props.level === "notice" && isInterruptedTurnItemId(props.rowId ?? "")
+      ? t("messages.turnStopped")
+      : props.message;
   const timeHM = props.createdAtUtc
     ? formatUtcToLocalHM(props.createdAtUtc)
     : "";
@@ -101,11 +106,11 @@ export const SystemNoticeMessage = memo(function SystemNoticeMessage(props: {
         role={props.level === "error" ? "alert" : "status"}
       >
         <div className="msg-system-label">{t("messages.systemLabel")}</div>
-        <pre className="msg-system-body">{props.message}</pre>
+        <pre className="msg-system-body">{message}</pre>
       </div>
       <div className="msg-system-foot">
         <MessageCopyIconButton
-          textToCopy={props.message}
+          textToCopy={message}
           tooltip={t("messages.copyMessage")}
           ariaLabel={t("messages.copyErrorMessage")}
           dataTestId="system-message-copy"

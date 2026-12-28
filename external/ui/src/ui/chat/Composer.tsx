@@ -2597,8 +2597,16 @@ export function Composer(chatProps: {
     reasoningLevels.length > 0 &&
     (!!props.onLlmReasoningChange || !!props.textOnly);
   const reasoningVal = (props.llmReasoning || "").trim();
+  function displayReasoning(
+    level: string,
+    context: "choice" | "override" = "choice",
+  ): string {
+    if (level === "persistent") return "∞ Persistent";
+    if (context === "override") return level;
+    return level.slice(0, 1).toUpperCase() + level.slice(1);
+  }
   const reasoningLabel = reasoningVal
-    ? reasoningVal.slice(0, 1).toUpperCase() + reasoningVal.slice(1)
+    ? displayReasoning(reasoningVal)
     : t("composer.reasoning");
 
   function displayMode(id: string): string {
@@ -2644,15 +2652,16 @@ export function Composer(chatProps: {
     return name === "default" ? t("composer.toolsetDefault") : name;
   }
   const overrideLines = (props.settingsOverrides ?? []).map((o) => {
+    const value =
+      o.setting === "reasoning"
+        ? displayReasoning(o.value, "override")
+        : o.value;
     if (o.active) {
       return o.turnsLeft > 0
-        ? t("composer.overrideThisTurnMore", {
-            value: o.value,
-            count: o.turnsLeft,
-          })
-        : t("composer.overrideThisTurn", { value: o.value });
+        ? t("composer.overrideThisTurnMore", { value, count: o.turnsLeft })
+        : t("composer.overrideThisTurn", { value });
     }
-    return tp("composer.overrideNextTurns", o.turnsLeft, { value: o.value });
+    return tp("composer.overrideNextTurns", o.turnsLeft, { value });
   });
   const llmLabel = llmVal
     ? displayLlmId(llmVal, t("composer.model"))
@@ -5025,7 +5034,7 @@ export function Composer(chatProps: {
                           closeMenu();
                         }}
                       >
-                        {lv.slice(0, 1).toUpperCase() + lv.slice(1)}
+                        {displayReasoning(lv)}
                       </button>
                     ))
                   : null}

@@ -73,6 +73,8 @@ Claude Opus 5.5, Sonnet 5.5 and the Fable models always think: on a `type: anthr
 
 Without the opt-in, the command is refused with the levels the model does offer. An explicit empty `reasoning_levels: []` hides the selector and `off` even when the opt-in is set. When you switch to a model that does not offer the stored level, the session runs at that model's default, and the selectors and the snapshot show the level actually used.
 
+For a long task on a Codex model that offers [∞ Persistent](codex-persistent.md), use `/reasoning persistent --once` to keep the change to one turn.
+
 ## The toolset
 
 A `toolsets[]` preset narrows the tools a session is offered, for a small-window local model that should not carry the schemas of tools it never calls ([Toolsets](../getting-started/configuration.md#toolsets)). A model names the toolset its sessions run with, and `/toolset <name>` picks another one for this session; `/toolset default` picks none, so the session is offered every tool of its mode whatever its model names. The pick is kept in the session's `session.json` and survives a restart and a switch of the model; a new session starts with the toolset of its model. `/model <id> /toolset <name>` switches both on one line.

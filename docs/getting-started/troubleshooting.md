@@ -224,7 +224,7 @@ Field reference: [`agent`](../reference/config.md#agent), [`providers`](../refer
 
 **Cause.** The stream went silent. The log alone does not establish where the delay occurred. Possible causes include a stuck worker behind a gateway, a proxy or a VPN tunnel that lost the far side without closing the connection, a request the gateway forgot. Coddy bounds that wait in three places:
 
-- the first-token guard, `agent.llm_first_token_timeout_ms` (90 s), cuts a streamed call that produced nothing and may re-issue it once when the retry allowance and step limit permit;
+- the first-token guard, `agent.llm_first_token_timeout_ms` (90 s by default, 5 min in [Codex Persistent mode](../features/codex-persistent.md)), cuts a streamed call that produced nothing and may re-issue it once when the retry allowance and step limit permit;
 - the stream idle guard, `agent.llm_stream_idle_timeout_ms` (5 min), cuts a streamed answer whose server sent nothing for that long after its first bytes and keeps what arrived. The step then runs again after a pause, like any failure of the provider in the middle of a turn ([below](#a-provider-fails-in-the-middle-of-a-turn)), and the turn ends with the stall named only when that does not help either;
 - HTTP/2 liveness pings close a connection whose peer stops answering within about 45 s, and the request is repeated - that is what tells a dead tunnel apart from a slow model.
 

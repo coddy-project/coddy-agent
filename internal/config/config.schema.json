@@ -496,7 +496,7 @@
             "integer",
             "null"
           ],
-          "description": "How long a streamed LLM call may stay silent before the turn cancels it (the API hang guard). An explicit 0 disables the guard; blocking (stream: false) transports are never guarded.",
+          "description": "Time to wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms in Codex Persistent mode. An explicit 0 disables this check. It never applies to blocking calls (stream: false).",
           "default": 90000,
           "minimum": 0
         },

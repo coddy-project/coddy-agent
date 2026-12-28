@@ -20,8 +20,8 @@ type responsesCallAlias struct {
 }
 
 type responsesCallIdentity struct {
-	keys [responsesAliasKinds]responsesCallAlias
-	name [32]byte
+	keys            [responsesAliasKinds]responsesCallAlias
+	name, namespace [32]byte
 }
 
 func (i *responsesCallIdentity) firstAlias() responsesCallAlias {
@@ -37,7 +37,7 @@ func (i *responsesCallIdentity) firstAlias() responsesCallAlias {
 // can contain at most one index, one item ID and one call ID.
 type responsesCallAliases map[responsesCallAlias]*responsesCallIdentity
 
-func (a *responsesCallAliases) bind(index int64, itemID, callID, name string) (*responsesCallIdentity, bool) {
+func (a *responsesCallAliases) bind(index int64, itemID, callID, name, namespace string) (*responsesCallIdentity, bool) {
 	keys := [responsesAliasKinds]responsesCallAlias{}
 	if index >= 0 {
 		keys[responsesOutputIndex] = responsesCallAlias{kind: responsesOutputIndex + 1, index: index}
@@ -51,7 +51,7 @@ func (a *responsesCallAliases) bind(index int64, itemID, callID, name string) (*
 	if keys == ([responsesAliasKinds]responsesCallAlias{}) {
 		return nil, true
 	}
-	identity := responsesCallIdentity{keys: keys, name: replayFieldDigest(name)}
+	identity := responsesCallIdentity{keys: keys, name: replayFieldDigest(name), namespace: replayFieldDigest(namespace)}
 	var existing *responsesCallIdentity
 	for _, key := range keys {
 		if prior := (*a)[key]; prior != nil {
@@ -87,6 +87,12 @@ func (i *responsesCallIdentity) merge(other responsesCallIdentity) bool {
 			}
 			i.keys[k] = key
 		}
+	}
+	if other.namespace != ([32]byte{}) {
+		if i.namespace != ([32]byte{}) && i.namespace != other.namespace {
+			return false
+		}
+		i.namespace = other.namespace
 	}
 	if other.name != ([32]byte{}) {
 		if i.name != ([32]byte{}) && i.name != other.name {

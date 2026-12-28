@@ -66,7 +66,7 @@ func BuildACPConfigOptions(cfg *config.Config, state *State) []acp.ConfigOption 
 				for _, level := range levels {
 					reasoningOptions = append(reasoningOptions, acp.ConfigOptionValue{
 						Value: level,
-						Name:  level,
+						Name:  config.ReasoningLabel(level),
 					})
 				}
 				out = append(out, acp.ConfigOption{

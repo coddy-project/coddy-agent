@@ -19,6 +19,21 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			summaries = append(summaries, row)
 		}
 	}
+	replayAgentUpdate := func(row llm.Message, i int) {
+		if row.AgentUpdate != "" {
+			_ = m.server.SendSessionUpdate(sessionID, acp.MessageChunkUpdate{
+				SessionUpdate: acp.UpdateTypeAgentMessageChunk,
+				Content:       acp.ContentBlock{Type: acp.ContentTypeText, Text: row.AgentUpdate},
+				MessageID:     acp.MessageID(i),
+			})
+		}
+	}
+	toolStatus := func(cancelled bool) string {
+		if cancelled {
+			return "cancelled"
+		}
+		return "completed"
+	}
 	turn := 0
 	flush := func() {
 		for len(summaries) > 0 && summaries[0].UserTurnIndex <= turn {
@@ -33,6 +48,11 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 		case llm.RoleUser:
 			flush()
 			turn++
+			// The cancellation marker is an instruction for the model. The
+			// console already showed the stop when the user interrupted the turn.
+			if msg.InterruptedTurn {
+				continue
+			}
 			// A woken turn's first message was not typed by anybody: it is
 			// replayed as the wake it stands for, so a client shows what it
 			// showed live - nothing, or a one-line note - instead of a
@@ -110,10 +130,11 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 				_ = m.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 					SessionUpdate: acp.UpdateTypeToolCallUpdate,
 					ToolCallID:    tm.ToolCallID,
-					Status:        "completed",
+					Status:        toolStatus(tm.ToolCancelled),
 					Content:       content,
 					Meta:          pmeta,
 				})
+				replayAgentUpdate(tm, i)
 			}
 
 		case llm.RoleTool:
@@ -133,10 +154,11 @@ func (m *Manager) replayConversation(sessionID string, msgs []llm.Message, sessi
 			_ = m.server.SendSessionUpdate(sessionID, acp.ToolCallStatusUpdate{
 				SessionUpdate: acp.UpdateTypeToolCallUpdate,
 				ToolCallID:    msg.ToolCallID,
-				Status:        "completed",
+				Status:        toolStatus(msg.ToolCancelled),
 				Content:       content,
 				Meta:          pmeta,
 			})
+			replayAgentUpdate(msg, i)
 
 		default:
 			continue

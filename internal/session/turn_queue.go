@@ -121,6 +121,33 @@ func QueuedMessagesWire(msgs []QueuedMessage) []acp.QueuedMessage {
 	return out
 }
 
+// SteerReady wakes an interruptible wait without taking the queued prompt.
+// Subscribe and check under the same lock so input arriving before the
+// caller starts waiting also wakes it. Deferred messages wait for turn end.
+func (s *State) SteerReady() <-chan struct{} {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	if s.steerReady == nil {
+		s.steerReady = make(chan struct{})
+	}
+	ready := s.steerReady
+	s.signalSteerLocked()
+	return ready
+}
+
+func (s *State) signalSteerLocked() {
+	if s.steerReady == nil {
+		return
+	}
+	for _, msg := range s.queue {
+		if msg.Mode == QueueModeSteer && !s.queueRetained[msg.ID] {
+			close(s.steerReady)
+			s.steerReady = nil
+			return
+		}
+	}
+}
+
 // bumpQueueLocked stamps the queue with the next version. Callers hold queueMu.
 //
 // The same change reaches a client down more than one pipe - the turn's own
@@ -128,6 +155,7 @@ func QueuedMessagesWire(msgs []QueuedMessage) []acp.QueuedMessage {
 // connections, so the frames can arrive out of order. The version is what lets
 // a client drop the older of two answers instead of rendering it.
 func (s *State) bumpQueueLocked() uint64 {
+	s.signalSteerLocked()
 	s.queueVersion = queueVersionSeq.Add(1)
 	return s.queueVersion
 }

@@ -422,29 +422,39 @@ export function transcriptItemsFromMessages(p: {
       // row's text is never read for attachment notes.
       const images = sessionMessageFiles(m.files, "");
       const artifacts = parseToolArtifacts(m.artifacts);
+      const status = m.tool_cancelled === true ? "cancelled" : "completed";
       const idx = toolIdx.get(id);
       if (idx === undefined) {
         const it: ToolCallItem = {
           id: stableToolCallItemId(id),
           type: "tool_call",
           toolCallId: id,
-          status: "completed",
+          status,
           resultText: m.content || "",
           ...(images.length > 0 ? { images } : {}),
           ...(artifacts.length > 0 ? { artifacts } : {}),
         };
         toolIdx.set(id, next.length);
         next.push(it);
-        return;
+      } else {
+        const cur = next[idx] as ToolCallItem;
+        next[idx] = {
+          ...cur,
+          status,
+          resultText: m.content || "",
+          ...(images.length > 0 ? { images } : {}),
+          ...(artifacts.length > 0 ? { artifacts } : {}),
+        };
       }
-      const cur = next[idx] as ToolCallItem;
-      next[idx] = {
-        ...cur,
-        status: "completed",
-        resultText: m.content || "",
-        ...(images.length > 0 ? { images } : {}),
-        ...(artifacts.length > 0 ? { artifacts } : {}),
-      };
+      // Only a delivered update gets a bubble. A blocked or cancelled
+      // question still has arguments in the tool row.
+      if (typeof m.agent_update === "string" && m.agent_update.trim()) {
+        next.push({
+          id: assistantId(abs),
+          type: "assistant_message",
+          content: m.agent_update,
+        });
+      }
     }
   });
   // Notices of the last turn, and any the history no longer reaches.

@@ -3053,6 +3053,27 @@ test("the settings armed for the next turns are shown next to the selectors", ()
   expect(chip.getAttribute("title")).toContain("off, 1 turn left");
 });
 
+test("the turn override marks Persistent only for reasoning", () => {
+  render(
+    <Composer
+      value=""
+      isEmpty={false}
+      mode="agent"
+      modes={["agent", "plan"]}
+      settingsOverrides={[
+        { setting: "reasoning", value: "persistent", turnsLeft: 1 },
+        { setting: "toolset", value: "persistent", turnsLeft: 0, active: true },
+      ]}
+      onModeChange={() => {}}
+      onChange={() => {}}
+      onSend={() => {}}
+    />,
+  );
+  const chip = screen.getByTestId("composer-overrides");
+  expect(chip.textContent).toContain("∞ Persistent, 1 turn left");
+  expect(chip.getAttribute("title")).toContain("persistent this turn");
+});
+
 test("picking /plan in the / menu switches the mode instead of typing it", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: true,

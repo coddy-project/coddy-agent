@@ -586,7 +586,7 @@ func UISchemaMap() map[string]interface{} {
 				"llm_min_interval_ms": intProp("LLM min interval ms",
 					"Minimum gap between consecutive LLM calls in milliseconds, retries included (0 disables pacing)."),
 				"llm_first_token_timeout_ms": intProp("LLM first token timeout ms",
-					"How long a streamed LLM call may stay silent before the turn cancels it (an explicit 0 disables the guard)."),
+					"Time to wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms in Codex Persistent mode. An explicit 0 disables this check. It never applies to blocking calls (stream: false)."),
 				"llm_stream_idle_timeout_ms": intProp("LLM stream idle timeout ms",
 					"How long a streamed LLM response may send nothing after its first bytes before it is cut as stalled, the delivered text kept (an explicit 0 disables the guard)."),
 				"loop_guard": boolProp("Loop guard",

@@ -75,16 +75,7 @@ func TestPromptCacheCodexGatewayMainAndSideCalls(t *testing.T) {
 	home, cwd := t.TempDir(), t.TempDir()
 	t.Setenv("CODEX_HOME", t.TempDir())
 	const provider = "fixture"
-	path := config.CodexAuthPath(home, provider)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	claims := fmt.Sprintf(`{"exp":%d,"sub":"fixture-user","https://api.openai.com/auth":{"chatgpt_account_id":"fixture-account"}}`, time.Now().Add(time.Hour).Unix())
-	token := "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
-	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"access_token":%q,"account_id":"fixture-account"}}`, token)
-	if err := os.WriteFile(path, []byte(auth), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeAgentCodexCredential(t, home, provider)
 	const marker = "wire-fixture-read-marker"
 	if err := os.WriteFile(filepath.Join(cwd, "sample.txt"), []byte(marker), 0o600); err != nil {
 		t.Fatal(err)
@@ -219,5 +210,19 @@ func TestPromptCacheCodexGatewayMainAndSideCalls(t *testing.T) {
 	checkPrefix(folded, compact)
 	if len(compact) != len(folded)+1 || role(compact[len(folded)]) != "user" || !strings.HasPrefix(text(compact[len(folded)]), cachedCompactionMarker) {
 		t.Fatal("cached compaction must stop at the first answer, then append only its own brief")
+	}
+}
+
+func writeAgentCodexCredential(t *testing.T, home, provider string) {
+	t.Helper()
+	path := config.CodexAuthPath(home, provider)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	claims := fmt.Sprintf(`{"exp":%d,"sub":"fixture-user","https://api.openai.com/auth":{"chatgpt_account_id":"fixture-account"}}`, time.Now().Add(time.Hour).Unix())
+	token := "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+	auth := fmt.Sprintf(`{"auth_mode":"chatgpt","tokens":{"access_token":%q,"account_id":"fixture-account"}}`, token)
+	if err := os.WriteFile(path, []byte(auth), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

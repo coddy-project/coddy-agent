@@ -4,7 +4,14 @@ import (
 	"sort"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/preview"
+)
+
+// These tools are offered by the agent only during a Codex Persistent turn.
+const (
+	ToolPersistentMessage  = "send_message_to_user_async"
+	ToolPersistentQuestion = "request_user_input_async"
 )
 
 // KnownToolNames lists every built-in tool name this build can offer, the
@@ -24,7 +31,13 @@ func KnownToolNames() []string {
 	// published-preview channel on, and a toolset may name them whatever this
 	// machine's configuration says today.
 	preview.RegisterPublishTools(r.Register)
-	seen := map[string]bool{ToolSwitchModel: true}
+	seen := map[string]bool{
+		ToolSwitchModel:        true,
+		llm.CodexClockTime:     true,
+		llm.CodexClockSleep:    true,
+		ToolPersistentMessage:  true,
+		ToolPersistentQuestion: true,
+	}
 	for _, def := range r.AllToolDefinitions() {
 		seen[def.Name] = true
 	}

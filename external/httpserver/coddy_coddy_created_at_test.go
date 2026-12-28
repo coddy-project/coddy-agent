@@ -94,3 +94,42 @@ func TestLlmMsgsToCoddyOpenAIForSessionGivesNoPreviewOfAMissingThumbnail(t *test
 		t.Errorf("file = %#v, want the original's address and type", files[0])
 	}
 }
+
+func TestSessionMessagesMarkInterruptedTurns(t *testing.T) {
+	rows := llmMsgsToCoddyOpenAI([]llm.Message{
+		{Role: llm.RoleUser, Content: "Wait"},
+		{Role: llm.RoleUser, Content: "Do not resume.", InterruptedTurn: true},
+	})
+	if len(rows) != 2 || rows[1]["interrupted_turn"] != true {
+		t.Fatalf("interruption lost on reload: %+v", rows)
+	}
+	if _, ok := rows[0]["interrupted_turn"]; ok {
+		t.Fatal("ordinary prompt acquired an interruption marker")
+	}
+}
+
+func TestSessionMessagesKeepDeliveredAgentUpdates(t *testing.T) {
+	rows := llmMsgsToCoddyOpenAIForSession("demo", "", "", []llm.Message{
+		{Role: llm.RoleTool, ToolCallID: "ask", Content: "Sent", AgentUpdate: "Which test?"},
+		{Role: llm.RoleTool, ToolCallID: "read", Content: "done"},
+	})
+	if len(rows) != 2 || rows[0]["agent_update"] != "Which test?" || rows[0]["content"] != "Sent" {
+		t.Fatalf("messages = %+v", rows)
+	}
+	if _, ok := rows[1]["agent_update"]; ok {
+		t.Fatal("ordinary tool result acquired an update")
+	}
+}
+
+func TestSessionMessagesKeepToolCancellation(t *testing.T) {
+	rows := llmMsgsToCoddyOpenAI([]llm.Message{
+		{Role: llm.RoleTool, ToolCallID: "sleep", ToolCancelled: true},
+		{Role: llm.RoleTool, ToolCallID: "legacy"},
+	})
+	if rows[0]["tool_cancelled"] != true {
+		t.Fatalf("missing cancellation: %+v", rows)
+	}
+	if _, ok := rows[1]["tool_cancelled"]; ok {
+		t.Fatalf("legacy marker present: %+v", rows)
+	}
+}

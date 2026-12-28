@@ -173,6 +173,14 @@ test("closing a directly opened dashboard returns home", async () => {
   await waitFor(() => expect(window.location.hash).toBe("#/"));
 });
 
+// Settings is lazy-loaded and may still be compiling on a busy runner.
+const findDashboardSwitch = () =>
+  screen.findByRole(
+    "switch",
+    { name: "Show the dashboard" },
+    { timeout: 5000 },
+  );
+
 test("the disabled direct route waits for config and opens the Dashboard settings", async () => {
   let releaseConfig!: () => void;
   config = { dashboard: { enable: false } };
@@ -195,7 +203,7 @@ test("the disabled direct route waits for config and opens the Dashboard setting
   ).toBe(false);
   expect(screen.queryByTestId("nav-dashboard")).not.toBeInTheDocument();
   fireEvent.click(screen.getByTestId("dashboard-open-settings"));
-  await screen.findByRole("switch", { name: "Show the dashboard" });
+  await findDashboardSwitch();
   expect(window.location.hash).toBe("#/settings/dashboard");
   const tab = screen.getByTestId("settings-tab-dashboard");
   expect(tab).toHaveAttribute("aria-current", "page");
@@ -211,9 +219,7 @@ test("saving Dashboard settings rereads config and updates the rail and board", 
       <App />
     </ConfirmProvider>,
   );
-  const enabled = await screen.findByRole("switch", {
-    name: "Show the dashboard",
-  });
+  const enabled = await findDashboardSwitch();
   const limits = screen.getByRole("switch", { name: "Show provider limits" });
   const interval = screen.getByRole("spinbutton", {
     name: "Refresh interval (seconds)",

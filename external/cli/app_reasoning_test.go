@@ -571,3 +571,27 @@ func TestRemoteConsoleToolsetFollowsTheServersSnapshot(t *testing.T) {
 		t.Fatal("the toolset option outlived the last preset")
 	}
 }
+
+func TestPersistentReasoningLabelKeepsValue(t *testing.T) {
+	a := newReasoningApp(t)
+	a.reasoningOption().Options = []acp.ConfigOptionValue{{Value: "persistent", Name: "persistent"}}
+	a.openReasoningSelector()
+	choice := a.modal.(*selectorModal).list.SelectedItem()
+	if choice.Value != "persistent" || choice.Label != "∞ Persistent" {
+		t.Fatalf("choice=%+v", choice)
+	}
+	a.foot.SetModel("work/fixture", choice.Value)
+	if got := a.foot.modelSegment(); !strings.Contains(got, "∞ Persistent") {
+		t.Fatalf("footer=%q", got)
+	}
+	a.foot.SetSettings("", []acp.TurnOverride{
+		{Setting: "reasoning", Value: choice.Value, TurnsLeft: 1},
+		{Setting: "toolset", Value: choice.Value, Active: true},
+	})
+	if got := a.foot.overridesText(); got != "next turn: reasoning ∞ Persistent • this turn: toolset persistent" {
+		t.Fatalf("overrides=%q", got)
+	}
+	if a.foot.overrides[0].Value != "persistent" {
+		t.Fatal("formatting the next turn changed its reasoning level")
+	}
+}

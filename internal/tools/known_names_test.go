@@ -53,7 +53,11 @@ func TestKnownToolNamesRegistryAllowsNilConfig(t *testing.T) {
 func TestKnownToolNamesFeedTheConfigCheck(t *testing.T) {
 	config.RegisterToolCatalog(KnownToolNames)
 	t.Cleanup(func() { config.RegisterToolCatalog(nil) })
-	cfg := &config.Config{Toolsets: []config.Toolset{{Name: "coding", Tools: []string{"read", "gerp"}}}}
+	cfg := &config.Config{Toolsets: []config.Toolset{{
+		Name:            "coding",
+		Tools:           []string{"read", "gerp", "clock.curr_time", "clock.sleep"},
+		DisallowedTools: []string{"send_message_to_user_async", "request_user_input_async"},
+	}}}
 	unknown := cfg.UnknownToolsetTools()
 	if len(unknown) != 1 || unknown[0].Name != "gerp" {
 		t.Fatalf("UnknownToolsetTools = %+v, want only gerp", unknown)

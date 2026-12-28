@@ -5366,7 +5366,15 @@ func openAPISpec() map[string]interface{} {
 							"items":       map[string]interface{}{"$ref": "#/components/schemas/CoddyMessageFile"},
 						},
 						"tool_call_id": map[string]string{"type": "string"},
-						"name":         map[string]string{"type": "string"},
+						"tool_cancelled": map[string]interface{}{
+							"type": "boolean", "readOnly": true,
+							"description": "Present and true on a cancelled clock.sleep tool result; absent on legacy and other results. Used for transcript replay, not provider input.",
+						},
+						"agent_update": map[string]interface{}{
+							"type": "string", "readOnly": true,
+							"description": "Text delivered to the user by an asynchronous tool, shown after this tool row on replay.",
+						},
+						"name": map[string]string{"type": "string"},
 						"file_observation_paths": map[string]interface{}{
 							"type":        "array",
 							"readOnly":    true,
@@ -5378,6 +5386,10 @@ func openAPISpec() map[string]interface{} {
 							"readOnly":    true,
 							"description": "Coddy transcript extension on a built-in filesystem tool row: lexical and resolved paths changed by the call, used to invalidate matching earlier observations. Empty records execution evidence with no observed mutation; omitted means no evidence, including on legacy rows. These paths are not sent as prompt content.",
 							"items":       map[string]string{"type": "string"},
+						},
+						"interrupted_turn": map[string]interface{}{
+							"type": "boolean", "readOnly": true,
+							"description": "A user-role row that records a cancellation. Display a stop notice in place of its instruction to the model.",
 						},
 						"compaction_summary": map[string]interface{}{
 							"type":        "boolean",

@@ -351,6 +351,24 @@ test("tool call message uses thinking-row wrapper next to thinking row", () => {
   expect(wrapper?.nextElementSibling).toHaveClass("thinking-row");
 });
 
+test("stopping a wait shows a short notice without the model instruction", () => {
+  render(
+    <MessageList
+      items={[
+        {
+          id: "stop_m4",
+          type: "system_notice",
+          level: "notice",
+          message: "Do not resume.",
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText("Turn stopped.")).toBeTruthy();
+  expect(screen.queryByText("Do not resume.")).toBeNull();
+  expect(screen.queryByTestId("system-message-retry")).toBeNull();
+});
+
 test("retry button surfaces only on the last system_notice", () => {
   const items: TranscriptItem[] = [
     { id: "u1", type: "user_message", content: "Hello" },

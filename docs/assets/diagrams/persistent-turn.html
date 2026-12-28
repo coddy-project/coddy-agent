@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>A Persistent turn with Codex</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .cols {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    </style>
+  </head>
+  <body style="--width: 1200px">
+    <h1>A Persistent turn with Codex</h1>
+    <p class="lead">Coddy owns the turn. Each step opens a new stream on the ChatGPT endpoint.</p>
+    <div class="cols">
+      <section class="panel stack">
+        <h2>1. Select ∞ Persistent</h2>
+        <div class="box amber" id="choice">
+          <code>/reasoning persistent</code>
+          <small>Session or a single turn</small>
+        </div>
+        <p class="note">The session keeps the selected level. The toolset and permissions still apply.</p>
+      </section>
+      <section class="panel stack">
+        <h2>2. Send a step</h2>
+        <div class="box core" id="request">
+          <code>reasoning.effort = disabled</code>
+          <small>Current time, deadline and allowed tools</small>
+        </div>
+        <p class="note">Coddy includes the working history and any tool results. The server stores no response for the next step.</p>
+      </section>
+      <section class="panel stack">
+        <h2>3. Read the result</h2>
+        <div class="box green" id="continue">
+          Tool call or <code>end_turn: false</code>
+          <small>Handle the result and repeat step 2</small>
+        </div>
+        <p class="note">A final answer ends the turn. A new steer message wakes <code>clock.sleep</code> early.</p>
+      </section>
+    </div>
+    <div class="footer">
+      <p>Stop cancels a stream or a wait. A refreshed deadline never extends the caller's timeout or resets the step limit.</p>
+    </div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#choice", to: "#request" },
+        { from: "#request", to: "#continue" },
+      ]);
+    </script>
+  </body>
+</html>

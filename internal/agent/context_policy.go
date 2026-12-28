@@ -130,7 +130,7 @@ func (c *turnCatalog) project(defs []llm.ToolDefinition, discoveryAllowed bool) 
 				d.InputSchema = compactToolSchema(d.InputSchema)
 			}
 		}
-		if lazy && !c.loaded[d.Name] && !slices.Contains(c.Catalog.AlwaysInclude, d.Name) {
+		if lazy && !persistentTool(d.Name) && !c.loaded[d.Name] && !slices.Contains(c.Catalog.AlwaysInclude, d.Name) {
 			c.deferred = append(c.deferred, d)
 		} else {
 			out = append(out, d)

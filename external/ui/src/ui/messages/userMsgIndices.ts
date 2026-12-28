@@ -1,3 +1,4 @@
+import { isInterruptedTurnItemId } from "../chat/transcriptItemIds";
 import type { TranscriptItem } from "../chat/types";
 
 /**
@@ -21,7 +22,7 @@ export function userMsgIndices(
     } else if (
       it.type === "background_wake" ||
       it.type === "goal_turn" ||
-      (it.type === "system_notice" && /^stop_m\d+$/.test(it.id))
+      (it.type === "system_notice" && isInterruptedTurnItemId(it.id))
     ) {
       idx++;
     }
