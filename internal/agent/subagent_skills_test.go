@@ -160,7 +160,7 @@ func TestSubagentSkillsAttachedProjectToolset(t *testing.T) {
 			}
 			ag := NewAgent(cfg, st, nil, nil)
 			ag.state = &groupRulesTestState{st, group}
-			ag.setOfferModel("fake/model")
+			ag.setToolOffer(llmTransport{model: "fake/model"})
 			if !ag.toolsetHidesTool(loadSkillToolName) {
 				t.Fatal("fixture toolset does not hide load_skill")
 			}
