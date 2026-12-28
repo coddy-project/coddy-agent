@@ -394,6 +394,11 @@ export function overrideTexts(
         ? { primary: label(), primaryDesc: desc() }
         : false;
     }
+    if (path === "cache_ttl") {
+      return providerType === "anthropic"
+        ? { primary: label(), primaryDesc: desc() }
+        : false;
+    }
     if (
       path === "usage_limits_panel" &&
       (!USAGE_PANEL_PROVIDER_TYPES.has(providerType) ||
@@ -627,6 +632,22 @@ function providerFieldOverride(
             )}
           </option>
           <option value="coddy">{translate("settings.userAgent.coddy")}</option>
+        </select>
+      </div>
+    );
+  }
+  if (ctx.path === "cache_ttl") {
+    return (
+      <div className="settings-row">
+        <FieldLabel label={box.primary} description={box.primaryDesc} />
+        <select
+          className="settings-input"
+          aria-label={box.primary}
+          value={ctx.value === "1h" ? "1h" : ""}
+          onChange={(e) => ctx.onChange(e.target.value)}
+        >
+          <option value="">{translate("settings.cacheTtl.default")}</option>
+          <option value="1h">{translate("settings.cacheTtl.oneHour")}</option>
         </select>
       </div>
     );
@@ -1431,7 +1452,13 @@ export function providerFormGroups(): SchemaFormGroup[] {
     {
       id: "advanced",
       legend: translate("settings.providers.group.advanced"),
-      paths: ["user_agent", "api_key_command", "proxy", "timeout_ms"],
+      paths: [
+        "user_agent",
+        "cache_ttl",
+        "api_key_command",
+        "proxy",
+        "timeout_ms",
+      ],
       collapsible: true,
     },
   ];

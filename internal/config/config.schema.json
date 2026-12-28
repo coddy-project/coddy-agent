@@ -145,6 +145,12 @@
             "type": "string",
             "description": "Optional base URL override. For type \"openai\" include /v1 (e.g. http://localhost:11434/v1); for type \"anthropic\" an Anthropic-compatible gateway (default https://api.anthropic.com). For type \"neuraldeep\" it selects the deployment: https://api.neuraldeep.ru/v1 (Russia, the default) or https://api.neuraldeep.tech/v1 (the international mirror); any other value falls back to the default. For type \"opencode\" it selects the gateway: https://opencode.ai/inference/go/v1 (the Go subscription, the default) or https://opencode.ai/inference/v1 (pay-as-you-go Console); any other value falls back to the default. For type \"kimi\", subscription rejects api_base; Platform requests use the endpoint selected by region rather than api_base. For type \"grok\" the default is https://cli-chat-proxy.grok.com/v1; the Grok CLI login token is sent only to that host, and another api_base needs an explicit api_key. Ignored for types \"codex\" and \"devin\", which always use their official endpoints, and for types \"acp\" and \"cursor\", whose agent runs on this machine."
           },
+          "cache_ttl": {
+            "type": "string",
+            "enum": ["", "5m", "1h"],
+            "default": "",
+            "description": "Lifetime of prompt cache entries. For Anthropic providers only. Empty uses the Anthropic default (5 minutes)."
+          },
           "user_agent": {
             "type": "string",
             "enum": ["", "openai", "anthropic", "coddy"],
@@ -274,6 +280,13 @@
               "command"
             ]
           }
+        },
+        "if": {
+          "required": ["cache_ttl"],
+          "properties": {"cache_ttl": {"enum": ["5m", "1h"]}}
+        },
+        "then": {
+          "properties": {"type": {"const": "anthropic"}}
         }
       }
     },

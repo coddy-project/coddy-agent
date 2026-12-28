@@ -146,10 +146,6 @@
     "mammoth-1": {
       "api": "systemone",
       "only": true
-    },
-    "mercury-decide": {
-      "api": "systemone",
-      "only": true
     }
   },
   "decisionmodels": {
@@ -479,10 +475,6 @@
       "api": "systemone",
       "only": true
     },
-    "nvidia/nemotron-3.5-decision-8b:free": {
-      "api": "systemone",
-      "only": true
-    },
     "openai/gpt-6-luna-decisions": {
       "api": "systemone",
       "only": true
@@ -738,6 +730,10 @@
       "only": true
     },
     "nace-ai/drex-max-v2": {
+      "api": "decisions",
+      "only": true
+    },
+    "nace-ai/drex-max-v2.5": {
       "api": "decisions",
       "only": true
     },

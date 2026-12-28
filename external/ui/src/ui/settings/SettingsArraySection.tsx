@@ -281,12 +281,14 @@ export function SettingsArraySection(props: {
           i18nDomain={i18nDomain}
           groups={props.groups}
           onChange={(nv) => {
-            if (
-              i18nDomain === "providers" &&
-              providerName(item) !== providerName(nv)
-            ) {
-              resetProviderVisibility(providerName(item));
-              resetProviderVisibility(providerName(nv));
+            if (i18nDomain === "providers") {
+              if (providerName(item) !== providerName(nv)) {
+                resetProviderVisibility(providerName(item));
+                resetProviderVisibility(providerName(nv));
+              }
+              if (item.type !== nv.type) {
+                delete nv.cache_ttl;
+              }
             }
             const next = [...arr];
             next[index] = nv;

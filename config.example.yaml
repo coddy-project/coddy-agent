@@ -90,6 +90,7 @@ providers:
   # - name: anthropic
   #   type: anthropic
   #   api_key: "${ANTHROPIC_API_KEY}"
+  #   cache_ttl: 1h  # Optional. Omit or set 5m for a five-minute prompt cache.
 
   # NeuralDeep serves the same OpenAI-compatible API from two deployments:
   # https://api.neuraldeep.ru/v1 (Russia, used when api_base is empty) and
