@@ -232,6 +232,7 @@ type State struct {
 	// ephemeral marks a state Manager.NewEphemeralState built: one stateless
 	// model call, with no bundle and no place among the live sessions.
 	ephemeral bool
+	desktop   desktopState
 
 	// Plan holds the current todo list entries.
 	Plan []acp.PlanEntry
@@ -2590,11 +2591,12 @@ func (s *State) Cancel() {
 	}
 }
 
-// CloseAll closes all MCP clients: the session's own ACP-supplied servers
-// stop, and its leases on the shared configured servers are given back. The
+// CloseAll releases the desktop and all MCP clients. The session's own ACP
+// servers stop, and leases on the shared configured servers are returned. The
 // session is left marked as closed so a settings reload racing this teardown
 // does not reattach fresh servers.
 func (s *State) CloseAll() {
+	defer s.closeDesktop()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.mcpClosed = true

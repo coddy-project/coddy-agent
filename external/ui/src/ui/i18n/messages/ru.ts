@@ -874,7 +874,16 @@ export const messagesRu: Record<string, string> = {
     "Включайте, только если согласны отправлять скриншоты рабочего стола провайдеру модели. По умолчанию модель также может управлять мышью и клавиатурой.",
   "settings.schema.computer_use.backend.label": "Драйвер",
   "settings.schema.computer_use.backend.desc":
-    "В режиме auto Coddy сам выберет драйвер. В Linux можно указать xorg или wayland. В Windows и macOS используйте native.",
+    "Оставьте auto, чтобы Coddy сам выбрал драйвер, или укажите тип сеанса вручную.",
+  "settings.computerUse.nativeBackendDesc":
+    "Coddy использует встроенный драйвер операционной системы сервера.",
+  "settings.schema.computer_use.wayland.label": "Wayland",
+  "settings.schema.computer_use.wayland.desc":
+    "Доступ к рабочему столу через портал Wayland.",
+  "settings.schema.computer_use.wayland.idle_timeout_seconds.label":
+    "Время бездействия (секунды)",
+  "settings.schema.computer_use.wayland.idle_timeout_seconds.desc":
+    "Сколько секунд сохранять доступ к рабочему столу для текущего чата между вызовами инструмента и ответами. После этого портал может снова запросить разрешение.",
   "settings.schema.computer_use.screenshot.label": "Скриншоты",
   "settings.schema.computer_use.screenshot.desc":
     "Небольшие скриншоты быстрее передаются, но мелкий текст на них труднее прочитать.",

@@ -838,7 +838,16 @@ export const messagesEn: Record<string, string> = {
     "Enable only if you agree to send desktop screenshots to the model provider. By default, the model can also use the mouse and keyboard.",
   "settings.schema.computer_use.backend.label": "Backend",
   "settings.schema.computer_use.backend.desc":
-    "Leave auto to detect the desktop. On Linux, choose xorg or wayland to force a session type. Windows and macOS use native.",
+    "Leave auto to detect the desktop or select the session type yourself.",
+  "settings.computerUse.nativeBackendDesc":
+    "Coddy uses the desktop driver built into the server's operating system.",
+  "settings.schema.computer_use.wayland.label": "Wayland",
+  "settings.schema.computer_use.wayland.desc":
+    "Desktop access through the Wayland portal.",
+  "settings.schema.computer_use.wayland.idle_timeout_seconds.label":
+    "Idle timeout (seconds)",
+  "settings.schema.computer_use.wayland.idle_timeout_seconds.desc":
+    "How long to keep desktop access open for the current chat between tool calls and replies. After this time, the portal may ask for permission again.",
   "settings.schema.computer_use.screenshot.label": "Screenshots",
   "settings.schema.computer_use.screenshot.desc":
     "Smaller images take less time to send but can make text harder to read.",

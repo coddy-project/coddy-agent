@@ -959,6 +959,8 @@ logger:
 # computer_use:
 #   enable: false                    # off by default
 #   backend: auto                    # auto, xorg, wayland, native (Windows and macOS)
+#   wayland:
+#     idle_timeout_seconds: 300      # 10-3600; keep access for this chat between tool calls and replies
 #   screenshot:
 #     resolution: "source"           # native-size PNG, or custom WIDTHxHEIGHT for scaled JPEG
 #     jpeg_quality: 88               # 1-100; only for an explicit resolution

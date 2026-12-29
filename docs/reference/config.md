@@ -493,6 +493,8 @@ Model-driven desktop control. It takes effect only in a binary built with the co
 |-----|------|---------|-------------|
 | `computer_use.enable` | boolean | false | Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both. |
 | `computer_use.backend` | string, one of `auto`, `xorg`, `wayland`, `native` | auto | Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS. |
+| `computer_use.wayland` | object |  | Wayland desktop access for the current chat. |
+| `computer_use.wayland.idle_timeout_seconds` | integer | 300 | How long to keep Wayland access open for the current chat between tool calls and replies, in seconds. |
 | `computer_use.screenshot` | object |  | Screenshot size, encoding and capture delay. |
 | `computer_use.screenshot.resolution` | string | source | Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels. |
 | `computer_use.screenshot.jpeg_quality` | integer | 88 | JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode. |

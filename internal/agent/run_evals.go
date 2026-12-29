@@ -394,22 +394,30 @@ func (d *evalDispatch) invokeMCP(ctx context.Context, tc llm.ToolCall, client *m
 	return result.Text, result.Links, nil
 }
 
+// Both sinks share one slot. A failed script commits neither kind of frame.
+func (d *evalDispatch) deferFrame(attach func(string, string, []byte) error) func(string, string, []byte) error {
+	if attach == nil {
+		return nil
+	}
+	return func(name, mime string, data []byte) error {
+		d.attachLastFrame = func() error { return attach(name, mime, data) }
+		return nil
+	}
+}
+
 func (d *evalDispatch) invoke(ctx context.Context, tc llm.ToolCall, tool string, env *tools.Env) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	env.ToolCallID = tc.ID
 	env.RunEvals = nil
-	if tool == tools.ToolComputerUse && d.agent.hasDesktopTool() && env.AttachImage != nil {
-		// Defer persistence until the script exits. Temporary frames never
-		// become session assets or accumulate in the model's context.
-		attach := env.AttachImage
-		env.AttachImage = func(name, mime string, data []byte) error {
-			d.attachLastFrame = func() error { return attach(name, mime, data) }
-			return nil
-		}
+	if tool == tools.ToolComputerUse && d.agent.hasDesktopTool() {
+		env.AttachImage = d.deferFrame(env.AttachImage)
+		env.AttachTransientImage = d.deferFrame(env.AttachTransientImage)
 	} else {
 		env.AttachImage = nil
+		env.AttachTransientImage = nil
+		env.DesktopContext = nil
 		env.ImageRefusal = nil
 	}
 	env.AttachResultDisplay = nil

@@ -11,6 +11,12 @@ computer_use.enable:
 computer_use.backend:
   en: "Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS."
   ru: "Выбор бэкенда рабочего стола. Укажите auto для автоопределения, xorg или wayland для Linux, native для Windows и macOS."
+computer_use.wayland:
+  en: "Wayland desktop access for the current chat."
+  ru: "Доступ к рабочему столу Wayland для текущего чата."
+computer_use.wayland.idle_timeout_seconds:
+  en: "How long to keep Wayland access open for the current chat between tool calls and replies, in seconds."
+  ru: "Сколько секунд сохранять доступ к Wayland для текущего чата между вызовами инструмента и ответами."
 computer_use.screenshot:
   en: "Screenshot size, encoding and capture delay."
   ru: "Размер, кодирование и задержка захвата скриншотов."

@@ -497,6 +497,15 @@ export function overrideTexts(
   if (domain === "skills") {
     return path === SKILLS_HAND_DRAWN_FIELD ? false : null;
   }
+  if (domain === "computer_use") {
+    if (path === "wayland" && parent?.backend !== "wayland") return false;
+    if (path === "backend" && schema.readOnly) {
+      return {
+        primary: label(),
+        primaryDesc: translate("settings.computerUse.nativeBackendDesc"),
+      };
+    }
+  }
   // The extension key is the whole of connecting a browser, so the field
   // carries the steps around it: the stores, the address and the key, and
   // what the endpoint says while a browser is on its way.
@@ -513,6 +522,23 @@ function boxFor(
   doc?: Record<string, unknown>,
 ) {
   return overrideTexts(domain, ctx.path, ctx.parentObj, ctx.schema, doc);
+}
+
+function desktopFieldOverride(ctx: FieldOverrideContext) {
+  const box = boxFor("computer_use", ctx);
+  if (box === false) return false;
+  if (!box) return computerUseFieldOverride(ctx);
+  return (
+    <div className="settings-row">
+      <FieldLabel label={box.primary} description={box.primaryDesc} />
+      <input
+        className="settings-input"
+        aria-label={box.primary}
+        value={ctx.schema["x-coddy-native-backend"]}
+        readOnly
+      />
+    </div>
+  );
 }
 
 // A bot's proxy reads like a provider's, so it gets the same switch and URL
@@ -1432,7 +1458,7 @@ function BuiltinSettingsSection(props: {
                 />
               ) : null
           : key === "computer_use"
-            ? computerUseFieldOverride
+            ? desktopFieldOverride
             : undefined;
   return (
     <SchemaForm

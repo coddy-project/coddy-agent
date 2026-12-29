@@ -7,7 +7,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetSettingsConfigForTests } from "./settingsConfigStore";
-import { openSettings, resetPage } from "./settingsServer.fakes";
+import {
+  AGENT_SCHEMA,
+  schemaWithout,
+  openSettings,
+  resetPage,
+} from "./settingsServer.fakes";
 
 afterEach(() => {
   cleanup();
@@ -84,6 +89,117 @@ describe("Computer use settings", () => {
       expect(field(path).getByTestId("field-hint")).toBeInTheDocument();
     }
   });
+
+  it("shows Wayland only when selected and saves hidden edits", async () => {
+    const { server } = await openSettings({ section });
+    const choose = (name: string) => {
+      fireEvent.click(field("backend").getByRole("combobox"));
+      expect(
+        field("backend")
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["auto", "wayland", "xorg"]);
+      fireEvent.mouseDown(field("backend").getByRole("option", { name }));
+    };
+    expect(screen.queryByText("Wayland")).toBeNull();
+    choose("wayland");
+    expect(
+      [...document.querySelectorAll("fieldset > legend")]
+        .map((el) => el.textContent)
+        .slice(0, 3),
+    ).toEqual(["Desktop", "Wayland", "Screenshots"]);
+    const timeout = field("wayland.idle_timeout_seconds");
+    const input = timeout.getByRole("spinbutton");
+    expect(input).toHaveAttribute("placeholder", "300");
+    expect(input).toHaveAttribute("min", "10");
+    expect(input).toHaveAttribute("max", "3600");
+    fireEvent.click(timeout.getByTestId("field-hint"));
+    expect(screen.getByTestId("field-hint-tip")).toHaveTextContent(
+      /current chat.*calls.*replies/,
+    );
+    fireEvent.change(input, { target: { value: "145" } });
+    choose("auto");
+    expect(screen.queryByText("Wayland")).toBeNull();
+    choose("wayland");
+    expect(
+      field("wayland.idle_timeout_seconds").getByRole("spinbutton"),
+    ).toHaveValue(145);
+    choose("xorg");
+    expect(screen.queryByText("Wayland")).toBeNull();
+    fireEvent.click(screen.getByTestId("settings-save"));
+    await waitFor(() =>
+      expect(server.config.computer_use).toMatchObject({
+        backend: "xorg",
+        wayland: { idle_timeout_seconds: 145 },
+      }),
+    );
+  });
+
+  it("updates Russian Wayland search results as the backend changes", async () => {
+    await openSettings({ section, lang: "ru" });
+    const search = document.querySelector<HTMLInputElement>(
+      ".settings-search-input",
+    )!;
+    const query = (value: string) =>
+      fireEvent.change(search, { target: { value } });
+    const result = () =>
+      document.querySelector(
+        '[data-settings-target="computer_use:wayland.idle_timeout_seconds"]',
+      );
+    query("computer_use.wayland");
+    expect(result()).toBeNull();
+    query("");
+    fireEvent.click(field("backend").getByRole("combobox"));
+    fireEvent.mouseDown(
+      field("backend").getByRole("option", { name: "wayland" }),
+    );
+    query("computer_use.wayland");
+    await waitFor(() =>
+      expect(result()).toHaveTextContent("Время бездействия"),
+    );
+    query("");
+    fireEvent.click(field("backend").getByRole("combobox"));
+    fireEvent.mouseDown(field("backend").getByRole("option", { name: "xorg" }));
+    query("computer_use.wayland");
+    expect(result()).toBeNull();
+  });
+
+  it.each(["Win32", "CoreGraphics"])(
+    "shows %s without writing it to the document",
+    async (native) => {
+      const schema = structuredClone(AGENT_SCHEMA);
+      const computer = schemaWithout(
+        schema.properties!.computer_use!,
+        "wayland",
+      );
+      schema.properties!.computer_use = computer;
+      computer.properties!.backend = {
+        type: "string",
+        readOnly: true,
+        "x-coddy-native-backend": native,
+      };
+      const config = {
+        computer_use: {
+          backend: "wayland",
+          wayland: { idle_timeout_seconds: 90 },
+        },
+      };
+      const { server } = await openSettings({ section, schema, config });
+      expect(field("backend").queryByRole("combobox")).toBeNull();
+      expect(field("backend").getByDisplayValue(native)).toHaveAttribute(
+        "readonly",
+      );
+      expect(screen.queryByText("Wayland")).toBeNull();
+      fireEvent.click(field("enable").getByRole("switch"));
+      fireEvent.click(screen.getByTestId("settings-save"));
+      await waitFor(() =>
+        expect(server.config.computer_use).toMatchObject({
+          ...config.computer_use,
+          enable: true,
+        }),
+      );
+    },
+  );
 
   it("offers editable resolution presets and saves a selection as ASCII", async () => {
     const { server } = await openSettings({ section });
