@@ -19,10 +19,6 @@ func TestTranscriptScrollToBottomFeature(t *testing.T) {
 				return runVitestScenario("src/ui/chat/ChatScreen.test.tsx",
 					"scrolling up reveals the scroll-to-bottom button, which returns the transcript to the newest message")
 			})
-			sc.Step(`^the transcript scroll-to-top button appears away from the start and returns the reader to the first message$`, func() error {
-				return runVitestScenario("src/ui/chat/ChatScreen.test.tsx",
-					"the scroll-to-top button appears away from the start and returns the transcript to the first message")
-			})
 		},
 		Options: &godog.Options{
 			Format:   "pretty",

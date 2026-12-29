@@ -30,20 +30,6 @@ export function isTranscriptAtBottom(
   return transcriptDistanceFromBottom(metrics) < TRANSCRIPT_BOTTOM_THRESHOLD_PX;
 }
 
-/** Pixels scrolled past the top; zero while overscrolling above the start. */
-export function transcriptDistanceFromTop(
-  metrics: Pick<TranscriptScrollMetrics, "scrollTop">,
-): number {
-  return Math.max(0, metrics.scrollTop);
-}
-
-/** Mirrors the bottom band at the start of the rendered transcript. */
-export function isTranscriptAtTop(
-  metrics: Pick<TranscriptScrollMetrics, "scrollTop">,
-): boolean {
-  return transcriptDistanceFromTop(metrics) < TRANSCRIPT_BOTTOM_THRESHOLD_PX;
-}
-
 /** Desktop shell: `.chat-scroll` is the scrollport. */
 export function elementTranscriptMetrics(
   el: HTMLElement,

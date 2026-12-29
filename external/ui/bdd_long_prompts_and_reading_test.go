@@ -31,6 +31,9 @@ func TestLongPromptsAndReadingFeature(t *testing.T) {
 		{`^a conversation opened after the reader scrolled up in another one lands on its newest message$`,
 			"src/ui/chat/ChatScreen.test.tsx",
 			"a conversation opened after the reader scrolled up in another one lands on its newest message"},
+		{`^Alt Up and Down move between sent prompts without changing the draft$`,
+			"src/ui/chat/PromptHistory.test.tsx",
+			"Alt Up and Down move between sent prompts without changing the draft"},
 	}
 	suite := godog.TestSuite{
 		Name: "web_ui_long_prompts_and_reading",

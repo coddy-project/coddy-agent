@@ -4,6 +4,3 @@ Feature: Scroll the transcript back to the bottom
 
   Scenario: Return to the newest message after scrolling up
     Then the transcript scroll-to-bottom button appears when the reader scrolls up and returns them to the newest message
-
-  Scenario: Jump to the first message of the transcript
-    Then the transcript scroll-to-top button appears away from the start and returns the reader to the first message

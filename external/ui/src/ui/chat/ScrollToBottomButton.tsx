@@ -1,35 +1,27 @@
 import { useT } from "../i18n/I18nProvider";
 
 /**
- * Takes the reader to either end of the transcript (first or newest message).
- * Both buttons live in the composer's column (`.chat-bottom-inner`) rather than
- * against the viewport, so they ride with the composer on every shell: see
- * DESIGN.md, Transcript scroll-to-bottom button.
+ * Takes the reader back to the newest message after they scrolled up. It lives
+ * in the composer's column (`.chat-bottom-inner`) rather than against the
+ * viewport, so it rides with the composer on every shell: see DESIGN.md,
+ * Transcript scroll-to-bottom button.
  *
- * Each button stays mounted for the whole chat and crosses between its two
- * states with a transition, because an unmounted node cannot animate its way
- * out.
+ * It stays mounted for the whole chat and crosses between its two states with
+ * a transition, because an unmounted node cannot animate its way out.
  */
-export function TranscriptScrollButton(props: {
-  direction: "top" | "bottom";
+export function ScrollToBottomButton(props: {
   visible: boolean;
   onClick: () => void;
 }) {
   const { t } = useT();
-  const isTop = props.direction === "top";
-  const label = t(isTop ? "chat.scrollToTop" : "chat.scrollToBottom");
-  const className = [
-    "chat-scroll-bottom",
-    isTop ? "chat-scroll-top" : "",
-    props.visible ? "is-visible" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const label = t("chat.scrollToBottom");
   return (
     <button
       type="button"
-      className={className}
-      data-testid={isTop ? "chat-scroll-top" : "chat-scroll-bottom"}
+      className={
+        props.visible ? "chat-scroll-bottom is-visible" : "chat-scroll-bottom"
+      }
+      data-testid="chat-scroll-bottom"
       data-visible={props.visible ? "true" : "false"}
       aria-label={label}
       aria-hidden={props.visible ? undefined : true}
@@ -37,7 +29,7 @@ export function TranscriptScrollButton(props: {
       tabIndex={props.visible ? undefined : -1}
       title={label}
       onClick={(e) => {
-        // The button may be about to hide; focus must not stay behind on it.
+        // The button is about to be hidden; focus must not stay behind on it.
         e.currentTarget.blur();
         props.onClick();
       }}

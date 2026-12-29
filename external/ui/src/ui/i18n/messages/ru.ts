@@ -2538,7 +2538,6 @@ export const messagesRu: Record<string, string> = {
   "chat.heroVerb.plan": "спланировать",
   "chat.runPlanMessage": "Реализуй план.",
   "chat.scrollToBottom": "Перейти к последнему сообщению",
-  "chat.scrollToTop": "Перейти к первому сообщению",
   "chat.quoteSelection": "Цитировать",
   "chat.quoteSelectionTitle": "Процитировать выделенный текст в сообщении",
   "chat.prompts.title": "История промптов",

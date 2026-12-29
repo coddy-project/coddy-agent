@@ -471,107 +471,39 @@ try {
       `${opened.top.toFixed(0)} of ${opened.end.toFixed(0)}`,
     );
 
-    const readJumpStack = () =>
-      page.evaluate(() => {
-        const box = (sel) =>
-          document.querySelector(sel).getBoundingClientRect();
-        const up = document.querySelector('[data-testid="chat-scroll-top"]');
-        const down = document.querySelector(
-          '[data-testid="chat-scroll-bottom"]',
-        );
-        const w = document.querySelector(".composer-wrap-docked");
-        return {
-          upShown: up?.dataset.visible,
-          downShown: down?.dataset.visible,
-          up: box('[data-testid="chat-scroll-top"]'),
-          down: box('[data-testid="chat-scroll-bottom"]'),
-          expand: box('[data-testid="composer-expand"]'),
-          hasEarlier:
-            document.querySelector('[data-testid="transcript-earlier"]') !==
-            null,
-          blockTop:
+    // Read up: the jump to the newest message shows one slot over the expand
+    // control, which stays where it was.
+    await page.evaluate(() => {
+      const el = document.querySelector(".chat-scroll");
+      if (el && el.scrollHeight > el.clientHeight + 1) el.scrollTop = 0;
+      else window.scrollTo(0, 0);
+    });
+    await page.waitForTimeout(500);
+    const stack = await page.evaluate(() => {
+      const box = (sel) => document.querySelector(sel).getBoundingClientRect();
+      const down = document.querySelector('[data-testid="chat-scroll-bottom"]');
+      return {
+        shown: down.dataset.visible,
+        down: box('[data-testid="chat-scroll-bottom"]'),
+        expand: box('[data-testid="composer-expand"]'),
+        blockTop: (() => {
+          const w = document.querySelector(".composer-wrap-docked");
+          return (
             w.getBoundingClientRect().top +
-            parseFloat(getComputedStyle(w).paddingTop),
-        };
-      });
-    const scrollToY = (y) =>
-      page.evaluate((pos) => {
-        const el = document.querySelector(".chat-scroll");
-        if (el && el.scrollHeight > el.clientHeight + 1) el.scrollTop = pos;
-        else window.scrollTo(0, pos);
-      }, y);
-
-    // Parked at the newest message: only the jump to the first message shows,
-    // occupying the single jump slot over the expand control.
-    const bottomStack = await readJumpStack();
-    check(
-      `${at}: parked at the end, the jump to the first message takes the single jump slot`,
-      bottomStack.upShown === "true" &&
-        bottomStack.downShown === "false" &&
-        near(bottomStack.up.width, 34) &&
-        near(bottomStack.up.height, 34) &&
-        near(bottomStack.up.bottom, bottomStack.expand.top - 10) &&
-        near(bottomStack.up.right, bottomStack.expand.right),
-      `up ${bottomStack.up.top.toFixed(0)}-${bottomStack.up.bottom.toFixed(0)}, control ${bottomStack.expand.top.toFixed(0)}-${bottomStack.expand.bottom.toFixed(0)}`,
-    );
-
-    // Mid-transcript: both jump controls show, the up arrow 10px above down.
-    await scrollToY(Math.round(opened.end / 2));
-    await page.waitForTimeout(300);
-    const midStack = await readJumpStack();
-    check(
-      `${at}: mid-transcript stacks the up arrow 10px above the down arrow`,
-      midStack.upShown === "true" &&
-        midStack.downShown === "true" &&
-        near(midStack.down.bottom, midStack.expand.top - 10) &&
-        near(midStack.down.right, midStack.expand.right) &&
-        near(midStack.up.bottom, midStack.down.top - 10) &&
-        near(midStack.up.right, midStack.down.right),
-      `up ${midStack.up.top.toFixed(0)}-${midStack.up.bottom.toFixed(0)}, down ${midStack.down.top.toFixed(0)}-${midStack.down.bottom.toFixed(0)}`,
-    );
-
-    // A manual scroll to zero can prepend earlier rows and preserve the
-    // reader's anchor. Press the button to reach the actual first message.
-    await press(page, touch, '[data-testid="chat-scroll-top"]');
-    await page.waitForFunction(
-      () => {
-        const el = document.querySelector(".chat-scroll");
-        const top =
-          el && el.scrollHeight > el.clientHeight + 1
-            ? el.scrollTop
-            : window.scrollY;
-        const up = document.querySelector('[data-testid="chat-scroll-top"]');
-        const down = document.querySelector(
-          '[data-testid="chat-scroll-bottom"]',
-        );
-        return (
-          top <= 1 &&
-          up?.dataset.visible === "false" &&
-          down?.dataset.visible === "true" &&
-          document.querySelector('[data-testid="transcript-earlier"]') === null
-        );
-      },
-      null,
-      { timeout: 10000 },
-    );
-    await page.evaluate(
-      () =>
-        new Promise((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(done)),
-        ),
-    );
-    const firstPosition = await scrollState(page);
-    const stack = await readJumpStack();
+            parseFloat(getComputedStyle(w).paddingTop)
+          );
+        })(),
+        up: document.querySelector('[data-testid="chat-scroll-top"]') !== null,
+      };
+    });
     check(
       `${at}: the jump to the newest message stands one slot over the expand control`,
-      firstPosition.top <= 1 &&
-        !stack.hasEarlier &&
-        stack.upShown === "false" &&
-        stack.downShown === "true" &&
+      stack.shown === "true" &&
         near(stack.down.bottom, stack.expand.top - 10) &&
         near(stack.down.right, stack.expand.right) &&
-        near(stack.blockTop - stack.expand.bottom, 10),
-      `top=${firstPosition.top.toFixed(0)}/${firstPosition.end.toFixed(0)}, jump ${stack.down.top.toFixed(0)}-${stack.down.bottom.toFixed(0)} (down=${stack.downShown}), up=${stack.upShown} (earlier=${stack.hasEarlier}), control ${stack.expand.top.toFixed(0)}-${stack.expand.bottom.toFixed(0)}`,
+        near(stack.blockTop - stack.expand.bottom, 10) &&
+        !stack.up,
+      `jump ${stack.down.top.toFixed(0)}-${stack.down.bottom.toFixed(0)}, control ${stack.expand.top.toFixed(0)}-${stack.expand.bottom.toFixed(0)}`,
     );
 
     // An on-screen keyboard that resizes the page (Android's

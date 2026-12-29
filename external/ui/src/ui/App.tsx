@@ -1033,16 +1033,7 @@ export function App() {
   const [olderTranscriptLoad, setOlderTranscriptLoad] = useState<
     "idle" | "loading" | "error"
   >("idle");
-  const olderLoadInFlightRef = useRef<{
-    sessionId: string;
-    generation: number;
-  } | null>(null);
-  useEffect(
-    () => () => {
-      olderLoadInFlightRef.current = null;
-    },
-    [],
-  );
+  const olderLoadInFlightRef = useRef<string>("");
   /** Whether the reader sits at the newest message (ChatScreen reports it). */
   const readerAtTailRef = useRef(true);
   const postAbortBySidRef = useRef<Map<string, AbortController>>(new Map());
@@ -1250,24 +1241,9 @@ export function App() {
     if (prev && prev.seq !== seq) {
       // A window started over: the older pages read against the old one are
       // released rather than joined to a window they no longer border.
-      if (
-        olderTranscriptRef.current?.sessionId === sid &&
-        olderTranscriptRef.current.generation !== seq
-      ) {
-        olderTranscriptRef.current = null;
-      }
       setOlderTranscript((cur) =>
         cur && cur.sessionId === sid && cur.generation !== seq ? null : cur,
       );
-      if (
-        olderLoadInFlightRef.current?.sessionId === sid &&
-        olderLoadInFlightRef.current.generation !== seq
-      ) {
-        olderLoadInFlightRef.current = null;
-      }
-      if (viewedSessionIdRef.current.trim() === sid) {
-        setOlderTranscriptLoad("idle");
-      }
     }
     if (viewedSessionIdRef.current.trim() === sid) {
       setViewedLiveWindow({ ...win, sessionId: sid, seq });
@@ -5442,17 +5418,7 @@ export function App() {
   async function loadOlderTranscript(): Promise<void> {
     const sid = viewedSessionIdRef.current.trim();
     const live = sid ? liveWindowBySidRef.current.get(sid) : undefined;
-    const inFlight = olderLoadInFlightRef.current;
-    if (
-      !sid ||
-      !live ||
-      sessionLoadingRef.current ||
-      (inFlight !== null &&
-        inFlight.sessionId === sid &&
-        inFlight.generation === live.seq)
-    ) {
-      return;
-    }
+    if (!sid || !live || olderLoadInFlightRef.current) return;
     const heldOlder = olderTranscriptRef.current;
     const older =
       heldOlder &&
@@ -5462,15 +5428,13 @@ export function App() {
         : null;
     const before = older ? older.window.offset : live.offset;
     if (before <= 0) return;
-    const token = { sessionId: sid, generation: live.seq };
-    olderLoadInFlightRef.current = token;
+    olderLoadInFlightRef.current = sid;
     setOlderTranscriptLoad("loading");
     // Every way out settles the control: a page that arrived, a read that
     // failed, or a read made moot by a window that moved meanwhile, which
     // leaves the control ready to ask again rather than loading forever.
     let settled = false;
     const stillCurrent = () => {
-      if (olderLoadInFlightRef.current !== token) return false;
       const nowLive = liveWindowBySidRef.current.get(sid);
       const cur = olderTranscriptRef.current;
       const curOlder =
@@ -5549,15 +5513,9 @@ export function App() {
         settled = true;
       }
     } finally {
-      const ownsInFlight = olderLoadInFlightRef.current === token;
-      if (ownsInFlight) {
-        olderLoadInFlightRef.current = null;
-      }
-      if (
-        ownsInFlight &&
-        !settled &&
-        viewedSessionIdRef.current.trim() === sid
-      ) {
+      if (olderLoadInFlightRef.current === sid)
+        olderLoadInFlightRef.current = "";
+      if (!settled) {
         setOlderTranscriptLoad((cur) => (cur === "loading" ? "idle" : cur));
       }
     }
@@ -5587,8 +5545,6 @@ export function App() {
       return;
     }
     if (olderTranscriptRef.current) {
-      olderLoadInFlightRef.current = null;
-      olderTranscriptRef.current = null;
       setOlderTranscript(null);
       setOlderTranscriptLoad("idle");
     }
@@ -6287,8 +6243,6 @@ export function App() {
     editingPrevDraftRef.current = null;
     // Another conversation: the older pages read for the last one go, and the
     // reader starts at the newest message of this one.
-    olderLoadInFlightRef.current = null;
-    olderTranscriptRef.current = null;
     setOlderTranscript(null);
     setOlderTranscriptLoad("idle");
     readerAtTailRef.current = true;
@@ -10396,23 +10350,11 @@ export function App() {
             onTitleSave={(t: string) => void saveSessionTitle(sessionId, t)}
             items={fadingRows ?? transcriptItems}
             transcriptGeneration={viewedLiveWindow?.seq ?? 0}
-            userMsgIndexBase={
-              fadingRows ? 0 : (transcriptTopWindow?.turnsBefore ?? 0)
-            }
-            transcriptHasOlder={
-              !fadingRows &&
-              !sessionLoading &&
-              (transcriptTopWindow?.offset ?? 0) > 0
-            }
-            {...(transcriptTopWindow !== null && !fadingRows && !sessionLoading
-              ? { transcriptOffset: transcriptTopWindow.offset }
-              : {})}
-            olderTranscriptLoad={
-              fadingRows || sessionLoading ? "idle" : olderTranscriptLoad
-            }
+            userMsgIndexBase={transcriptTopWindow?.turnsBefore ?? 0}
+            transcriptHasOlder={(transcriptTopWindow?.offset ?? 0) > 0}
+            olderTranscriptLoad={olderTranscriptLoad}
             onLoadOlderTranscript={() => void loadOlderTranscript()}
             onReaderAtTailChange={(atTail: boolean) => {
-              if (fadingRows) return;
               readerAtTailRef.current = atTail;
               if (atTail) slideTranscriptToTail();
             }}
