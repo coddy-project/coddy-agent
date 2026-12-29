@@ -228,6 +228,18 @@ GitHub issues are public. You need a GitHub account to post. Do not include pass
 
 *The confirmation on a phone.*
 
+## Settings: computer use
+
+Builds with the `computeruse` tag show **Computer use** in Settings. The **Backend** field depends on the OS of the Coddy server, even if you open the web UI on another machine. With `auto`, `native` or no saved backend, Windows shows Win32 and macOS shows CoreGraphics. The field is read-only in this case. If you brought `wayland` or `xorg` over from Linux, Coddy marks the saved value as invalid. Choose `auto` to use the native driver.
+
+On Linux, choose `auto`, `wayland` or `xorg`. If the saved backend is `native`, Coddy marks it as invalid until you select a Linux backend. The Wayland group appears directly below **Backend** only when you explicitly select `wayland`. Use this group to set the idle timeout for sharing (`computer_use.wayland.idle_timeout_seconds`, default 300 seconds, range 10-3600). When `auto` detects Wayland, Coddy uses the same settings even though the group is hidden.
+
+![Wayland group below the backend selector in Computer use settings](../assets/web-ui/computer-use-wayland-dark-1280.png)
+
+*Select `wayland` to change the idle timeout. Only desktop calls in this chat reset the timer.*
+
+Each chat requests access separately on its first desktop call. Stopping generation does not stop sharing. To stop sharing immediately, revoke access on the desktop. [How to choose a monitor and check input permissions](../features/tool-scripts.md#computer-use).
+
 ## Settings: Responses capabilities
 
 ![Responses API model settings with Dynamic instructions set to Off and Lossless replay set to Inherit](../assets/web-ui/settings-responses-capabilities-dark-1280.png)
@@ -1017,6 +1029,14 @@ A session can grow to thousands of messages, and the web UI used to read, map an
 On the same 3306-message session at CPU x6 in a phone viewport, the newest message is now on screen in 2.8 s, page load included, the longest task takes 0.9 s, and the page holds about 600 elements and 6 MB of heap; flicking up through the whole history keeps half the frames under 50 ms. **`npm run check:transcript`** measures it (see **Checking a long transcript** below).
 
 ## Prompt history
+
+Press **↑** in the empty composer to copy your last message in this chat. Press **↑** again for older messages or **↓** for newer ones. One more **↓** after the newest message clears the field. If Coddy needs to load older messages, press **↑** again once they appear.
+
+Coddy copies only the text without sending it. Files from the original message stay in the chat. Any files already attached to your draft stay attached. If you edit the text, select part of it or move the cursor away from the end, the arrow keys move the cursor as usual.
+
+![The last message copied into the chat composer](../assets/web-ui/prompt-recall-dark-1280.png)
+
+*After **↑**, the original message stays in the chat. You can edit the copy before sending it.*
 
 While a chat loads, placeholders mark the conversation and the composer. The strip stays hidden until the prompt index is ready. If there are no prompts, the strip does not appear. If the list empties while open, it reads "No prompts yet."
 

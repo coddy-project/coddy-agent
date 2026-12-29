@@ -425,7 +425,9 @@ On POST it sets `Content-Type` and `Accept` itself. It reserves `MCP-Protocol-Ve
 `Mcp-Method`, `Mcp-Name`, `Mcp-Session-Id` and `Mcp-Param-*` and ignores configured
 values for those headers. URL-only entries (no `command`, no `type`) default to `http`.
 If the endpoint rejects POST in a way that indicates legacy SSE, Coddy tries SSE at the same URL.
-An HTTP 404 carrying JSON-RPC error `-32601` does not trigger a switch to SSE.
+Some servers, including GitLab MCP 19.7.0, return HTTP 404 with JSON-RPC error `-32601`
+on `server/discover`. In that case Coddy sends one `initialize` POST. If `initialize`
+returns the same error, Coddy stops without sending a GET request for SSE.
 Coddy refuses HTTP redirects on MCP POST requests for both modern and legacy Streamable HTTP.
 
 Coddy limits incoming messages to 64 MiB per stdio line, HTTP JSON response body or
@@ -501,8 +503,9 @@ coddy mcp oauth my-mcp
 
 Append `--cwd DIR` to either command to select another workspace. For the initial MCP
 challenge, Coddy probes Streamable HTTP without credentials, starting with a
-`server/discover` POST and trying an `initialize` POST for older servers. For legacy SSE
-it uses GET. Coddy does not send configured `headers` on any of these OAuth probes.
+`server/discover` POST and trying an `initialize` POST under the same conditions as
+above. For legacy SSE it uses GET. Coddy does not send configured `headers` on any of
+these OAuth probes.
 It uses `resource_metadata` from the MCP server's `WWW-Authenticate` challenge on HTTP 401
 when present. Otherwise it tries `/.well-known/oauth-protected-resource`
 with the MCP endpoint's path appended, then `/.well-known/oauth-protected-resource` at the

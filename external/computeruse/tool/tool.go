@@ -114,7 +114,18 @@ func New(cfg ...config.ComputerUseConfig) *tooling.Tool {
 			defer release()
 			ctx, cancel := context.WithTimeout(ctx, time.Duration(settings.Safety.ActionTimeoutSeconds)*time.Second)
 			defer cancel()
-			header, picture, err := computeruse.RunConfigured(ctx, args, opts)
+			if env.DesktopContext != nil {
+				ctx, err = env.DesktopContext(ctx, env.SessionID)
+				if err != nil {
+					return "", err
+				}
+			}
+			actionOpts := opts
+			if env.EvalScript {
+				actionOpts.ScriptMaxActions = settings.Scripts.MaxActions
+				actionOpts.ScriptDefaultActions = settings.Scripts.DefaultActions
+			}
+			header, picture, err := computeruse.RunConfigured(ctx, args, actionOpts)
 			if err != nil || picture == nil {
 				return header, err
 			}
@@ -126,7 +137,14 @@ func New(cfg ...config.ComputerUseConfig) *tooling.Tool {
 			if mime == "image/png" {
 				name = "screen.png"
 			}
-			return header, env.AttachImage(name, mime, data)
+			attach := env.AttachImage
+			if computeruse.TransientFrame(ctx) {
+				attach = env.AttachTransientImage
+				if attach == nil {
+					return "", errors.New("capturing Wayland requires a transient frame sink")
+				}
+			}
+			return header, attach(name, mime, data)
 		},
 	}
 }

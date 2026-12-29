@@ -9,7 +9,7 @@
       "properties": {
         "llm_first_token_timeout_ms": {
           "default": 90000,
-          "description": "Time to wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms in Codex Persistent mode. An explicit 0 disables this check. It never applies to blocking calls (stream: false).",
+          "description": "Wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms for Codex with high, xhigh, max or Persistent reasoning. Set 0 to disable this check. It does not apply to blocking calls (stream: false).",
           "title": "LLM first token timeout ms",
           "type": "integer"
         },
@@ -280,12 +280,11 @@
       "properties": {
         "backend": {
           "default": "auto",
-          "description": "Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS.",
+          "description": "Use auto to detect the desktop or select the session type.",
           "enum": [
             "auto",
-            "xorg",
             "wayland",
-            "native"
+            "xorg"
           ],
           "title": "Desktop backend",
           "type": "string"
@@ -409,6 +408,25 @@
             "max_actions",
             "default_actions"
           ]
+        },
+        "wayland": {
+          "additionalProperties": false,
+          "description": "Wayland desktop access for the current chat.",
+          "properties": {
+            "idle_timeout_seconds": {
+              "default": 300,
+              "description": "How long to keep Wayland access open for the current chat between tool calls and replies, in seconds.",
+              "maximum": 3600,
+              "minimum": 10,
+              "title": "Idle timeout (seconds)",
+              "type": "integer"
+            }
+          },
+          "title": "Wayland",
+          "type": "object",
+          "x-coddy-property-order": [
+            "idle_timeout_seconds"
+          ]
         }
       },
       "title": "Computer use",
@@ -416,6 +434,7 @@
       "x-coddy-property-order": [
         "enable",
         "backend",
+        "wayland",
         "screenshot",
         "input",
         "safety",

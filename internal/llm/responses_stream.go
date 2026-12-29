@@ -462,11 +462,10 @@ func consumeResponsesStream(ctx context.Context, stream *ssestream.Stream[respon
 
 	trace, _ := ctx.Value(httpTraceKey{}).(*HTTPTrace)
 	for stream.Next() {
-		if trace != nil {
-			trace.noteResponsesEvent()
-			trace = nil
-		}
 		ev := stream.Current()
+		if trace != nil && !emitted {
+			trace.noteResponsesEvent(ev.Type)
+		}
 		captured.observe(ev, request.validateTerminal)
 		switch ev.Type {
 		case "response.completed", "response.incomplete", "response.failed":
@@ -488,6 +487,11 @@ func consumeResponsesStream(ctx context.Context, stream *ssestream.Stream[respon
 			if d := ev.Delta.OfString; request.validateTerminal && d != "" {
 				contentBuf.WriteString(d)
 				emit(StreamChunk{TextDelta: d})
+			}
+		case "response.reasoning_text.delta", "response.reasoning.delta":
+			// Only the first output matters. Never expose raw reasoning as a summary.
+			if !emitted && ev.Delta.OfString != "" {
+				emit(StreamChunk{PrivateReasoningStarted: true})
 			}
 		case "response.reasoning_summary_part.added":
 			// The terminal projection skips empty parts. Wait for text before

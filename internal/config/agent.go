@@ -60,8 +60,8 @@ type Agent struct {
 	// LLMMinIntervalMS enforces a minimum gap between consecutive LLM calls in milliseconds (default 0).
 	LLMMinIntervalMS int `yaml:"llm_min_interval_ms"`
 	// LLMFirstTokenTimeoutMS is how long a streamed LLM call may stay silent before
-	// the turn cancels it. A nil pointer means the default (90000); an explicit 0
-	// disables the guard, leaving the turn context as the only bound.
+	// the turn cancels it. Nil lets the agent choose the default for the provider
+	// and reasoning level. An explicit 0 disables only this guard.
 	LLMFirstTokenTimeoutMS *int `yaml:"llm_first_token_timeout_ms"`
 	// LLMStreamIdleTimeoutMS is how long a streamed LLM response may stay
 	// silent after its first bytes before the stream is cut as stalled: the

@@ -308,12 +308,18 @@ func (a *Agent) foldOnePass(
 	var lastErr error
 	for i, cand := range chain {
 		for attempt := 0; ; attempt++ {
+			if cand.merge != nil && ctx.Err() != nil {
+				return "", "", 0, ctx.Err()
+			}
 			req := compactionRequest(earlier, carry, chunk.body, instructions)
 			resp, callErr := cand.provider.Complete(ctx, req, nil)
-			if err := cand.merge.record(ctx, resp); err != nil {
+			if err := cand.merge.record(ctx, resp, callErr); err != nil {
 				return "", "", 0, err
 			}
 			if callErr == nil {
+				if resp == nil || cand.merge != nil && len(resp.ToolCalls) != 0 {
+					return "", "", 0, fmt.Errorf("compaction produced no usable summary")
+				}
 				out := strings.TrimSpace(resp.Content)
 				if out == "" {
 					return "", "", 0, fmt.Errorf("compaction produced an empty summary")
@@ -329,8 +335,11 @@ func (a *Agent) foldOnePass(
 			switch status := llm.UpstreamStatus(callErr); {
 			case overflow:
 				cuts = compactionShrinkAttempts
-			case status == 400 || status == 413:
+			case cand.merge == nil && (status == 400 || status == 413):
 				cuts = compactionUnrecognisedCuts
+			}
+			if cand.merge != nil && !overflow {
+				return "", "", 0, fmt.Errorf("compaction LLM call: %w", callErr)
 			}
 			if attempt >= cuts {
 				break

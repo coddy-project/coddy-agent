@@ -41,13 +41,14 @@
       }
       .merge {
         display: grid;
-        grid-template-columns: repeat(4, 112px) 150px 112px 112px 240px;
+        grid-template-columns: 152px repeat(6, minmax(0, 1fr)) 210px;
         column-gap: 10px;
         row-gap: 8px;
-        align-items: stretch;
+        align-items: center;
       }
       .merge .box {
         padding: 9px 12px;
+        text-align: center;
       }
     </style>
   </head>
@@ -55,7 +56,7 @@
     <h1>Compaction as a chain of summary blocks</h1>
     <p class="lead">
       Each compaction appends one summary block after the blocks before it. An ordinary fold preserves the prefix.
-      A successful merge changes where the next request starts.
+      A successful merge replaces selected blocks in the model's view without deleting rows on disk.
     </p>
 
     <div class="cols top">
@@ -96,15 +97,14 @@
           <div class="box blue b" id="r-b2">B2 The conversation after the summary above...</div>
           <div class="box green">user: question 5</div>
           <div class="box green">assistant: answer 5</div>
+          <div class="box dashed" style="border-color: var(--blue-line); color: var(--blue-ink)">
+            Next compaction inserts B3 here
+          </div>
           <div class="box green">user: question 6</div>
           <div class="box green">assistant: answer 6</div>
-          <div class="box dashed" style="border-color: var(--blue-line); color: var(--blue-ink)">
-            B3 is appended here by the next compaction
-          </div>
         </div>
         <p class="note" style="margin: 16px 0 8px">
-          Between two compactions every request opens with the same bytes up to the end of the last block, and a
-          compaction only appends after it, so the provider's prompt cache survives.
+          An ordinary fold adds after the last block, leaving the earlier prefix available for cache reuse.
         </p>
         <p class="note red" style="margin: 0">
           Before the chain, the next summary retold B1 together with the tail and replaced it: early details wore
@@ -122,8 +122,8 @@
           <div class="box green">q5, a5: the tail before the new boundary</div>
           <div class="box amber">Summarize the conversation above... (request-only)</div>
           <p class="note blue" style="margin: 8px 0 2px 10px; font-style: italic">
-            the same system message, the same tools, the same messages: the provider reads all of it back from the
-            cache the turn wrote, and only the instruction is new
+            same system message, tools and messages: the provider can reuse the cached prefix, and only the
+            instruction is new
           </p>
         </div>
         <div class="box blue b" id="b3" style="margin-top: 34px">B3 inserted at the boundary, before q6</div>
@@ -148,44 +148,55 @@
 
     <h2>4. Merge when the chain exceeds 33% of the session model's window</h2>
     <p class="note" style="margin: -4px 0 14px; font-size: 14px">
-      Coddy plans for M to be as long as the longest selected block. The target for its text is half the chain share
-      minus B5, B6, the heading and any verbatim prompt. Only a shorter chain replaces the old one, even if it misses
-      the target. M starts the chain after B4, with no <code>compaction_block</code> flag.
+      Protect the first and newest active blocks. Choose the oldest run of at least two adjacent blocks at the same
+      depth; defer if there is no pair. Use the size estimate to select two or more blocks from the start of the run. The body budget is half
+      of the 33% share minus all unselected rows and the replacement header.
     </p>
     <div class="merge">
-      <div class="bracket over green" style="grid-column: 5 / span 4; grid-row: 1">
-        what the model reads after the merge: M, B5, B6, then the tail
-      </div>
-      <div class="box blue faded b" style="grid-row: 2">B1</div>
-      <div class="box blue faded b" style="grid-row: 2">B2</div>
-      <div class="box blue faded b" style="grid-row: 2">B3</div>
-      <div class="box blue faded b" style="grid-row: 2">B4</div>
-      <div class="box purple b" style="grid-row: 2">M = B1..B4</div>
-      <div class="box blue b" style="grid-row: 2">B5</div>
-      <div class="box blue b" style="grid-row: 2">B6</div>
-      <div class="box green" style="grid-row: 2">verbatim tail</div>
-      <div class="bracket under purple" style="grid-column: 1 / span 4; grid-row: 3">
-        retold into M; the rows stay on disk, the model stops reading them
-      </div>
+      <strong>Before the merge</strong>
+      <div class="box green b">B1 <small>protected</small></div>
+      <div class="box blue b">M23 <small>depth 1</small></div>
+      <div class="box purple b">B4 <small>depth 0</small></div>
+      <div class="box purple b">B5 <small>depth 0</small></div>
+      <div class="box green b">B6 <small>protected</small></div>
+      <span></span>
+      <p class="note">B4 and B5 form the oldest eligible pair.</p>
+
+      <strong>After one merge</strong>
+      <div class="box green b">B1</div>
+      <div class="box blue b">M23 <small>depth 1</small></div>
+      <div class="box purple b">M45 <small>depth 1</small></div>
+      <div class="box green b">B6</div>
+      <span></span><span></span>
+      <p class="note">M45 replaces B4 and B5.</p>
+
+      <strong>After a later merge</strong>
+      <div class="box green b">B1</div>
+      <div class="box purple b">M2345 <small>depth 2</small></div>
+      <div class="box green b">B6</div>
+      <span></span><span></span><span></span>
+      <p class="note">M2345 replaces M23 and M45. New ordinary blocks are omitted here.</p>
     </div>
 
     <div class="footer">
       <p>
-        The newest block is never merged. Blocks of the turn in progress go last, only when the earlier ones are not
-        enough; M then keeps the turn's prompt in front, so the prompt appears once. Cancellation or an output cut leaves all blocks in place.
+        A compaction accepts at most one replacement. Coddy inserts it right after its last child in the transcript. The row has
+        <code>compaction_block: true</code>, <code>compaction_parents: k</code> for the preceding active rows it replaces,
+        and <code>compaction_depth: d+1</code> for children at depth <code>d</code>. Original rows stay on disk.
       </p>
       <p>
-        A session compacted before the chain existed has one plain summary row: it is read as the root of a chain, and
-        the next compaction appends a block after it.
+        The cached request sends the prefix through the selected group unchanged. The final instruction sets the merge
+        scope; earlier rows are context only. A flattened request sends only the selected group. Cancellation or an
+        unsuccessful merge leaves the old rows active.
       </p>
     </div>
 
     <script src="diagram.js"></script>
     <script>
       wires([
-        { from: "#d-b1", to: "#r-b1", route: "straight" },
-        { from: "#d-b2", to: "#r-b2", route: "straight" },
-        { from: "#req", to: "#b3", fromSide: "bottom", toSide: "top" },
+        { from: "#d-b1", to: "#r-b1", route: "straight", color: "blue" },
+        { from: "#d-b2", to: "#r-b2", route: "straight", color: "blue" },
+        { from: "#req", to: "#b3", fromSide: "bottom", toSide: "top", color: "blue" },
       ]);
     </script>
   </body>

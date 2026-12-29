@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
 // Pictures a tool call hands the model (read or MCP) ride on that
@@ -73,6 +75,47 @@ func (a *Agent) attachToolImage(name, mimeType string, data []byte) error {
 		return err
 	}
 	return a.recordToolImage(name, mimeType, data)
+}
+
+type transientToolImage struct {
+	callID string
+	part   llm.ImagePart
+}
+
+func (a *Agent) wireDesktop(env *tooling.Env) {
+	if st := sessionStatePtr(a.state); st != nil && a.subagent == nil {
+		env.DesktopContext = st.DesktopContext
+		env.AttachTransientImage = a.attachTransientImage
+	}
+}
+
+func (a *Agent) attachTransientImage(name, mime string, data []byte) error {
+	if strings.TrimSpace(a.currentToolCallID) == "" {
+		return fmt.Errorf("no tool call is running to attach the picture to")
+	}
+	if err := a.toolImageRefusal(); err != nil {
+		return err
+	}
+	a.transientImage = &transientToolImage{callID: a.currentToolCallID, part: llm.ImagePart{
+		Name: name, MIMEType: mime, Size: len(data), DataURL: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data),
+	}}
+	return nil
+}
+
+// Overlay the latest private frame only on the main request. The transcript,
+// tool previews, compaction and prompt suggestions never own the frame.
+func (a *Agent) requestToolImages(msgs []llm.Message, model string) []llm.Message {
+	readsImages := a.acceptedModelReadsImages(model)
+	if frame := a.transientImage; frame != nil && readsImages {
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if msgs[i].Role == llm.RoleTool && strings.TrimSpace(msgs[i].ToolCallID) == frame.callID {
+				msgs = slices.Clone(msgs)
+				msgs[i].ImageParts = append(slices.Clip(msgs[i].ImageParts), frame.part)
+				break
+			}
+		}
+	}
+	return withToolImages(msgs, readsImages, a.loadToolImage)
 }
 
 // recordToolImage keeps a picture on the running call. An MCP tool's picture
@@ -183,6 +226,9 @@ func (a *Agent) callResultMessage(tc llm.ToolCall, result string, execErr error,
 		if artifact, ok := sharedArtifact(a.state.GetPersistedSessionDir(), result); ok {
 			msg.Artifacts = []llm.Artifact{artifact}
 		}
+	}
+	if execErr != nil && a.transientImage != nil && a.transientImage.callID == strings.TrimSpace(tc.ID) {
+		a.transientImage = nil
 	}
 	images := a.callImages
 	a.callImages = nil

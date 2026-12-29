@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 )
 
@@ -302,8 +303,58 @@ func acpProviderSchema() map[string]interface{} {
 		[]string{"command"})
 }
 
+// Only the editor depends on the server desktop. The saved document and
+// config.schema.json stay portable across operating systems.
+func computerUseUISchema(goos string) map[string]interface{} {
+	fields := map[string]interface{}{
+		"enable": boolPropDefault("Enable computer use", "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both.", false),
+
+		"screenshot": objectSchema("Screenshots", "Screenshot size, encoding and capture delay.", map[string]interface{}{
+			"resolution": map[string]interface{}{
+				"type":        "string",
+				"title":       "Screenshot scaling",
+				"description": "Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels.",
+				"pattern":     computerUseResolutionPattern,
+			},
+			"jpeg_quality":      withNumberBounds(intProp("JPEG quality", "JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode."), 1, 100),
+			"settle_timeout_ms": withNumberBounds(intProp("Screenshot delay (ms)", "Wait this long after a desktop action before taking a screenshot. Set 0 to skip the wait."), 0, 5000),
+		}, []string{"resolution", "jpeg_quality", "settle_timeout_ms"}, nil),
+		"input": objectSchema("Input", "Desktop input the model may control.", map[string]interface{}{
+			"allow_mouse":    boolPropDefault("Allow mouse input", "Let the model use the mouse.", true),
+			"allow_keyboard": boolPropDefault("Allow keyboard input", "Let the model use the keyboard.", true),
+		}, []string{"allow_mouse", "allow_keyboard"}, nil),
+		"safety": objectSchema("Safety", "Limits for desktop actions.", map[string]interface{}{
+			"action_timeout_seconds": withNumberBounds(intProp("Action timeout (seconds)", "Time limit in seconds for a desktop action."), 1, 300),
+		}, []string{"action_timeout_seconds"}, nil),
+		"scripts": objectSchema("Scripts", "Computer use script execution and action limits.", map[string]interface{}{
+			"allow_scripts":   boolPropDefault("Allow scripts", "Let the model run computer use scripts.", true),
+			"max_actions":     withNumberBounds(intProp("Maximum script actions", "Maximum number of desktop actions per script."), 1, 10),
+			"default_actions": withNumberBounds(intProp("Default script actions", "Action budget when a script call leaves it unspecified. Cannot exceed scripts.max_actions."), 1, 10),
+		}, []string{"allow_scripts", "max_actions", "default_actions"}, nil),
+	}
+	order := []string{"enable"}
+	switch goos {
+	case "linux":
+		fields["backend"] = map[string]interface{}{"type": "string", "title": "Desktop backend", "description": "Use auto to detect the desktop or select the session type.", "enum": []string{"auto", "wayland", "xorg"}}
+		fields["wayland"] = objectSchema("Wayland", "Wayland desktop access for the current chat.", map[string]interface{}{
+			"idle_timeout_seconds": withNumberBounds(intProp("Idle timeout (seconds)", "How long to keep Wayland access open for the current chat between tool calls and replies, in seconds."), 10, 3600),
+		}, []string{"idle_timeout_seconds"}, nil)
+		order = append(order, "backend", "wayland")
+	case "windows", "darwin":
+		native := map[string]string{"windows": "Win32", "darwin": "CoreGraphics"}[goos]
+		fields["backend"] = map[string]interface{}{"type": "string", "title": "Desktop backend", "readOnly": true, "x-coddy-native-backend": native}
+		order = append(order, "backend")
+	}
+	order = append(order, "screenshot", "input", "safety", "scripts")
+	return objectSchema("Computer use", "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.", fields, order, nil)
+}
+
 // UISchemaMap builds the JSON Schema as a generic map (for tests and handlers).
 func UISchemaMap() map[string]interface{} {
+	return uiSchemaForOS(runtime.GOOS)
+}
+
+func uiSchemaForOS(goos string) map[string]interface{} {
 	providerName := strProp("Provider id",
 		"Prefix of this provider's model ids, as in provider/model-id. Letters, digits, hyphen and underscore, starting with a letter.")
 	// HTML pattern attributes are compiled with the JavaScript RegExp v flag.
@@ -586,7 +637,7 @@ func UISchemaMap() map[string]interface{} {
 				"llm_min_interval_ms": intProp("LLM min interval ms",
 					"Minimum gap between consecutive LLM calls in milliseconds, retries included (0 disables pacing)."),
 				"llm_first_token_timeout_ms": intProp("LLM first token timeout ms",
-					"Time to wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms in Codex Persistent mode. An explicit 0 disables this check. It never applies to blocking calls (stream: false)."),
+					"Wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms for Codex with high, xhigh, max or Persistent reasoning. Set 0 to disable this check. It does not apply to blocking calls (stream: false)."),
 				"llm_stream_idle_timeout_ms": intProp("LLM stream idle timeout ms",
 					"How long a streamed LLM response may send nothing after its first bytes before it is cut as stalled, the delivered text kept (an explicit 0 disables the guard)."),
 				"loop_guard": boolProp("Loop guard",
@@ -971,32 +1022,7 @@ func UISchemaMap() map[string]interface{} {
 					"items":       map[string]interface{}{"type": "string"},
 				},
 			}, []string{"enable", "token", "serve_remote", "remotes"}, nil),
-		"computer_use": objectSchema("Computer use", "Model-driven desktop control. It takes effect only in a binary built with the computeruse tag on a supported platform.", map[string]interface{}{
-			"enable":  boolPropDefault("Enable computer use", "Send desktop screenshots to the model provider and let the model control keyboard and mouse input on this host. Enable only when you consent to both.", false),
-			"backend": map[string]interface{}{"type": "string", "title": "Desktop backend", "description": "Select a desktop backend. Use auto to detect the desktop, xorg or wayland for Linux, or native for Windows and macOS.", "enum": []string{"auto", "xorg", "wayland", "native"}},
-			"screenshot": objectSchema("Screenshots", "Screenshot size, encoding and capture delay.", map[string]interface{}{
-				"resolution": map[string]interface{}{
-					"type":        "string",
-					"title":       "Screenshot scaling",
-					"description": "Use source to capture at native dimensions as lossless PNG, or enter WIDTHxHEIGHT in ASCII with no leading zeros to capture a scaled JPEG. Each custom dimension must be 240-4096 pixels and the area must not exceed 4096 x 2160 pixels.",
-					"pattern":     computerUseResolutionPattern,
-				},
-				"jpeg_quality":      withNumberBounds(intProp("JPEG quality", "JPEG quality when the screenshot resolution is an explicit size. Does not apply to PNG screenshots captured in source mode."), 1, 100),
-				"settle_timeout_ms": withNumberBounds(intProp("Screenshot delay (ms)", "Wait this long after a desktop action before taking a screenshot. Set 0 to skip the wait."), 0, 5000),
-			}, []string{"resolution", "jpeg_quality", "settle_timeout_ms"}, nil),
-			"input": objectSchema("Input", "Desktop input the model may control.", map[string]interface{}{
-				"allow_mouse":    boolPropDefault("Allow mouse input", "Let the model use the mouse.", true),
-				"allow_keyboard": boolPropDefault("Allow keyboard input", "Let the model use the keyboard.", true),
-			}, []string{"allow_mouse", "allow_keyboard"}, nil),
-			"safety": objectSchema("Safety", "Limits for desktop actions.", map[string]interface{}{
-				"action_timeout_seconds": withNumberBounds(intProp("Action timeout (seconds)", "Time limit in seconds for a desktop action."), 1, 300),
-			}, []string{"action_timeout_seconds"}, nil),
-			"scripts": objectSchema("Scripts", "Computer use script execution and action limits.", map[string]interface{}{
-				"allow_scripts":   boolPropDefault("Allow scripts", "Let the model run computer use scripts.", true),
-				"max_actions":     withNumberBounds(intProp("Maximum script actions", "Maximum number of desktop actions per script."), 1, 10),
-				"default_actions": withNumberBounds(intProp("Default script actions", "Action budget when a script call leaves it unspecified. Cannot exceed scripts.max_actions."), 1, 10),
-			}, []string{"allow_scripts", "max_actions", "default_actions"}, nil),
-		}, []string{"enable", "backend", "screenshot", "input", "safety", "scripts"}, nil),
+		"computer_use": computerUseUISchema(goos),
 		"metrics": objectSchema("Metrics", "Prometheus exporter on a port of its own. It takes effect only in a binary built with the metrics tag.",
 			map[string]interface{}{
 				"enable": boolProp("Enabled", "Serve /metrics from this process."),

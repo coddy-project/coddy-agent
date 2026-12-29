@@ -6,3 +6,6 @@ Feature: Unsent messages belong to the chat or folder where they were written
 
   Scenario: Switch between existing chats
     Then each chat keeps its own unsent text and files
+
+  Scenario: Recall sent messages in the active chat
+    Then arrows recall sent messages in order without sending

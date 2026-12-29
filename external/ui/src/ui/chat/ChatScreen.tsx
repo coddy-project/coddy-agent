@@ -26,6 +26,7 @@ import type { TokenUsage, TranscriptItem } from "./types";
 import { UsageBanner } from "./UsageBanner";
 import type { ProviderUsage } from "./providerUsage";
 import { PromptHistory } from "./PromptHistory";
+import { usePromptRecall } from "./usePromptRecall";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
 import type { QueuedMessage, QueueMode } from "./Composer";
@@ -387,6 +388,7 @@ export function ChatScreen(props: {
   const [localAttachedFiles, setLocalAttachedFiles] = useState<File[]>([]);
   const attachedFiles = props.attachedFiles ?? localAttachedFiles;
   const setAttachedFiles = props.onAttachedFilesChange ?? setLocalAttachedFiles;
+  const promptRecall = usePromptRecall(props);
   const stackedShell = useSyncExternalStore(
     subscribeShellStack,
     snapshotShellStack,
@@ -2033,6 +2035,7 @@ export function ChatScreen(props: {
                   cardTop={workspaceBar}
                   value={props.draft}
                   isEmpty={false}
+                  promptRecall={promptRecall}
                   promptSuggestion={props.promptSuggestion ?? null}
                   {...(props.onPromptSuggestionAccepted
                     ? {

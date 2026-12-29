@@ -17,6 +17,13 @@ func (d *waylandDriver) input(ctx context.Context, _ target, a action, from, to 
 	if err := ctx.Err(); err != nil {
 		return d.pointer, err
 	}
+	required := uint32(2)
+	if a.Name == "type" || a.Name == "key" {
+		required = 1
+	}
+	if d.broken || d.devices&required == 0 {
+		return d.pointer, errors.New("sending Wayland input requires a live stream and consent for the requested devices")
+	}
 	switch a.Name {
 	case "type":
 		if err := portableText(a.Text); err != nil {

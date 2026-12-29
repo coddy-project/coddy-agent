@@ -70,6 +70,7 @@ type Manager struct {
 
 	sessions     map[string]*State
 	mu           sync.RWMutex
+	desktops     desktopLifecycle
 	peerMail     map[*State][]queuedPeerMessage
 	peerDelivery map[string]chan struct{}
 
@@ -995,6 +996,7 @@ func (m *Manager) buildFreshState(ctx context.Context, id, cwd, sessionDir strin
 		PermissionMode: m.DefaultPermissionMode(),
 		Skills:         loadedSkills,
 		SessionDir:     sessionDir,
+		desktop:        desktopFor(m),
 		contextWindows: m,
 	}
 	state.ReplaceRulesCatalog(DiscoverRules(m.activeCfg(), cwd))
@@ -1112,6 +1114,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		ID:             params.SessionID,
 		CWD:            cwd,
 		SessionDir:     snap.Dir,
+		desktop:        desktopFor(m),
 		contextWindows: m,
 	}
 	if persistedCWD != "" {
@@ -1476,7 +1479,7 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 // provider listings of this manager. It has no bundle, no persistence hook and
 // no entry among the live sessions, so nothing outlives the caller's reference.
 func (m *Manager) NewEphemeralState() *State {
-	return &State{ID: NewSessionID(), contextWindows: m, ephemeral: true}
+	return &State{ID: NewSessionID(), contextWindows: m, ephemeral: true, desktop: desktopFor(m)}
 }
 
 // ForgetLiveSession disconnects MCP clients for the id and removes it from the
