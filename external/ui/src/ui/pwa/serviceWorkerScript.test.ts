@@ -616,26 +616,75 @@ describe("the service worker", () => {
         source: { id: sourceId },
       });
     // Lone-client positive control settles immediately.
-    const joining = windows[0]!;
+    const joining = Object.assign(windows[0]!, {
+      url: "https://coddy.example/#/s/sess_a",
+    });
     windows = [joining];
     await sync(joining.id);
     expect(joining.postMessage).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ action: "settled", seq: 0 }),
     );
 
+    // Same-origin non-app windows (/docs/, /openapi.yaml, /desktop/) are never
+    // queried during startup inquiry, while all-window focus exclusion stays intact.
+    const docs = Object.assign(client("docs"), {
+      url: "https://coddy.example/docs/",
+    });
+    const openapi = Object.assign(client("openapi"), {
+      url: "https://coddy.example/openapi.yaml",
+    });
+    const desktop = Object.assign(client("desktop"), {
+      url: "https://coddy.example/desktop/",
+    });
+    windows = [joining, docs, openapi, desktop];
+    boot();
+    joining.postMessage.mockClear();
+    await sync(joining.id);
+    expect(joining.postMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: "settled", seq: 0 }),
+    );
+    expect(docs.postMessage).not.toHaveBeenCalled();
+    expect(openapi.postMessage).not.toHaveBeenCalled();
+    expect(desktop.postMessage).not.toHaveBeenCalled();
+
+    docs.focused = true;
+    await notify(
+      {
+        tag: "coddy:local:sess_a:turn_finished:docs-focused",
+        kind: "turn_finished",
+        sound: true,
+      },
+      joining.id,
+    );
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(joining.postMessage).toHaveBeenCalledTimes(1);
+    const docsFocusPort = { postMessage: vi.fn() };
+    await dispatch("message", {
+      data: { type: "coddy-check-focus" },
+      ports: [docsFocusPort],
+    });
+    expect(docsFocusPort.postMessage).toHaveBeenCalledWith({ focused: true });
+    docs.focused = false;
+
     vi.useFakeTimers();
     try {
-      const current = client("current");
+      const current = Object.assign(client("current"), {
+        url: "https://coddy.example/index.html?tab=2#/s/sess_b",
+      });
       const legacy = client("legacy");
-      windows = [joining, current, legacy];
+      windows = [joining, current, legacy, docs];
       boot();
       joining.postMessage.mockClear();
+      docs.postMessage.mockClear();
       const waiting = sync(joining.id);
       await Promise.resolve();
+      expect(docs.postMessage).not.toHaveBeenCalled();
       const query = current.postMessage.mock.lastCall![0] as {
         workerId: string;
         seq: number;
       };
+      expect(query).toMatchObject({ action: "query", seq: 0 });
+      expect(legacy.postMessage).toHaveBeenCalledWith(query);
       const ack = {
         type: "coddy-sound-interrupt",
         action: "ack",
@@ -649,6 +698,7 @@ describe("the service worker", () => {
       await vi.advanceTimersByTimeAsync(1100);
       await waiting;
       expect(joining.postMessage).not.toHaveBeenCalled();
+      expect(docs.postMessage).not.toHaveBeenCalled();
 
       // Visual notifications still deliver (without silent) while sound stays blocked.
       await notify(
@@ -710,20 +760,29 @@ describe("the service worker", () => {
       );
       expect(showNotification.mock.calls[2]![1]).toHaveProperty("silent", true);
 
-      // All-acknowledged positive control settles immediately when every peer replies.
-      windows = [joining, current, legacy];
+      // All-acknowledged positive control settles immediately when every real/unknown app peer replies
+      // without ever querying non-app /docs/.
+      const malformed = Object.assign(client("malformed"), {
+        url: "not-a-valid-url",
+      });
+      windows = [joining, current, malformed, docs];
       boot();
       joining.postMessage.mockClear();
+      current.postMessage.mockClear();
+      docs.postMessage.mockClear();
       const cooperative = sync(joining.id);
       await Promise.resolve();
+      expect(docs.postMessage).not.toHaveBeenCalled();
       const nextQuery = current.postMessage.mock.lastCall![0] as typeof query;
+      expect(malformed.postMessage).toHaveBeenCalledWith(nextQuery);
       await dispatch("message", {
         data: { ...ack, workerId: nextQuery.workerId },
         source: { id: current.id },
       });
+      expect(joining.postMessage).not.toHaveBeenCalled();
       await dispatch("message", {
         data: { ...ack, workerId: nextQuery.workerId },
-        source: { id: legacy.id },
+        source: { id: malformed.id },
       });
       await cooperative;
       expect(joining.postMessage).toHaveBeenCalledExactlyOnceWith(
@@ -733,6 +792,7 @@ describe("the service worker", () => {
           seq: 0,
         }),
       );
+      expect(docs.postMessage).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

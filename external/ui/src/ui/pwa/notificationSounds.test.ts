@@ -6,7 +6,9 @@ import {
   DEFAULT_SOUND_CUES,
   SW_SOUND_INTERRUPT,
   adoptServiceWorker,
+  beginNotificationSoundWorkerDiscovery,
   customSoundsSnapshot,
+  finishNotificationSoundWorkerDiscovery,
   handleNotificationSoundInterrupt,
   installNotificationAudioActivation,
   loadCustomSounds,
@@ -1821,7 +1823,135 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
     uninstall();
   });
 
-  test("local focus or cross-tab attention cancels active and pending events across focus-blur without affecting previews", async () => {
+  test("workerless direct play keeps focus page-local, ignores peer attention signals, and still honors own focus and shared off", async () => {
+    const bc = installFakeBroadcastChannel();
+    installFakeIndexedDb();
+    const pendingDecodes: Array<ReturnType<typeof deferred<AudioBuffer>>> = [];
+    let holdDecodes = false;
+    const makeBuffer = () =>
+      ({
+        duration: 3,
+        length: 8000,
+        sampleRate: 44100,
+        numberOfChannels: 1,
+      }) as unknown as AudioBuffer;
+    const audio = installFakeAudio({
+      decode: async () => {
+        if (!holdDecodes) return makeBuffer();
+        const gate = deferred<AudioBuffer>();
+        pendingDecodes.push(gate);
+        return await gate.promise;
+      },
+    });
+    const uninstall = installNotificationAudioActivation();
+
+    const recordedWrites: Array<[string, string]> = [];
+    const bcReceived: unknown[] = [];
+    const peerBc = new BroadcastChannel(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY);
+    peerBc.addEventListener("message", (event) => {
+      bcReceived.push((event as MessageEvent).data);
+    });
+    const origSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (this === window.localStorage) {
+          recordedWrites.push([key, value]);
+        }
+        return origSetItem.call(this, key, value);
+      });
+
+    try {
+      // Steady-state workerless focus emits neither storage nor BroadcastChannel signals.
+      setPageAttention(true);
+      window.dispatchEvent(new Event("focus"));
+      expect(recordedWrites).toHaveLength(0);
+      expect(bcReceived).toHaveLength(0);
+      setPageAttention(false);
+      window.dispatchEvent(new Event("blur"));
+
+      setNotificationSounds(true);
+      await replaceCustomSound(
+        "turn_finished",
+        makeAudioFile("done.wav", new Uint8Array([1, 2, 3])),
+      );
+      await replaceCustomSound(
+        "question",
+        makeAudioFile("preview.wav", new Uint8Array([4, 5, 6])),
+      );
+      recordedWrites.length = 0;
+
+      // Active direct-play event ignores cross-tab attention on BOTH storage and BroadcastChannel,
+      // and stops on this tab's own focus without emitting peer focus signals or stopping previews.
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      expect(await previewNotificationSound("question")).toBe(true);
+      expect(audio.bufferSources).toHaveLength(2);
+      const peerAt = nextNotificationActionTime();
+      dispatchRemoteStorage(
+        CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
+        null,
+        `at:${peerAt}:1`,
+      );
+      bc.postFromAnotherTab(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY, {
+        type: SW_SOUND_INTERRUPT,
+        action: "attention",
+        at: nextNotificationActionTime(),
+      });
+      expect(audio.bufferSources[0]!.stopped).toBe(false);
+      expect(audio.bufferSources[1]!.stopped).toBe(false);
+
+      bcReceived.length = 0;
+      setPageAttention(true);
+      window.dispatchEvent(new Event("focus"));
+      expect(audio.bufferSources[0]!.stopped).toBe(true);
+      expect(audio.bufferSources[1]!.stopped).toBe(false);
+      expect(recordedWrites).toHaveLength(0);
+      expect(bcReceived).toHaveLength(0);
+
+      // Local focus -> blur while decode is pending cancels stale playback permanently;
+      // transient peer attention on storage or BroadcastChannel does not cancel direct pending decode.
+      setPageAttention(false);
+      window.dispatchEvent(new Event("blur"));
+      holdDecodes = true;
+      const localPending = playNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(1));
+      setPageAttention(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      setPageAttention(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      pendingDecodes[0]!.resolve(makeBuffer());
+      expect(await localPending).toBe(false);
+      expect(audio.bufferSources).toHaveLength(2);
+
+      const peerIgnoredPending = playNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
+      dispatchRemoteStorage(
+        CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
+        null,
+        `at:${nextNotificationActionTime()}:2`,
+      );
+      bc.postFromAnotherTab(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY, {
+        type: SW_SOUND_INTERRUPT,
+        action: "attention",
+        at: nextNotificationActionTime(),
+      });
+      pendingDecodes[1]!.resolve(makeBuffer());
+      expect(await peerIgnoredPending).toBe(true);
+      expect(audio.bufferSources).toHaveLength(3);
+      expect(audio.bufferSources[2]!.stopped).toBe(false);
+
+      // Shared origin-wide mute still stops active workerless audio immediately.
+      localStorage.removeItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(audio.bufferSources[2]!.stopped).toBe(true);
+    } finally {
+      peerBc.close();
+      setItemSpy.mockRestore();
+      uninstall();
+    }
+  });
+
+  test("discovery sender emits early attention and bound worker receiver cancels earlier events across storage and BroadcastChannel without affecting previews", async () => {
     vi.stubGlobal("BroadcastChannel", undefined);
     installFakeIndexedDb();
     const pendingDecodes: Array<ReturnType<typeof deferred<AudioBuffer>>> = [];
@@ -1841,9 +1971,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
         return await gate.promise;
       },
     });
-    const uninstall = installNotificationAudioActivation();
 
-    // Local focus emits no storage signal while sounds are disabled.
     const recordedWrites: Array<[string, string]> = [];
     const recordedRemovals: string[] = [];
     const origSetItem = Storage.prototype.setItem;
@@ -1865,34 +1993,13 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
         return origRemoveItem.call(this, key);
       });
 
+    const uninstall = installNotificationAudioActivation();
     try {
+      // Discovery sender writes and immediately removes a timestamped attention key on focus,
+      // and stops emitting once discovery finishes without a worker.
+      beginNotificationSoundWorkerDiscovery();
       setPageAttention(true);
       window.dispatchEvent(new Event("focus"));
-      expect(recordedWrites).toHaveLength(0);
-      setPageAttention(false);
-      window.dispatchEvent(new Event("blur"));
-
-      setNotificationSounds(true);
-      await replaceCustomSound(
-        "turn_finished",
-        makeAudioFile("done.wav", new Uint8Array([1, 2, 3])),
-      );
-      await replaceCustomSound(
-        "question",
-        makeAudioFile("preview.wav", new Uint8Array([4, 5, 6])),
-      );
-      recordedWrites.length = 0;
-      recordedRemovals.length = 0;
-
-      // Active event stops on local focus while an active preview keeps playing;
-      // attention signal is written and immediately removed from localStorage.
-      expect(await playNotificationSound("turn_finished")).toBe(true);
-      expect(await previewNotificationSound("question")).toBe(true);
-      expect(audio.bufferSources).toHaveLength(2);
-      setPageAttention(true);
-      window.dispatchEvent(new Event("focus"));
-      expect(audio.bufferSources[0]!.stopped).toBe(true);
-      expect(audio.bufferSources[1]!.stopped).toBe(false);
       expect(recordedWrites).toHaveLength(1);
       expect(recordedWrites[0]![0]).toBe(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY);
       expect(recordedRemovals).toEqual([CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY]);
@@ -1902,27 +2009,37 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       const capturedAttentionToken = recordedWrites[0]![1];
       expect(capturedAttentionToken.startsWith("at:")).toBe(true);
 
-      // Local focus -> blur while decode is pending cancels stale playback permanently.
       setPageAttention(false);
       window.dispatchEvent(new Event("blur"));
-      holdDecodes = true;
-      const localPending = playNotificationSound("turn_finished");
-      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(1));
+      finishNotificationSoundWorkerDiscovery();
+      recordedWrites.length = 0;
       setPageAttention(true);
-      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      expect(recordedWrites).toHaveLength(0);
       setPageAttention(false);
-      document.dispatchEvent(new Event("visibilitychange"));
-      pendingDecodes[0]!.resolve(makeBuffer());
-      expect(await localPending).toBe(false);
-      expect(audio.bufferSources).toHaveLength(2);
+      window.dispatchEvent(new Event("blur"));
 
-      // Cross-tab attention via timestamped storage event selectively cancels earlier pending event
-      // even when BroadcastChannel is undefined and both tabs are hidden at release,
+      // Bound worker receiver honors timestamped storage attention even with BroadcastChannel undefined,
       // without disturbing a pending preview or a newer event (even on cleanup removal or older replay).
+      const worker = { postMessage: vi.fn() };
+      adoptServiceWorker({
+        active: worker,
+      } as unknown as ServiceWorkerRegistration);
+      setNotificationSounds(true);
+      await replaceCustomSound(
+        "turn_finished",
+        makeAudioFile("done.wav", new Uint8Array([1, 2, 3])),
+      );
+      await replaceCustomSound(
+        "question",
+        makeAudioFile("preview.wav", new Uint8Array([4, 5, 6])),
+      );
+
+      holdDecodes = true;
       const crossTabPending = playNotificationSound("turn_finished");
-      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(1));
       const previewPending = previewNotificationSound("question");
-      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(3));
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
       const freshAttentionToken = `at:${nextNotificationActionTime()}:99`;
       dispatchRemoteStorage(
         CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
@@ -1930,10 +2047,8 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
         freshAttentionToken,
       );
 
-      // A fresh event started right after the cross-tab focus signal must not be
-      // swallowed by the cleanup removeItem storage event or an older attention replay.
       const freshAfterAttention = playNotificationSound("turn_finished");
-      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(4));
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(3));
       dispatchRemoteStorage(
         CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
         freshAttentionToken,
@@ -1945,14 +2060,43 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
         capturedAttentionToken,
       );
 
+      pendingDecodes[0]!.resolve(makeBuffer());
       pendingDecodes[1]!.resolve(makeBuffer());
       pendingDecodes[2]!.resolve(makeBuffer());
-      pendingDecodes[3]!.resolve(makeBuffer());
       expect(await crossTabPending).toBe(false);
       expect(await previewPending).toBe(true);
       expect(await freshAfterAttention).toBe(true);
-      expect(audio.bufferSources).toHaveLength(4);
+      expect(audio.bufferSources).toHaveLength(2);
+
+      // Bound worker receiver also honors BroadcastChannel attention when available,
+      // cancelling earlier active/pending events without stopping previews or newer events.
+      const bc = installFakeBroadcastChannel();
+      uninstall();
+      const uninstallBc = installNotificationAudioActivation();
+      try {
+        const bcPending = playNotificationSound("turn_finished");
+        await vi.waitFor(() => expect(pendingDecodes).toHaveLength(4));
+        const bcPreview = previewNotificationSound("question");
+        await vi.waitFor(() => expect(pendingDecodes).toHaveLength(5));
+        bc.postFromAnotherTab(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY, {
+          type: SW_SOUND_INTERRUPT,
+          action: "attention",
+          at: nextNotificationActionTime(),
+        });
+        const afterBc = playNotificationSound("turn_finished");
+        await vi.waitFor(() => expect(pendingDecodes).toHaveLength(6));
+        pendingDecodes[3]!.resolve(makeBuffer());
+        pendingDecodes[4]!.resolve(makeBuffer());
+        pendingDecodes[5]!.resolve(makeBuffer());
+        expect(await bcPending).toBe(false);
+        expect(await bcPreview).toBe(true);
+        expect(await afterBc).toBe(true);
+        expect(audio.bufferSources[1]!.stopped).toBe(true);
+      } finally {
+        uninstallBc();
+      }
     } finally {
+      adoptServiceWorker(null);
       setItemSpy.mockRestore();
       removeItemSpy.mockRestore();
       uninstall();

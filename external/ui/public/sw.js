@@ -423,6 +423,21 @@ function postSoundInterrupt(client, payload) {
   }
 }
 
+function isPossibleAppWindow(client) {
+  if (!client || typeof client.url !== "string" || !client.url) {
+    return true;
+  }
+  try {
+    const url = new URL(client.url);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return true;
+    }
+    return url.pathname === "/" || url.pathname === "/index.html";
+  } catch {
+    return true;
+  }
+}
+
 function soundWindows() {
   return self.clients.matchAll({ type: "window", includeUncontrolled: true });
 }
@@ -494,7 +509,9 @@ async function settleSoundInquiryNeutral(knownWindows) {
   if (soundInquiryState === "resolved" || soundStateSeq > 0) return;
   const recipients = new Map();
   for (const client of windows) {
-    if (client && client.id) recipients.set(client.id, client);
+    if (client && client.id && isPossibleAppWindow(client)) {
+      recipients.set(client.id, client);
+    }
   }
   for (const [id, entry] of waitingSyncClients) {
     if (!recipients.has(id) && entry.client) {
@@ -549,6 +566,7 @@ async function querySoundPeers(sourceId, inquiry) {
     const peers = windows.filter(
       (client) =>
         client.id !== sourceId &&
+        isPossibleAppWindow(client) &&
         !ackedPeers.has(client.id) &&
         !waitingSyncClients.has(client.id),
     );

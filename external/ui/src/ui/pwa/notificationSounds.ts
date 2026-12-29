@@ -835,12 +835,7 @@ function reportPageAttention(
     if (workerDiscoveryActive) {
       pendingWorkerAttentionAt = Math.max(pendingWorkerAttentionAt, at);
       signalCrossTabAttentionLocally(at);
-      return;
     }
-    if (!notificationSoundsActive()) {
-      return;
-    }
-    signalCrossTabAttentionLocally(at);
   } else if (!postWorkerSoundInterrupt("attention", { at }, worker)) {
     reportedAttentionWorker = undefined;
   }
@@ -854,6 +849,9 @@ function ensureSoundInterruptionListeners(): void {
     reportedAttentionWorker = undefined;
   };
   const onAttentionBroadcast = (event: Event) => {
+    if (!activeServiceWorker()) {
+      return;
+    }
     const data = (event as MessageEvent).data as
       | { type?: unknown; action?: unknown; at?: unknown }
       | null
@@ -877,6 +875,9 @@ function ensureSoundInterruptionListeners(): void {
       return;
     }
     if (event.key === CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY) {
+      if (!activeServiceWorker()) {
+        return;
+      }
       if (event.newValue !== null) {
         if (event.newValue.startsWith(ATTENTION_TIMESTAMP_PREFIX)) {
           const rest = event.newValue.slice(ATTENTION_TIMESTAMP_PREFIX.length);
