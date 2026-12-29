@@ -148,6 +148,8 @@ type Agent struct {
 	callRestoredCommandID string
 	// evictionTransport is the accepted transport of the live turn.
 	evictionTransport *llmTransport
+	// Non-session test and embedding states keep merge feedback on their agent.
+	localChainMergeFeedback chainMergeFeedback
 	// offer is what the tools of the request being worked on were offered
 	// for (toolsets.go): the model of the turn's transport and its row's
 	// lists, made again only when the loop builds a transport for another
@@ -2210,6 +2212,9 @@ func (a *Agent) runReActLoop(
 		}
 
 		lastTransport, lastAuxiliary = attemptTransport, auxiliary
+		if response != nil {
+			a.noteAcceptedChainPrefix(sendMessages)
+		}
 		appendOnlyRuntimeTurn = llm.SupportsAppendOnlyResponses(attemptTransport.provider)
 		lastProjection = llm.ResponsesProjection{}
 		if response != nil && response.ResponsesProjection.Valid() {

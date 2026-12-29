@@ -3,6 +3,7 @@ package session
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -48,7 +49,7 @@ type rewindUndoTail struct {
 	UILog    []UILogEntry  `json:"uiLog,omitempty"`
 }
 
-// prefixDigest fingerprints a message prefix: role, the compaction flags,
+// prefixDigest fingerprints a message prefix: role, compaction metadata,
 // content and the tool-call ids of each message, in order, separated so no
 // two message lists collide on a shared concatenation. The full JSON is not
 // hashed on purpose - fields set after the fact would change it.
@@ -57,11 +58,22 @@ func prefixDigest(msgs []llm.Message) string {
 	for _, m := range msgs {
 		h.Write([]byte(m.Role))
 		h.Write([]byte{0})
+		if m.CompactionParents != 0 || m.CompactionDepth != 0 {
+			// Prefix the legacy flags only for rows with new metadata.
+			var metadata [1 + 2*binary.MaxVarintLen64]byte
+			metadata[0] = 'm'
+			b := binary.AppendVarint(metadata[:1], int64(m.CompactionParents))
+			h.Write(binary.AppendVarint(b, int64(m.CompactionDepth)))
+		}
 		switch {
 		case m.CompactionBlock:
 			// A block reads the rows before it as well (LLMWindow), so it is
 			// another prefix than the same text written as the start of a chain.
 			h.Write([]byte("2"))
+		case m.CompactionSummary && m.CompactionKeepFirst:
+			// A merge keeps the first row of the earlier chain (LLMWindow), so
+			// it is another prefix than the same text written as a plain row.
+			h.Write([]byte("3"))
 		case m.CompactionSummary:
 			h.Write([]byte("1"))
 		default:

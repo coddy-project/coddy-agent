@@ -245,8 +245,8 @@ func (s *compactionFeatureState) aCompactionMergedTheEarliestSummaries() error {
 		return fmt.Errorf("no compaction merged summaries")
 	}
 	window := session.MessagesForLLM(s.st.GetMessages())
-	if len(window) == 0 || !window[0].CompactionSummary || window[0].CompactionBlock {
-		return fmt.Errorf("the window does not open with a merged row that starts the chain: %+v", window[0])
+	if len(window) < 2 || window[0].Content != s.compactions[0].summary || !window[1].CompactionSummary || !window[1].CompactionBlock || window[1].CompactionKeepFirst || window[1].CompactionDepth < 1 {
+		return fmt.Errorf("the window does not retain the first summary before the merged row")
 	}
 	return nil
 }
@@ -881,7 +881,7 @@ func initializeCompactionScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^every fold and merge request carries the standing guidance once$`, s.allSummarizationsCarryGuidance)
 	sc.Step(`^the client sees the merge start and finish on the same compaction row$`, s.clientSeesMerge)
 	sc.Step(`^the session is compacted (\d+) times, with (\d+) exchanges added before each compaction after the first$`, s.compactedTimesWithExchangesBetween)
-	sc.Step(`^a compaction merged the earliest summaries into one row that starts the chain$`, s.aCompactionMergedTheEarliestSummaries)
+	sc.Step(`^a compaction preserved the first summary and merged the following summaries$`, s.aCompactionMergedTheEarliestSummaries)
 	sc.Step(`^the transcript still contains every summary row that was written$`, s.transcriptKeepsEverySummaryRow)
 	sc.Step(`^the next LLM request carries less than a third of the window in summaries$`, s.nextRequestCarriesUnderAThirdOfTheWindowInSummaries)
 	sc.Step(`^the first summary is still in the transcript, unchanged$`, s.firstSummaryUnchanged)

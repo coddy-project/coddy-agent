@@ -123,6 +123,21 @@ type Message struct {
 	// session.LLMWindow). A summary row without it starts the chain, which is
 	// what every row written before the chain existed does.
 	CompactionBlock bool `json:"compaction_block,omitempty"`
+	// CompactionKeepFirst marks a summary row that retold every summary row
+	// between the first of the chain in front of it and itself: that first row
+	// stays in the window ahead of it (session.LLMWindow), so the chain a
+	// merge leaves is its oldest row, the merge, and the blocks written after
+	// it. It matters only on a row that can start a chain (no CompactionBlock);
+	// the mark on a block row is inert. A summary row without it starts the
+	// chain by replacing everything before it, as every row written before the
+	// merge existed does.
+	CompactionKeepFirst bool `json:"compaction_keep_first,omitempty"`
+	// CompactionParents counts the immediately preceding active summaries
+	// replaced by this block. A merge has at least two parents.
+	CompactionParents int `json:"compaction_parents,omitempty"`
+	// CompactionDepth is one above the deepest parent of a merge. A new
+	// summary of conversation rows has depth zero.
+	CompactionDepth int `json:"compaction_depth,omitempty"`
 	// BackgroundWake marks a user-role message no person typed: the one a
 	// finished notify_on_finish task started a turn with (excluded from what
 	// the provider is sent; the Content still is).
