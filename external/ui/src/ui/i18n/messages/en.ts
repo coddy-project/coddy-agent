@@ -839,6 +839,8 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.computer_use.backend.label": "Backend",
   "settings.schema.computer_use.backend.desc":
     "Leave auto to detect the desktop or select the session type yourself.",
+  "settings.computerUse.backendUnavailable":
+    "This backend is unavailable on the server. Select auto to use a supported driver.",
   "settings.computerUse.nativeBackendDesc":
     "Coddy uses the desktop driver built into the server's operating system.",
   "settings.schema.computer_use.wayland.label": "Wayland",

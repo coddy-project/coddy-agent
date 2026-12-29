@@ -528,6 +528,13 @@ function desktopFieldOverride(ctx: FieldOverrideContext) {
   const box = boxFor("computer_use", ctx);
   if (box === false) return false;
   if (!box) return computerUseFieldOverride(ctx);
+  const saved = String(ctx.value ?? "");
+  if (saved && saved !== "auto" && saved !== "native") {
+    return computerUseFieldOverride({
+      ...ctx,
+      schema: { ...ctx.schema, enum: ["auto"], default: "auto" },
+    });
+  }
   return (
     <div className="settings-row">
       <FieldLabel label={box.primary} description={box.primaryDesc} />

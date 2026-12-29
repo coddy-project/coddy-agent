@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cucumber/godog"
@@ -205,6 +206,18 @@ func TestPipeWirePluginDiagnostics(t *testing.T) {
 	}
 }
 
+func TestPipeWireMissingProperty(t *testing.T) {
+	for _, key := range []string{"on-disconnect", "keepalive-time"} {
+		var diagnostics gstDiagnostics
+		if _, err := diagnostics.Write([]byte(`private: no property "` + key + `" in element "pipewiresrc"`)); err != nil {
+			t.Fatal(err)
+		}
+		if got := diagnostics.hint(); got != "GStreamer pipewiresrc lacks "+key+"; update the PipeWire plugin" {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestPipeWireTerminalErrorPrecedesSessionCancellation(t *testing.T) {
 	s := &pipeWireFrames{bus: &portalBus{}, requests: make(chan chan *image.RGBA), done: make(chan struct{})}
 	s.bus.streamDone = s.Done()
@@ -265,4 +278,58 @@ func TestPipeWireRepeatedShutdown(t *testing.T) {
 			t.Errorf("pipe still open after stop: %s", p)
 		}
 	}
+}
+
+func TestPipeWireDiscardBoundary(t *testing.T) {
+	for _, truncated := range []bool{false, true} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = r.Close() }()
+		const size = 256 << 10
+		go func() {
+			defer func() { _ = w.Close() }()
+			data := make([]byte, size)
+			if truncated {
+				data = data[:size-1]
+			} else {
+				data = append(data, '!')
+			}
+			if _, err := w.Write(data); err != nil {
+				t.Error(err)
+			}
+		}()
+		discard, closeDiscard := frameDiscarder(r)
+		err = discard(size)
+		closeDiscard()
+		if truncated {
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("short idle frame: %v", err)
+			}
+		} else if trailer, readErr := io.ReadAll(r); err != nil || readErr != nil || string(trailer) != "!" {
+			t.Fatalf("frame boundary: %v %v %d", err, readErr, len(trailer))
+		}
+	}
+}
+
+func TestPipeWireFirstFrameStartupBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &pipeWireFrames{bus: &portalBus{}, requests: make(chan chan *image.RGBA), done: make(chan struct{}), starting: true}
+		go func() {
+			reply := <-s.requests
+			select {
+			case <-time.After(6 * time.Second):
+				reply <- image.NewRGBA(image.Rect(0, 0, 1, 1))
+			case <-t.Context().Done():
+			}
+		}()
+		if _, err := s.frame(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		if _, err := s.frame(t.Context()); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 5*time.Second {
+			t.Fatalf("subsequent frame: %v after %v", err, time.Since(start))
+		}
+	})
 }

@@ -205,11 +205,12 @@ func (s *WaylandSession) watch(c *waylandLink) {
 		done = frames.Done()
 	}
 	var signals <-chan *dbus.Signal
-	var revoked <-chan struct{}
+	var checks chan chan error
 	bus, ok := c.driver.portal.(*portalBus)
 	if ok {
 		signals = bus.signals
-		revoked = bus.revokedSession
+		checks = make(chan chan error)
+		bus.checks, bus.watchStop = checks, c.stop
 	}
 	s.workers.Go(func() {
 		for {
@@ -217,7 +218,12 @@ func (s *WaylandSession) watch(c *waylandLink) {
 			case <-c.stop:
 				return
 			case <-done:
-			case <-revoked:
+			case reply := <-checks:
+				err := bus.drainSignals()
+				reply <- err
+				if err == nil {
+					continue
+				}
 			case sig := <-signals:
 				if !bus.revoked(sig) {
 					continue

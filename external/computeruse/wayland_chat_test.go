@@ -12,14 +12,14 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
-	"github.com/cucumber/godog"
 	"github.com/godbus/dbus/v5"
 )
 
 type chatPortal struct {
 	*testStreamPortal
-	lost  chan struct{}
-	block chan struct{}
+	lost     chan struct{}
+	block    chan struct{}
+	frameErr error
 }
 
 func (p *chatPortal) Done() <-chan struct{} { return p.lost }
@@ -35,6 +35,9 @@ func (p *chatPortal) frame(ctx context.Context) (*image.RGBA, error) {
 			return nil, ctx.Err()
 		}
 	}
+	if p.frameErr != nil {
+		return nil, p.frameErr
+	}
 	return p.testStreamPortal.frame(ctx)
 }
 
@@ -49,7 +52,7 @@ func chat(t *testing.T) *chatFixture {
 	cfg.Enable = true
 	f := &chatFixture{cfg: cfg, owner: NewWaylandSession(cfg)}
 	f.owner.connect = func(context.Context) (waylandPortal, error) {
-		p := &chatPortal{&testStreamPortal{fakeWayland: &fakeWayland{result: waylandGrant(t, -1920, 1)}, size: image.Pt(8, 6)}, make(chan struct{}), nil}
+		p := &chatPortal{&testStreamPortal{fakeWayland: &fakeWayland{result: waylandGrant(t, -1920, 1)}, size: image.Pt(8, 6)}, make(chan struct{}), nil, nil}
 		f.portals = append(f.portals, p)
 		return p, nil
 	}
@@ -72,38 +75,27 @@ func (f *chatFixture) call(ctx context.Context, args ...string) error {
 
 const shot = `{"action":"screenshot"}`
 
-func TestWaylandChat(t *testing.T) {
-	t.Setenv("WAYLAND_DISPLAY", "fake")
+// UseTestPortal replaces only the portal on the manager-owned session.
+func UseTestPortal(t *testing.T, ctx context.Context) func() error {
+	t.Helper()
+	owner, err := ctx.Value(waylandSessionKey{}).(func() (*WaylandSession, error))()
+	if err != nil || owner == nil {
+		t.Fatalf("no live Wayland session: %v", err)
+	}
 	f := chat(t)
-	defer f.owner.Close()
-	suite := godog.TestSuite{Options: &godog.Options{Format: "progress", Paths: []string{"../../features/wayland_chat.feature"}, TestingT: t}, ScenarioInitializer: func(s *godog.ScenarioContext) {
-		s.Step(`^a chat with an approved Wayland monitor$`, func() error {
-			if len(f.portals) != 0 {
-				return errors.New("eager portal")
-			}
-			return nil
-		})
-		s.Step(`^one script reads twice and releases the desktop$`, func() error { return f.call(t.Context(), shot, shot) })
-		s.Step(`^the next turn reads the desktop in a new call$`, func() error { return f.call(t.Context(), shot) })
-		s.Step(`^the chat uses one portal and one stream until it closes$`, func() error {
-			if len(f.portals) != 1 {
-				return fmt.Errorf("got %d portals", len(f.portals))
-			}
-			p := f.portals[0]
-			if p.closed.Load() != 0 || p.reads != 3 || p.opens != 1 {
-				return errors.New("stream not shared")
-			}
-			f.owner.Close()
-			if p.stops != 1 || p.closed.Load() != 1 {
-				return errors.New("not released exactly once")
-			}
-			return nil
-		})
-	}}
-	if suite.Run() != 0 {
-		t.Fatal("chat sharing failed")
+	owner.connect = f.owner.connect
+	return func() error {
+		if len(f.portals) != 1 {
+			return fmt.Errorf("got %d portals", len(f.portals))
+		}
+		p := f.portals[0]
+		if p.reads != 3 || p.opens != 1 || p.stops != 1 || p.closed.Load() != 1 {
+			return fmt.Errorf("reads=%d opens=%d stops=%d closes=%d", p.reads, p.opens, p.stops, p.closed.Load())
+		}
+		return nil
 	}
 }
+
 func TestWaylandChatIdle(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "fake")
 	synctest.Test(t, func(t *testing.T) {
@@ -269,21 +261,6 @@ func TestWaylandRejectStaleScript(t *testing.T) {
 	}
 }
 
-func TestWaylandRevocationSignal(t *testing.T) {
-	for _, sig := range []*dbus.Signal{{Sender: ":1.5", Name: portalClosed, Path: "/session"}, {Sender: "org.freedesktop.DBus", Name: "org.freedesktop.DBus.NameOwnerChanged", Body: []any{desktopPortal, ":1.5", ":1.6"}}} {
-		b := &portalBus{owner: ":1.5", session: "/session", signals: make(chan *dbus.Signal, 1), revokedSession: make(chan struct{})}
-		b.signals <- sig
-		if !errors.Is(b.checkSession(), errPortalClosed) {
-			t.Fatal("stale portal accepted")
-		}
-		select {
-		case <-b.revokedSession:
-		default:
-			t.Fatal("missed revocation while idle")
-		}
-	}
-}
-
 func TestWaylandLateTimerDoesNotExtendGrant(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "fake")
 	f := chat(t)
@@ -297,5 +274,52 @@ func TestWaylandLateTimerDoesNotExtendGrant(t *testing.T) {
 	f.owner.mu.Unlock()
 	if err := f.call(t.Context(), shot); err != nil || len(f.portals) != 2 {
 		t.Fatalf("expired permission reused: %v", err)
+	}
+}
+
+func TestWaylandQueuedRevocationDuringCheck(t *testing.T) {
+	for _, idle := range []bool{false, true} {
+		for _, sig := range []*dbus.Signal{
+			{Sender: ":1.5", Name: portalClosed, Path: "/session"},
+			{Sender: "org.freedesktop.DBus", Name: "org.freedesktop.DBus.NameOwnerChanged", Body: []any{desktopPortal, ":1.5", ":1.6"}},
+		} {
+			synctest.Test(t, func(t *testing.T) {
+				b := &portalBus{owner: ":1.5", session: "/session", signals: make(chan *dbus.Signal, 1)}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				c := &waylandLink{driver: &waylandDriver{portal: b}, stop: make(chan struct{}), cancel: cancel}
+				s := &WaylandSession{link: c}
+				s.watch(c)
+				synctest.Wait() // The watcher is waiting to receive the signal.
+				b.signals <- sig
+				if !idle {
+					if err := b.checkSession(); !errors.Is(err, errPortalClosed) {
+						t.Errorf("%s was already pending but access check returned %v", sig.Name, err)
+					}
+				}
+				synctest.Wait()
+				if ctx.Err() == nil {
+					t.Error("watcher did not cancel the active action")
+				}
+			})
+		}
+	}
+}
+
+func TestWaylandFrameTimeoutKeepsLiveGrant(t *testing.T) {
+	t.Setenv("WAYLAND_DISPLAY", "fake")
+	f := chat(t)
+	defer f.owner.Close()
+	if err := f.call(t.Context(), shot); err != nil {
+		t.Fatal(err)
+	}
+	p := f.portals[0]
+	p.frameErr = fmt.Errorf("waiting for PipeWire frame: %w", context.DeadlineExceeded)
+	if err := f.call(t.Context(), shot); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected frame timeout, got %v", err)
+	}
+	p.frameErr = nil
+	if err := f.call(t.Context(), shot); err != nil || len(f.portals) != 1 {
+		t.Fatalf("resuming capture: %v, grants: %d", err, len(f.portals))
 	}
 }

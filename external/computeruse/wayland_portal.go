@@ -41,7 +41,8 @@ type portalBus struct {
 	mu              sync.Mutex
 	closed          bool
 	streamDone      <-chan struct{}
-	revokedSession  chan struct{}
+	checks          chan chan error
+	watchStop       <-chan struct{}
 	keyboardGranted bool
 }
 
@@ -63,7 +64,7 @@ func connectPortal(ctx context.Context) (*portalBus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to the Wayland session bus: %w", err)
 	}
-	b := &portalBus{conn: conn, revokedSession: make(chan struct{}), signals: make(chan *dbus.Signal, 16)}
+	b := &portalBus{conn: conn, signals: make(chan *dbus.Signal, 16)}
 	conn.Signal(b.signals)
 	// Subscribe before dispatch: the reply signal can precede the method return.
 	for _, name := range []string{"org.freedesktop.portal.Request", "org.freedesktop.portal.Session"} {
@@ -108,9 +109,6 @@ func (b *portalBus) revokedLocked(sig *dbus.Signal) bool {
 	}
 	if sig == nil || (sig.Sender == b.owner && sig.Name == portalClosed && sig.Path == b.session) || b.ownerLost(sig) {
 		b.closed = true
-		if b.revokedSession != nil {
-			close(b.revokedSession)
-		}
 	}
 	return b.closed
 }
@@ -120,8 +118,22 @@ func (b *portalBus) ownerLost(sig *dbus.Signal) bool {
 		len(sig.Body) == 3 && sig.Body[0] == desktopPortal && b.owner != "" && sig.Body[1] == b.owner
 }
 
-// Drain queued revocations synchronously as well as watching while idle.
+// Once the watcher starts it alone receives signals. A check must wait for
+// any signal the watcher has received but not yet processed.
 func (b *portalBus) checkSession() error {
+	if b.checks == nil {
+		return b.drainSignals()
+	}
+	reply := make(chan error)
+	select {
+	case <-b.watchStop:
+		return errPortalClosed
+	case b.checks <- reply:
+		return <-reply
+	}
+}
+
+func (b *portalBus) drainSignals() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for !b.closed {

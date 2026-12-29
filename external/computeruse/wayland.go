@@ -175,7 +175,7 @@ func (*waylandDriver) singleCapture()                 {}
 func (d *waylandDriver) capture(_ target, r image.Rectangle) (*image.RGBA, error) {
 	img, err := d.frames.frame(d.ctx)
 	if err != nil {
-		d.broken = d.ctx.Err() == nil
+		d.broken = d.ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded)
 		return nil, err
 	}
 	if img == nil || img.Bounds() != d.bounds || img.Stride != 4*d.bounds.Dx() || len(img.Pix) != img.Stride*d.bounds.Dy() {

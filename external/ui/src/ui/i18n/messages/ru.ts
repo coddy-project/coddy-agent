@@ -875,6 +875,8 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.computer_use.backend.label": "Драйвер",
   "settings.schema.computer_use.backend.desc":
     "Оставьте auto, чтобы Coddy сам выбрал драйвер, или укажите тип сеанса вручную.",
+  "settings.computerUse.backendUnavailable":
+    "Этот драйвер недоступен на сервере. Выберите auto, чтобы Coddy подобрал подходящий драйвер.",
   "settings.computerUse.nativeBackendDesc":
     "Coddy использует встроенный драйвер операционной системы сервера.",
   "settings.schema.computer_use.wayland.label": "Wayland",

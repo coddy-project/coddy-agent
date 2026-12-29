@@ -23,6 +23,19 @@ afterEach(() => {
 
 const section = "computer_use";
 
+// The backend field of a Windows or macOS server: read-only native driver.
+function nativeSchema(native: string) {
+  const schema = structuredClone(AGENT_SCHEMA);
+  const computer = schemaWithout(schema.properties!.computer_use!, "wayland");
+  schema.properties!.computer_use = computer;
+  computer.properties!.backend = {
+    type: "string",
+    readOnly: true,
+    "x-coddy-native-backend": native,
+  };
+  return schema;
+}
+
 function field(path: string) {
   return within(
     document.querySelector<HTMLElement>(
@@ -164,31 +177,45 @@ describe("Computer use settings", () => {
     expect(result()).toBeNull();
   });
 
-  it.each(["Win32", "CoreGraphics"])(
-    "shows %s without writing it to the document",
-    async (native) => {
-      const schema = structuredClone(AGENT_SCHEMA);
-      const computer = schemaWithout(
-        schema.properties!.computer_use!,
-        "wayland",
+  it.each([undefined, "auto", "native"])(
+    "keeps the native driver read-only for a compatible saved backend %s",
+    async (saved) => {
+      const config =
+        saved === undefined ? {} : { computer_use: { backend: saved } };
+      await openSettings({ section, schema: nativeSchema("Win32"), config });
+      expect(field("backend").queryByRole("combobox")).toBeNull();
+      expect(field("backend").getByDisplayValue("Win32")).toHaveAttribute(
+        "readonly",
       );
-      schema.properties!.computer_use = computer;
-      computer.properties!.backend = {
-        type: "string",
-        readOnly: true,
-        "x-coddy-native-backend": native,
-      };
+    },
+  );
+
+  it.each(["Win32", "CoreGraphics"])(
+    "shows a saved Linux backend on %s and switches it back to auto",
+    async (native) => {
       const config = {
         computer_use: {
           backend: "wayland",
           wayland: { idle_timeout_seconds: 90 },
         },
       };
-      const { server } = await openSettings({ section, schema, config });
-      expect(field("backend").queryByRole("combobox")).toBeNull();
-      expect(field("backend").getByDisplayValue(native)).toHaveAttribute(
-        "readonly",
+      const { server } = await openSettings({
+        section,
+        schema: nativeSchema(native),
+        config,
+      });
+      const input = field("backend").getByRole("combobox");
+      expect(input).toHaveValue("wayland");
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(field("backend").getByRole("alert")).toHaveTextContent(
+        /unavailable.*auto/i,
       );
+      fireEvent.click(input);
+      expect(
+        field("backend")
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["auto"]);
       expect(screen.queryByText("Wayland")).toBeNull();
       fireEvent.click(field("enable").getByRole("switch"));
       fireEvent.click(screen.getByTestId("settings-save"));
@@ -198,8 +225,46 @@ describe("Computer use settings", () => {
           enable: true,
         }),
       );
+      fireEvent.click(field("backend").getByRole("combobox"));
+      fireEvent.mouseDown(
+        field("backend").getByRole("option", { name: "auto" }),
+      );
+      expect(field("backend").queryByRole("combobox")).toBeNull();
+      expect(field("backend").getByDisplayValue(native)).toHaveAttribute(
+        "readonly",
+      );
+      fireEvent.click(screen.getByTestId("settings-save"));
+      await waitFor(() =>
+        expect(server.config.computer_use).toMatchObject({ backend: "auto" }),
+      );
     },
   );
+
+  it("flags a saved native backend on Linux and switches it back to auto", async () => {
+    const { server } = await openSettings({
+      section,
+      config: { computer_use: { backend: "native" } },
+    });
+    const input = field("backend").getByRole("combobox");
+    expect(input).toHaveValue("native");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(field("backend").getByRole("alert")).toHaveTextContent(
+      /unavailable.*auto/i,
+    );
+    fireEvent.click(input);
+    expect(
+      field("backend")
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["auto", "wayland", "xorg"]);
+    fireEvent.mouseDown(field("backend").getByRole("option", { name: "auto" }));
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("placeholder", "auto");
+    fireEvent.click(screen.getByTestId("settings-save"));
+    await waitFor(() =>
+      expect(server.config.computer_use).toMatchObject({ backend: "auto" }),
+    );
+  });
 
   it("offers editable resolution presets and saves a selection as ASCII", async () => {
     const { server } = await openSettings({ section });
