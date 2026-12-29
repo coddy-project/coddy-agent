@@ -1,12 +1,16 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sync"
@@ -148,6 +152,46 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			a = NewAgent(cfg, st, resumePermissionSender{}, nil)
 			a.SetProviderFactory(func(llm.ProviderInput) (llm.Provider, error) { return &s.provider, nil })
 		}
+		sc.Step(`^a multimodal agent with a private desktop using (computer_use|run_evals_tool)$`, func(tool string) {
+			prepare(&session.State{ID: "sess_eval", CWD: t.TempDir(), SessionDir: t.TempDir(), Mode: session.ModeAgent}, true)
+			a.registry.Register(&tools.Tool{Definition: llm.ToolDefinition{Name: "computer_use"}, RequiresPermission: true, Execute: func(_ context.Context, args string, env *tools.Env) (string, error) {
+				if env.DesktopContext == nil || env.AttachTransientImage == nil {
+					return "", fmt.Errorf("missing desktop hooks")
+				}
+				if sameToolArgs(args, `{"action":"move","x":25,"y":50}`) {
+					return `{"action":"move"}`, env.AttachTransientImage("before.jpg", "image/jpeg", []byte("before"))
+				}
+				return `{"x":25,"y":50}`, env.AttachTransientImage("screen.jpg", "image/jpeg", []byte("frame"))
+			}})
+			args := `{"action":"screenshot"}`
+			if tool == "run_evals_tool" {
+				args = `{"computer_use":true,"max_actions":2,"code":"await computer.move(25,50); return await computer.click()"}`
+			}
+			s.provider.steps = []scriptStep{toolStep(llm.ToolCall{ID: "eval", Name: tool, InputJSON: args}), answerStep("done")}
+		})
+		sc.Step(`^no desktop frame is kept by the chat$`, func() error {
+			send, _ := a.turnSend()
+			b, err := json.Marshal([]any{a.state.GetMessages(), send})
+			if err != nil {
+				return err
+			}
+			if bytes.Contains(b, []byte("ZnJhbWU=")) || bytes.Contains(b, []byte("YmVmb3Jl")) {
+				return fmt.Errorf("frame leaked to session state")
+			}
+			return filepath.WalkDir(a.state.GetPersistedSessionDir(), func(path string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				b, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				if bytes.Equal(b, []byte("frame")) || bytes.Equal(b, []byte("before")) || bytes.Contains(b, []byte("ZnJhbWU=")) || bytes.Contains(b, []byte("YmVmb3Jl")) {
+					return fmt.Errorf("frame saved in %s", path)
+				}
+				return nil
+			})
+		})
 		sc.Step(`^a multimodal agent with a simulated desktop$`, func() {
 			prepare(&session.State{ID: "sess_eval", CWD: t.TempDir(), Mode: session.ModeAgent}, true)
 			a.registry.Register(&tools.Tool{
@@ -167,7 +211,7 @@ func TestRunEvalsToolFeature(t *testing.T) {
 			s.provider.steps = []scriptStep{toolStep(llm.ToolCall{ID: "eval", Name: "run_evals_tool",
 				InputJSON: `{"computer_use":true,"max_actions":2,"code":"const move = await computer.move(25,50); if(move.action !== 'move') throw Error('move'); return await computer.click()"}`}), answerStep("done")}
 		})
-		sc.Step(`^the next model request contains the screen and the eval coordinates$`, func() error {
+		sc.Step(`^the next model request contains the screen and the action coordinates$`, func() error {
 			if len(s.provider.requests) != 2 {
 				return fmt.Errorf("got %d requests", len(s.provider.requests))
 			}

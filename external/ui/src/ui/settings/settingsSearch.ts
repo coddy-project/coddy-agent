@@ -365,6 +365,7 @@ export function settingsIndexRowsKey(doc: PlainObject): string {
     ),
     backupCodes: backupCodesConfigured(doc),
     oidcEnabled: oidcEnabledInDoc(doc),
+    wayland: asObject(doc.computer_use).backend === "wayland",
   });
 }
 

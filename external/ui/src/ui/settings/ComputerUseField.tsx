@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { translate } from "../i18n/i18n";
 import { useT } from "../i18n/I18nProvider";
 import { Combobox } from "./Combobox";
 import { FieldLabel } from "./FieldHint";
@@ -117,6 +118,7 @@ export const computerUseFieldOverride: FieldOverride = (ctx) => {
   ) {
     return null;
   }
+  const invalid = !!options && !!value && !options.includes(String(value));
   const label = schemaFieldLabel("computer_use", path, schema.title, path);
   return (
     <div className="settings-row">
@@ -133,10 +135,21 @@ export const computerUseFieldOverride: FieldOverride = (ctx) => {
           placeholder={String(schema.default)}
           value={value === schema.default ? "" : String(value ?? "")}
           options={options.map((opt) => ({ value: String(opt) }))}
+          invalid={invalid}
+          describedBy={invalid ? "computer-use-backend-error" : undefined}
           onChange={onChange}
         />
       ) : (
         <DefaultNumber {...ctx} label={label} />
+      )}
+      {invalid && (
+        <p
+          id="computer-use-backend-error"
+          className="settings-field-desc"
+          role="alert"
+        >
+          {translate("settings.computerUse.backendUnavailable")}
+        </p>
       )}
     </div>
   );

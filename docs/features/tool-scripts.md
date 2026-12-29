@@ -20,7 +20,7 @@ Call a tool with `await tools.call(name, args)`. Pass the argument object itself
 
 ## Computer use
 
-The optional `computer_use` tool controls the desktop of the machine running Coddy. Use a separate graphical login session on the host. A screenshot can include other windows and notifications. It goes to the model provider and can remain in the session history. Check which window has focus before sending keys, especially after answering a permission prompt.
+The optional `computer_use` tool controls the desktop of the machine running Coddy. Use a separate graphical login session on the host. A screenshot can include other windows and notifications. The model provider receives the screenshot. On Wayland the frame is temporary. With other backends a copy can remain in the session history. Check which window has focus before sending keys, especially after answering a permission prompt.
 
 Desktop control is off by default. To enable it, add this top-level section to `config.yaml`:
 
@@ -35,6 +35,8 @@ The section also carries optional settings, shown with their defaults:
 computer_use:
   enable: false
   backend: auto        # auto, xorg, wayland or native (native is Windows and macOS)
+  wayland:
+    idle_timeout_seconds: 300 # 10-3600, time since the last desktop call
   screenshot:
     resolution: source    # frame size: source, a preset or custom WIDTHxHEIGHT
     jpeg_quality: 88      # 1-100, scaled frames only
@@ -59,7 +61,29 @@ The full build includes the `computeruse` build tag. For a web UI build with des
 - Windows uses Win32 on the primary display. Hold Escape to stop the next input. Moving the pointer between actions stops the batch;
 - macOS uses CoreGraphics on the primary display. Grant Screen Recording and Accessibility permissions;
 - Linux Xorg requires a local display with XTEST. Printable ASCII goes in as keystrokes resolved against the primary keyboard layout. Text with other characters, and any typing while a non-primary layout group is active, is inserted through AT-SPI at the caret of the focused editable control in the active window. The insertion needs an accessibility-enabled application, refuses to run while the control holds a text selection and fails with an error rather than typing wrong characters, so Unicode input is not guaranteed;
-- Linux Wayland requires RemoteDesktop, ScreenCast and Screenshot portals and one unscaled monitor at origin `(0,0)`. Coddy requests keyboard, pointer and monitor consent for each script before input. The screenshot portal may ask separately for each capture and may leave a screenshot file. Coddy does not fall back to XWayland. The cursor position is unknown (`-1`); after input Coddy takes one snapshot instead of repeated polling. Printable ASCII goes in as keysyms, and how a keysym is interpreted depends on the compositor and the active layout. Ctrl+A, Ctrl+C and Ctrl+V go in as physical key codes, so toolkits match them even when the active layout does not map the Latin letters. Text with other characters is inserted through AT-SPI, and only after Coddy confirms the keyboard permission of the portal session is still active and finds exactly one active window with a focused editable control. The insertion refuses a text selection and fails with an error rather than typing wrong characters, so Unicode input is not guaranteed. Check the typed result on the frame that follows.
+- Linux Wayland needs the ScreenCast portal, PipeWire and the system GStreamer installation. Input also requires the RemoteDesktop portal. The `computeruse` build tag covers Wayland without any extra tag.
+
+On Linux, if the Coddy process has no `DISPLAY`, `WAYLAND_DISPLAY` or `XDG_SESSION_TYPE=wayland`, each `computer_use` call checks the systemd user manager's `Environment` property for a Wayland session over the existing local D-Bus. If GNOME imports the session variables into systemd after Coddy starts, you don't need to restart Coddy.
+
+**Wayland access.** On the first desktop call in each chat, Coddy asks for permission through the desktop portal. Choose one monitor at 100% scale. It can be anywhere in a multi-monitor layout. Frame and pointer coordinates start at the top left of that monitor. Selecting a monitor does not guarantee isolation. Keystrokes go to the focused window, even on another monitor.
+
+With `computer_use.input.allow_mouse` and `computer_use.input.allow_keyboard` both off, Coddy uses ScreenCast alone and skips `SelectDevices`. Otherwise, Coddy requests only the enabled devices through `RemoteDesktop.SelectDevices`. For example, mouse-only control needs no keyboard permission. If the portal denies even one requested device, the session is view-only. Coddy blocks all input, including AT-SPI insertion.
+
+With keyboard permission, Coddy sends printable ASCII as keysyms. The result depends on the compositor and active layout. Coddy sends physical key codes for Ctrl+A, Ctrl+C and Ctrl+V. For text with other characters, Coddy checks keyboard permission and looks for exactly one active window with a focused editable control. AT-SPI insertion fails if the control has a text selection. Unicode input is not guaranteed. Check the result on the next frame.
+
+**When sharing ends.** Each chat needs its own permission. The portal session stays open between scripts and replies, even if you stop generation or a script fails. The desktop sharing indicator remains visible while sharing is active. By default, Coddy closes the session after 300 idle seconds (`computer_use.wayland.idle_timeout_seconds`, range 10-3600). Only desktop calls in that chat reset the timer. Messages and other tools do not.
+
+To stop sharing immediately, revoke access on the desktop. Coddy also closes the session and stops GStreamer when the portal connection or stream drops, Coddy unloads the chat, you switch backends or you disable computer use. The next Wayland call requests permission again. Coddy saves no restore tokens.
+
+**How Coddy captures frames.** Coddy opens a PipeWire connection for the selected stream through `ScreenCast.OpenPipeWireRemote`. The system `/usr/bin/gst-launch-1.0` reads the stream through `pipewiresrc` (requires `keepalive-time` and `on-disconnect`) and sends RGBA frames to Coddy in memory. It also needs `identity`, `videorate`, `videoconvert`, `multipartmux` and `fdsink`. Coddy never uses the Screenshot portal or falls back to XWayland, even if the stream fails. The pointer position is unknown (`-1`). After input Coddy takes one frame without repeated polling.
+
+GStreamer delivers at most 5 frames per second. While sharing is idle, Coddy still reads and discards frames. It skips PNG and JPEG encoding and adds nothing to history, but processing the stream still consumes resources.
+
+The final Wayland frame sent to the model is temporary. Coddy does not save it in `assets/` or any other chat files. It appears in neither history nor previews. Other backends retain their existing storage behavior.
+
+![Portal consent, streaming and closing a Wayland session in one chat](../assets/diagrams/wayland-sharing.png)
+
+*Scripts in the same chat share one stream. Once sharing ends, the next desktop call asks for permission again.*
 
 Start with a screenshot through `run_evals_tool`.
 

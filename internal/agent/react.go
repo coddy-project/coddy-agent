@@ -138,6 +138,7 @@ type Agent struct {
 	// callImages are the pictures the running tool call handed the model
 	// (Env.AttachImage, tool_images.go); they ride on that call's result.
 	callImages            []llm.ImagePart
+	transientImage        *transientToolImage
 	callAgentUpdate       string
 	callWallpaper         *tools.WallpaperProposal
 	callDisplay           json.RawMessage
@@ -578,6 +579,8 @@ func (a *Agent) Run(ctx context.Context, prompt []acp.ContentBlock) (turnStop st
 	}
 	httpRequestEnv(toolEnv, a.cfg)
 	a.wireWorkspaceTool(toolEnv)
+	a.wireDesktop(toolEnv)
+	defer func() { a.transientImage = nil }()
 	// The model's own model switch; a subagent runs on what its parent chose.
 	if a.subagent == nil && a.settings() != nil {
 		toolEnv.SwitchModel = a.switchModel
@@ -998,7 +1001,7 @@ func (a *Agent) runReActLoop(
 		if !ok || !a.cfg.Agent.EffectivePromptSuggestions() {
 			return
 		}
-		if nativeImagesTurn || appendOnlyRuntimeTurn && !lastProjection.CanReuse() {
+		if a.transientImage != nil || nativeImagesTurn || appendOnlyRuntimeTurn && !lastProjection.CanReuse() {
 			// The suggestion cannot reproduce native tools or private runtime input.
 			st.SetPromptSuggestionFork(session.PromptSuggestionFork{})
 			return
@@ -1462,7 +1465,7 @@ func (a *Agent) runReActLoop(
 		if sendMessages == nil {
 			sendMessages, evictedResults = a.codexProjection(ctx, cacheDiag, transport, messages, callID)
 			sendMessages = withToolRules(sendMessages)
-			sendMessages = withToolImages(sendMessages, a.acceptedModelReadsImages(transport.model), a.loadToolImage)
+			sendMessages = a.requestToolImages(sendMessages, transport.model)
 			sendMessages = withRuntimeContext(sendMessages, runtimeContext)
 		}
 

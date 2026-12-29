@@ -11,7 +11,7 @@ import (
 
 func TestComputerUseDefaults(t *testing.T) {
 	want := config.DefaultComputerUseConfig()
-	if want.Enable || want.Backend != "auto" ||
+	if want.Enable || want.Backend != "auto" || want.Wayland.IdleTimeoutSeconds != 300 ||
 		want.Screenshot.Resolution != "source" || want.Screenshot.JPEGQuality != 88 || want.Screenshot.SettleTimeoutMS != 450 ||
 		!want.Input.AllowMouse || !want.Input.AllowKeyboard || want.Safety.ActionTimeoutSeconds != 60 ||
 		!want.Scripts.AllowScripts || want.Scripts.MaxActions != 10 || want.Scripts.DefaultActions != 1 {
@@ -100,6 +100,9 @@ func TestComputerUsePreservesFalseAndZero(t *testing.T) {
 
 func TestComputerUseRejectsInvalidConfig(t *testing.T) {
 	for _, tc := range []struct{ path, section, field, value string }{
+		{"wayland.idle_timeout_seconds", "wayland", "idle_timeout_seconds", "0"},
+		{"wayland.idle_timeout_seconds", "wayland", "idle_timeout_seconds", "9"},
+		{"wayland.idle_timeout_seconds", "wayland", "idle_timeout_seconds", "3601"},
 		{"backend", "", "backend", `"invalid"`},
 		{"backend", "", "backend", `""`},
 		{"screenshot.resolution", "screenshot", "resolution", `"01600x900"`},
@@ -207,5 +210,16 @@ func TestComputerUseConfig(t *testing.T) {
 	hiddenProperties := hidden["properties"].(map[string]interface{})
 	if _, found := hiddenProperties["computer_use"]; found {
 		t.Fatal("computer_use remains visible in a build without computeruse")
+	}
+}
+
+func TestComputerUseWaylandInteger(t *testing.T) {
+	for _, parse := range []func([]byte, config.Paths) (*config.Config, error){config.ParseConfigYAML, config.ParseAndValidateConfigJSON} {
+		for _, value := range []string{"10", "3600", "10.5", `"30"`} {
+			_, err := parse([]byte(`{"computer_use":{"wayland":{"idle_timeout_seconds":`+value+`}}}`), config.Paths{})
+			if valid := value == "10" || value == "3600"; (err == nil) != valid {
+				t.Errorf("timeout %s: %v, want valid=%t", value, err, valid)
+			}
+		}
 	}
 }

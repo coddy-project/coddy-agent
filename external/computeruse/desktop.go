@@ -28,6 +28,17 @@ import (
 var busy = make(chan struct{}, 1)
 
 type leaseKey struct{}
+type optionsKey struct{}
+
+// TransientFrame identifies a capture that must not be saved as a chat asset.
+func TransientFrame(ctx context.Context) bool {
+	l, _ := ctx.Value(leaseKey{}).(*lease)
+	if l == nil {
+		return false
+	}
+	_, ok := l.platform.(interface{ transientFrame() })
+	return ok
+}
 
 // Desktop calls are serialized by evalDispatch. Keep the last observed
 // pointer only for this batch, never across permission dialogs.
@@ -197,13 +208,16 @@ func RunConfigured(ctx context.Context, args string, opts Options) (string, []by
 	if err := checkBackend(opts.Backend); err != nil {
 		return "", nil, err
 	}
-	d, closeDriver, err := openNative(ctx)
+	d, closeDriver, err := openNative(context.WithValue(ctx, optionsKey{}, opts))
 	if err != nil {
 		return "", nil, err
 	}
 	defer closeDriver()
 	if !backendMatches(opts.Backend, d) {
 		return "", nil, errors.New("desktop backend changed during selection")
+	}
+	if scoped, ok := d.(interface{ actionContext() context.Context }); ok {
+		ctx = scoped.actionContext()
 	}
 	return performConfigured(ctx, d, a, opts)
 }
@@ -405,8 +419,7 @@ func metadata(v any, data []byte, err error) (string, []byte, error) {
 // A change followed by a quiet sample usually means repainting has finished.
 // A static view or continuous animation still returns within the deadline.
 func waitForFrame(ctx context.Context, d driver, t target, bounds image.Rectangle, prev *image.RGBA, delay time.Duration) (*image.RGBA, bool, error) {
-	// Portals can ask for consent on each capture. Compare one final sample
-	// with the pre-input frame instead of repeatedly opening the dialog.
+	// A streaming driver can wait for one fresh frame after the settle delay.
 	_, once := d.(interface{ singleCapture() })
 	deadline := time.Now().Add(delay)
 	interval := 80 * time.Millisecond
@@ -437,10 +450,11 @@ func waitForFrame(ctx context.Context, d driver, t target, bounds image.Rectangl
 
 // Options is a per-tool snapshot; it contains no shared mutable state.
 type Options struct {
-	Backend                      string
-	Resolution                   image.Point
-	JPEGQuality, SettleTimeoutMS int
-	AllowMouse, AllowKeyboard    bool
+	Backend                                string
+	Resolution                             image.Point
+	JPEGQuality, SettleTimeoutMS           int
+	AllowMouse, AllowKeyboard              bool
+	ScriptMaxActions, ScriptDefaultActions int // zero for direct calls
 }
 
 func DefaultOptions() Options {
@@ -482,7 +496,8 @@ func checkBackend(backend string) error {
 			return nil
 		}
 	case "wayland":
-		if runtime.GOOS == "linux" && wayland {
+		// A user service without a display can discover Wayland in openNative.
+		if runtime.GOOS == "linux" && (wayland || os.Getenv("DISPLAY") == "") {
 			return nil
 		}
 	case "native":

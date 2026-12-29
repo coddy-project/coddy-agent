@@ -1991,6 +1991,22 @@
             "native"
           ]
         },
+        "wayland": {
+          "type": "object",
+          "title": "Wayland",
+          "description": "Wayland desktop access for the current chat.",
+          "additionalProperties": false,
+          "properties": {
+            "idle_timeout_seconds": {
+              "type": "integer",
+              "title": "Idle timeout (seconds)",
+              "description": "How long to keep Wayland access open for the current chat between tool calls and replies, in seconds.",
+              "default": 300,
+              "minimum": 10,
+              "maximum": 3600
+            }
+          }
+        },
         "screenshot": {
           "type": "object",
           "title": "Screenshots",

@@ -9,24 +9,25 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
 )
 
 const (
-	desktopPortal    = "org.freedesktop.portal.Desktop"
-	portalPath       = dbus.ObjectPath("/org/freedesktop/portal/desktop")
-	remoteDesktop    = "org.freedesktop.portal.RemoteDesktop."
-	screenCast       = "org.freedesktop.portal.ScreenCast."
-	screenshotPortal = "org.freedesktop.portal.Screenshot.Screenshot"
-	portalResponse   = "org.freedesktop.portal.Request.Response"
-	portalClosed     = "org.freedesktop.portal.Session.Closed"
+	desktopPortal  = "org.freedesktop.portal.Desktop"
+	portalPath     = dbus.ObjectPath("/org/freedesktop/portal/desktop")
+	remoteDesktop  = "org.freedesktop.portal.RemoteDesktop."
+	screenCast     = "org.freedesktop.portal.ScreenCast."
+	portalResponse = "org.freedesktop.portal.Request.Response"
+	portalClosed   = "org.freedesktop.portal.Session.Closed"
 )
 
 type portalOptions = map[string]dbus.Variant
 
 type waylandPortal interface {
+	waylandStreamPortal
 	close()
 	request(context.Context, string, portalOptions, ...any) (portalOptions, error)
 	notify(context.Context, dbus.ObjectPath, string, ...any) error
@@ -37,15 +38,27 @@ type portalBus struct {
 	signals         chan *dbus.Signal
 	owner           string
 	session         dbus.ObjectPath
+	mu              sync.Mutex
 	closed          bool
+	streamDone      <-chan struct{}
+	checks          chan chan error
+	watchStop       <-chan struct{}
 	keyboardGranted bool
 }
 
-func connectPortal(ctx context.Context) (*portalBus, error) {
+func localSessionBusAddress() (string, error) {
 	// ConnectSessionBus can run dbus-launch. Require an existing local bus.
 	address := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
 	if !strings.HasPrefix(address, "unix:") || strings.Contains(address, ";") {
-		return nil, errors.New("using Wayland requires a local D-Bus session address")
+		return "", errors.New("using Wayland requires a local D-Bus session address")
+	}
+	return address, nil
+}
+
+func connectPortal(ctx context.Context) (*portalBus, error) {
+	address, err := localSessionBusAddress()
+	if err != nil {
+		return nil, err
 	}
 	conn, err := dbus.Connect(address)
 	if err != nil {
@@ -60,17 +73,24 @@ func connectPortal(ctx context.Context) (*portalBus, error) {
 			return nil, err
 		}
 	}
+	if err := conn.AddMatchSignalContext(ctx, dbus.WithMatchSender("org.freedesktop.DBus"), dbus.WithMatchInterface("org.freedesktop.DBus"), dbus.WithMatchMember("NameOwnerChanged"), dbus.WithMatchArg(0, desktopPortal)); err != nil {
+		b.close()
+		return nil, err
+	}
 	return b, nil
 }
 
 func (b *portalBus) close() {
-	b.keyboardGranted = false
-	if b.session != "" && !b.closed {
+	b.mu.Lock()
+	closed := b.closed
+	b.closed = true
+	b.mu.Unlock()
+	if b.session != "" && !closed {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		b.conn.Object(b.owner, b.session).CallWithContext(ctx, "org.freedesktop.portal.Session.Close", dbus.FlagNoReplyExpected)
 	}
-	// This connection belongs to just one lease. Disconnect also drops any
+	// This connection belongs to just one portal session. Disconnect also drops any
 	// requests still pending when the script was cancelled.
 	_ = b.conn.Close()
 }
@@ -78,19 +98,50 @@ func (b *portalBus) close() {
 var errPortalClosed = errors.New("the Wayland portal session closed")
 
 func (b *portalBus) revoked(sig *dbus.Signal) bool {
-	if sig == nil || (sig.Sender == b.owner && sig.Name == portalClosed && sig.Path == b.session) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.revokedLocked(sig)
+}
+
+func (b *portalBus) revokedLocked(sig *dbus.Signal) bool {
+	if b.closed {
+		return true
+	}
+	if sig == nil || (sig.Sender == b.owner && sig.Name == portalClosed && sig.Path == b.session) || b.ownerLost(sig) {
 		b.closed = true
 	}
 	return b.closed
 }
 
-// Actions are serialized on this private connection. Between requests only
-// Session.Closed matters; a late response cannot belong to the next call.
+func (b *portalBus) ownerLost(sig *dbus.Signal) bool {
+	return sig.Sender == "org.freedesktop.DBus" && sig.Name == "org.freedesktop.DBus.NameOwnerChanged" &&
+		len(sig.Body) == 3 && sig.Body[0] == desktopPortal && b.owner != "" && sig.Body[1] == b.owner
+}
+
+// Once the watcher starts it alone receives signals. A check must wait for
+// any signal the watcher has received but not yet processed.
 func (b *portalBus) checkSession() error {
+	if b.checks == nil {
+		return b.drainSignals()
+	}
+	reply := make(chan error)
+	select {
+	case <-b.watchStop:
+		return errPortalClosed
+	case b.checks <- reply:
+		return <-reply
+	}
+}
+
+func (b *portalBus) drainSignals() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	for !b.closed {
 		select {
 		case sig := <-b.signals:
-			b.revoked(sig)
+			b.revokedLocked(sig)
+		case <-b.streamDone:
+			return errPortalClosed
 		default:
 			return nil
 		}
@@ -136,7 +187,7 @@ func (b *portalBus) request(ctx context.Context, method string, opts portalOptio
 				continue
 			}
 			result, err := portalResult(sig.Body)
-			if method == remoteDesktop+"CreateSession" && err == nil {
+			if (method == remoteDesktop+"CreateSession" || method == screenCast+"CreateSession") && err == nil {
 				handle, _ := result["session_handle"].Value().(string)
 				if path := dbus.ObjectPath(handle); path.IsValid() && path != "/" {
 					b.session = path
@@ -165,6 +216,9 @@ func portalResult(body []any) (portalOptions, error) {
 
 func (b *portalBus) notify(ctx context.Context, session dbus.ObjectPath, method string, args ...any) error {
 	if err := b.checkSession(); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	params := append([]any{session, portalOptions{}}, args...)

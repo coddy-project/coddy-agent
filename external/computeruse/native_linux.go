@@ -7,8 +7,11 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/godbus/dbus/v5"
 )
 
 const NativeAvailable = true
@@ -18,6 +21,12 @@ func openNative(ctx context.Context) (driver, func(), error) {
 		return openWayland(ctx)
 	}
 	if os.Getenv("DISPLAY") == "" {
+		if managerHasWayland(ctx) {
+			return openWayland(ctx)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		return nil, nil, errors.New("computer_use requires a graphical desktop session")
 	}
 	l, _ := ctx.Value(leaseKey{}).(*lease)
@@ -36,6 +45,36 @@ func openNative(ctx context.Context) (driver, func(), error) {
 	}
 	l.platform, l.cleanup = d, closeDriver
 	return d, func() {}, nil
+}
+
+// A user service can start before the compositor imports its environment.
+// Probe only the existing user bus and never install its values in the process.
+func managerHasWayland(ctx context.Context) bool {
+	address, err := localSessionBusAddress()
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	conn, err := dbus.Connect(address, dbus.WithContext(ctx))
+	if err != nil {
+		return false
+	}
+	manager := conn.Object("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
+	var reply dbus.Variant
+	err = manager.CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", dbus.FlagNoAutoStart,
+		"org.freedesktop.systemd1.Manager", "Environment").Store(&reply)
+	if closeErr := conn.Close(); err != nil || closeErr != nil {
+		return false
+	}
+	env, _ := reply.Value().([]string)
+	for _, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok && ((key == "WAYLAND_DISPLAY" && value != "") || (key == "XDG_SESSION_TYPE" && strings.EqualFold(value, "wayland"))) {
+			return true
+		}
+	}
+	return false
 }
 
 // X11 and the RemoteDesktop portal both accept X key symbols.

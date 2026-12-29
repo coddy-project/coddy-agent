@@ -228,6 +228,18 @@ GitHub issues are public. You need a GitHub account to post. Do not include pass
 
 *The confirmation on a phone.*
 
+## Settings: computer use
+
+Builds with the `computeruse` tag show **Computer use** in Settings. The **Backend** field depends on the OS of the Coddy server, even if you open the web UI on another machine. With `auto`, `native` or no saved backend, Windows shows Win32 and macOS shows CoreGraphics. The field is read-only in this case. If you brought `wayland` or `xorg` over from Linux, Coddy marks the saved value as invalid. Choose `auto` to use the native driver.
+
+On Linux, choose `auto`, `wayland` or `xorg`. If the saved backend is `native`, Coddy marks it as invalid until you select a Linux backend. The Wayland group appears directly below **Backend** only when you explicitly select `wayland`. Use this group to set the idle timeout for sharing (`computer_use.wayland.idle_timeout_seconds`, default 300 seconds, range 10-3600). When `auto` detects Wayland, Coddy uses the same settings even though the group is hidden.
+
+![Wayland group below the backend selector in Computer use settings](../assets/web-ui/computer-use-wayland-dark-1280.png)
+
+*Select `wayland` to change the idle timeout. Only desktop calls in this chat reset the timer.*
+
+Each chat requests access separately on its first desktop call. Stopping generation does not stop sharing. To stop sharing immediately, revoke access on the desktop. [How to choose a monitor and check input permissions](../features/tool-scripts.md#computer-use).
+
 ## Settings: Responses capabilities
 
 ![Responses API model settings with Dynamic instructions set to Off and Lossless replay set to Inherit](../assets/web-ui/settings-responses-capabilities-dark-1280.png)

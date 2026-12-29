@@ -246,6 +246,13 @@ type Env struct {
 	// read then refuses the file as binary.
 	AttachImage func(name, mimeType string, data []byte) error
 
+	// DesktopContext binds a desktop action to the current chat's desktop session.
+	DesktopContext func(context.Context, string) (context.Context, error)
+
+	// AttachTransientImage shows the model a frame without creating a chat asset
+	// or storing its bytes in the transcript. Only the latest frame is retained.
+	AttachTransientImage func(name, mime string, data []byte) error
+
 	// ImageRefusal says why the session cannot take a picture now - its model
 	// does not read images - or nil when it can. read asks it before any other
 	// check of a picture, so a model that cannot see one is told that, not how

@@ -436,7 +436,7 @@ func TestUISchemaTestdataIsCurrent(t *testing.T) {
 		file  string
 		build func() ([]byte, error)
 	}{
-		{"ui_schema.json", config.UISchemaJSON},
+		{"ui_schema.json", config.LinuxUISchemaJSONForTest},
 		{"ui_schema_relay.json", config.RelayUISchemaJSON},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
