@@ -1325,7 +1325,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.agent.llm_first_token_timeout_ms.label":
     "Таймаут первого токена LLM, мс",
   "settings.schema.agent.llm_first_token_timeout_ms.desc":
-    "Сколько ждать начала потокового ответа LLM. По умолчанию 90000 мс, в режиме Persistent в Codex 300000 мс. Явный 0 отключает проверку. На блокирующие вызовы (stream: false) она не распространяется.",
+    "Сколько ждать начала потокового ответа LLM. По умолчанию 90000 мс, а для Codex с уровнем рассуждения high, xhigh, max или Persistent - 300000 мс. Значение 0 отключает проверку. На блокирующие вызовы (stream: false) она не распространяется.",
   "settings.schema.agent.llm_stream_idle_timeout_ms.label":
     "Таймаут простоя потока LLM, мс",
   "settings.schema.agent.llm_stream_idle_timeout_ms.desc":

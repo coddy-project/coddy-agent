@@ -496,7 +496,7 @@
             "integer",
             "null"
           ],
-          "description": "Time to wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms in Codex Persistent mode. An explicit 0 disables this check. It never applies to blocking calls (stream: false).",
+          "description": "Wait for the first output of a streamed LLM call. The default is 90000 ms, or 300000 ms for Codex with high, xhigh, max or Persistent reasoning. Set 0 to disable this check. It does not apply to blocking calls (stream: false).",
           "default": 90000,
           "minimum": 0
         },

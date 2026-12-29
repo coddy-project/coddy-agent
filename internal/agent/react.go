@@ -983,7 +983,7 @@ func (a *Agent) runReActLoop(
 	var thresholdExternal [][]string
 	var thresholdResume int
 	var thresholdRoute string
-	var thresholdFirstTokenRemaining time.Duration
+	var thresholdFirstTokenSpent time.Duration
 	// An automatic fold (including a vetoed/failed one) spends this step's
 	// budget across routes and unanswered retries, not just loop iterations.
 	var compactChecked, compacted bool
@@ -1335,14 +1335,14 @@ func (a *Agent) runReActLoop(
 		a.publishExtensionEvent("step.started", map[string]any{"session_id": sessionID, "step": turn + 1, "message_id": callMessageID})
 
 		// Cancel a silent stream after agent.llm_first_token_timeout_ms.
-		// The default is 90 s, or 5 min for Codex Persistent. A model
+		// Slow Codex reasoning gets a longer default. A model
 		// configured with stream: false produces nothing until the whole completion is
 		// ready, so the guard would cut every slow blocking answer: it is not armed for
 		// that transport, and the turn context remains the bound. An explicit 0 disables
 		// the guard for streaming too. firstTokenTimedOut
 		// records that this timer, and not the user or the loop guard, did the
 		// cancelling, which the error paths below cannot otherwise tell apart.
-		firstTokenTimeout := a.firstTokenTimeout(transport.in.Type, transport.in.ReasoningEffort)
+		var firstTokenTimeout time.Duration
 		if retryAllowance == nil {
 			retryAllowance = llm.NewRetryAllowance(a.cfg.Agent.EffectiveLLMRetryMax())
 		}
@@ -1355,9 +1355,9 @@ func (a *Agent) runReActLoop(
 		streamCtx, streamCancel := context.WithCancel(llm.WithConversation(llm.WithRetryAllowance(ctx, retryAllowance), conversation))
 		var firstTokenTimedOut atomic.Bool
 		var firstTokenTimer *time.Timer
-		firstTokenRemaining := firstTokenTimeout
+		var firstTokenSpent time.Duration
 		if replayingThreshold && !queuedFollowup {
-			firstTokenRemaining = thresholdFirstTokenRemaining
+			firstTokenSpent = thresholdFirstTokenSpent
 		}
 		var firstTokenStarted time.Time
 		expireFirstTokenTimer := func() {
@@ -1365,9 +1365,16 @@ func (a *Agent) runReActLoop(
 			streamCancel()
 		}
 		armFirstTokenTimer := func(attempt llmTransport) {
-			if !attempt.streaming || attempt.agent || firstTokenTimeout <= 0 || firstTokenTimer != nil || streamCtx.Err() != nil {
+			if !attempt.streaming || attempt.agent || firstTokenTimer != nil || streamCtx.Err() != nil {
 				return
 			}
+			// A fallback may have a different default. Charge the time
+			// already spent on streaming attempts, including before a fold.
+			firstTokenTimeout = a.firstTokenStepTimeout(attempt.in)
+			if firstTokenTimeout <= 0 {
+				return
+			}
+			firstTokenRemaining := firstTokenTimeout - firstTokenSpent
 			if firstTokenRemaining <= 0 {
 				expireFirstTokenTimer()
 				return
@@ -1380,10 +1387,10 @@ func (a *Agent) runReActLoop(
 				return
 			}
 			if firstTokenTimer.Stop() {
-				firstTokenRemaining = max(0, firstTokenRemaining-time.Since(firstTokenStarted))
+				firstTokenSpent += time.Since(firstTokenStarted)
 				firstTokenTimer = nil
 			} else {
-				firstTokenRemaining = 0
+				firstTokenSpent = firstTokenTimeout
 			}
 		}
 		stopFirstTokenTimer := func() {
@@ -1541,6 +1548,10 @@ func (a *Agent) runReActLoop(
 			callIDs.reserve(id)
 		}
 		streamCtx = latency.begin(streamCtx, transport.agent)
+		var timeoutTrace *llm.HTTPTrace
+		if a.cfg.Agent.EffectiveLLMFirstTokenTimeout() > 0 && (transport.mayFallback || transport.streaming && !transport.agent) && a.log.Enabled(ctx, slog.LevelWarn) {
+			streamCtx, timeoutTrace = latency.timeoutTrace(streamCtx)
+		}
 		streamCtx = statistics.WithReasoning(streamCtx, a.state.EffectiveReasoning(a.cfg))
 		var generatedParts []llm.ImagePart
 		var generatedReceived []llm.GeneratedImage
@@ -1616,7 +1627,7 @@ func (a *Agent) runReActLoop(
 			if streamCtx.Err() != nil {
 				return
 			}
-			if chunk.ImageGenerationStarted || chunk.GeneratedImage != nil {
+			if chunk.PrivateReasoningStarted || chunk.ImageGenerationStarted || chunk.GeneratedImage != nil {
 				stopFirstTokenTimer()
 				streamedAny = true
 			}
@@ -1873,7 +1884,7 @@ func (a *Agent) runReActLoop(
 			// context; neither the model nor any tool has seen this step yet.
 			thresholdRetriedTurn, thresholdExternal = turn, external
 			thresholdRoute, thresholdResume = transport.key, attemptIndex
-			thresholdFirstTokenRemaining = firstTokenRemaining
+			thresholdFirstTokenSpent = firstTokenSpent
 			turn--
 			continue
 		}
@@ -1930,11 +1941,12 @@ func (a *Agent) runReActLoop(
 					if limit == math.MaxInt {
 						limit = 0
 					}
-					a.log.WarnContext(ctx, message, "session", sessionID, "run_id", runID,
-						"call_id", callID, "step", turn+1, "max_turns", limit,
+					attrs := []any{"session", sessionID, "run_id", runID,
+						"call_id", callID, "step", turn + 1, "max_turns", limit,
 						"reason", "first_token_timeout", "call_reason", callReason,
 						"timeout", firstTokenTimeout, "recovery", recovery,
-						"retries_remaining", retryAllowance.Snapshot().Remaining)
+						"retries_remaining", retryAllowance.Snapshot().Remaining}
+					a.log.WarnContext(ctx, message, append(attrs, firstTokenHTTPAttrs(timeoutTrace)...)...)
 				}
 				if !imageGeneration && firstTokenRetries < maxFirstTokenRetries && retryAllowance.TakeRetry() {
 					if turn+1 >= maxTurns {
@@ -1944,10 +1956,17 @@ func (a *Agent) runReActLoop(
 					firstTokenRetries++
 					nextCallReason = "first_token_retry"
 					warn("no first token from the model; re-issuing the same request", nextCallReason)
+					if st := sessionStatePtr(a.state); st != nil {
+						notice := fmt.Sprintf("No model output within %v. Retrying this step once.", firstTokenTimeout)
+						if st.GetTurnLang() == "ru" {
+							notice = fmt.Sprintf("За %v модель не начала отвечать. Повторяю шаг один раз.", firstTokenTimeout)
+						}
+						st.AppendUILogNotice(session.CountUserTurns(a.state.GetMessages()), notice)
+					}
 					continue
 				}
 				warn("no first token from the model; ending the run", "refused")
-				return string(acp.StopReasonRefused), fmt.Errorf("model did not respond (no output within %v)", firstTokenTimeout)
+				return string(acp.StopReasonRefused), fmt.Errorf("model did not respond (no output within %v). Check the connection or increase agent.llm_first_token_timeout_ms for a slow model", firstTokenTimeout)
 			}
 		}
 
@@ -4458,9 +4477,8 @@ func (a *Agent) turnProviderInputWithReasoning(rm *config.ResolvedLLM, effort st
 		effort = ""
 	}
 	in.ReasoningEffort = effort
-	// The first-token timer cuts a streamed call that stays silent, retry
-	// waits included: a server-requested pause the timer would cut anyway
-	// is reported as a quota reset instead of being slept through in vain.
+	// Bound quota waits independently of the extra time allowed for
+	// high-effort Codex output. A longer pause surfaces as a quota reset.
 	if rm.Stream && rm.ProviderType != "acp" && rm.ProviderType != config.CursorProviderType {
 		if timeout := a.firstTokenTimeout(rm.ProviderType, effort); timeout > 0 {
 			in.CallBudget = timeout
