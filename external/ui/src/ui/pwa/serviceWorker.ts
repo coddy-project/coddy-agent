@@ -18,8 +18,16 @@ import {
   emitPlaySound,
   type FocusCheckWorker,
 } from "./notifications";
+import {
+  SW_SOUND_INTERRUPT,
+  handleNotificationSoundInterrupt,
+  syncNotificationSoundsWithWorker,
+} from "./notificationSounds";
 
 let started = false;
+let registrationSeq = 0;
+let syncedWorker: FocusCheckWorker | null = null;
+let cleanupListeners: (() => void) | null = null;
 
 function messageSourceWorker(
   source: MessageEventSource | null,
@@ -40,18 +48,33 @@ export function registerServiceWorker(): void {
     return;
   }
   started = true;
+  const seq = ++registrationSeq;
   if (!window.isSecureContext || !("serviceWorker" in navigator)) {
     return;
   }
   const container = navigator.serviceWorker;
-  container.addEventListener("message", (event: MessageEvent) => {
-    const data = event.data as
+  const syncWithWorker = (worker: FocusCheckWorker | null | undefined) => {
+    if (
+      seq !== registrationSeq ||
+      !worker ||
+      typeof worker.postMessage !== "function" ||
+      worker === syncedWorker
+    ) {
+      return;
+    }
+    if (syncNotificationSoundsWithWorker(worker)) {
+      syncedWorker = worker;
+    }
+  };
+  const onMessage = (event: Event) => {
+    const msgEvent = event as MessageEvent;
+    const data = msgEvent.data as
       | {
           type?: unknown;
           sessionId?: unknown;
           kind?: unknown;
           env?: unknown;
-          checkFocus?: unknown;
+          eventGeneration?: unknown;
         }
       | null
       | undefined;
@@ -65,14 +88,38 @@ export function registerServiceWorker(): void {
     }
     if (data.type === SW_PLAY_SOUND) {
       void emitPlaySound(data.kind, env, {
-        checkFocus: data.checkFocus === true,
-        worker: messageSourceWorker(event.source, container.controller),
+        eventGeneration: data.eventGeneration,
+        worker: messageSourceWorker(msgEvent.source, container.controller),
       });
+      return;
     }
-  });
+    if (data.type === SW_SOUND_INTERRUPT) {
+      handleNotificationSoundInterrupt(
+        data,
+        messageSourceWorker(msgEvent.source, container.controller),
+      );
+    }
+  };
+  const onControllerChange = () => {
+    syncWithWorker(container.controller);
+  };
+  container.addEventListener("message", onMessage);
+  container.addEventListener("controllerchange", onControllerChange);
+  cleanupListeners = () => {
+    container.removeEventListener?.("message", onMessage);
+    container.removeEventListener?.("controllerchange", onControllerChange);
+    cleanupListeners = null;
+  };
+  syncWithWorker(container.controller);
   container
     .register("/sw.js", { scope: "/" })
-    .then((reg) => adoptServiceWorker(reg))
+    .then((reg) => {
+      if (seq !== registrationSeq) {
+        return;
+      }
+      adoptServiceWorker(reg);
+      syncWithWorker(container.controller ?? reg?.active ?? null);
+    })
     .catch(() => {
       /* the page notifies by itself */
     });
@@ -80,6 +127,9 @@ export function registerServiceWorker(): void {
 
 /** resetServiceWorkerForTests forgets the registration between tests. */
 export function resetServiceWorkerForTests(): void {
+  registrationSeq++;
+  cleanupListeners?.();
+  syncedWorker = null;
   adoptServiceWorker(null);
   started = false;
 }

@@ -1,5 +1,5 @@
 /**
- * Notification sounds for the web UI: browser-local opt-in preference,
+ * Notification sounds for the web UI: origin-local opt-in preference,
  * exhaustive five-kind synthetic Web Audio cues, IndexedDB-authoritative
  * per-kind custom audio clips, and shared preview/event playback.
  */
@@ -23,9 +23,15 @@ import {
 
 export type { CustomSoundMeta } from "./notificationSoundStore";
 
-export const CODDY_UI_NOTIFY_SOUNDS_COOKIE = "coddy_ui_notify_sounds";
+export const CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY = "coddy_ui_notify_sounds";
+export const CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY =
+  "coddy_ui_notify_sounds_attention";
+export const SW_SOUND_INTERRUPT = "coddy-sound-interrupt";
 const STORE_SYNC_CHANNEL = "coddy_ui_notify_sounds_store";
-const MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
+
+type SoundInterruptAction = "attention" | "mute" | "enable" | "query";
+type OutgoingSoundInterruptAction = "attention" | "mute" | "enable" | "sync";
+type SoundInterruptWorker = Pick<ServiceWorker, "postMessage">;
 const RESUME_TIMEOUT_MS = 150;
 const ALLOWED_EXTENSION_RE = /\.(mp3|wav|ogg|m4a|flac)$/i;
 const GESTURE_EVENTS = ["pointerdown", "keydown", "click"] as const;
@@ -159,51 +165,344 @@ function postBroadcast(name: string, payload: unknown): void {
   }
 }
 
-export function readNotificationSoundsCookie(): boolean {
-  return (
-    typeof document !== "undefined" &&
-    document.cookie
-      .split(";")
-      .some((part) => part.trim() === `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=on`)
-  );
+let muteOverride = false;
+let failedWriteMute = false;
+let failedWriteMuteAt = 0;
+let workerMayBeMuted = false;
+let workerSyncRequested = false;
+let lastStateWorkerId: string | null = null;
+let lastStateSignalSeq = 0;
+let lastExplicitEnableAt = 0;
+let lastLocalMuteAt = 0;
+
+function getLocalStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage ?? null;
+  } catch {
+    return null;
+  }
 }
 
-/** Whether sound alerts are enabled in this browser and allowed on this surface. */
+function readStoredSoundsEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  const storage = getLocalStorage();
+  if (!storage) {
+    muteOverride = true;
+    lastLocalMuteAt = Date.now();
+    return false;
+  }
+  try {
+    return storage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY) === "on";
+  } catch {
+    muteOverride = true;
+    lastLocalMuteAt = Date.now();
+    return false;
+  }
+}
+
+export function readNotificationSoundsPreference(): boolean {
+  if (muteOverride) return false;
+  return readStoredSoundsEnabled();
+}
+
+/** Whether sound alerts are enabled in this origin and allowed on this surface. */
 export function notificationSoundsActive(): boolean {
-  return !telegramLaunch() && readNotificationSoundsCookie();
+  return !telegramLaunch() && readNotificationSoundsPreference();
 }
 
 const stateListeners = new Set<() => void>();
-let muteChannel: BroadcastChannel | null = null;
-let muteChannelHandler: ((event: MessageEvent) => void) | null = null;
+let interruptionCleanup: (() => void) | null = null;
+let attentionSignalSeq = 0;
 
-function ensureMuteBroadcastListener(): void {
-  if (muteChannel) return;
-  const channel = openBroadcastChannel(CODDY_UI_NOTIFY_SOUNDS_COOKIE);
-  if (!channel) return;
-  const onMessage = (event: MessageEvent) => {
-    if (event.data === "off" || !notificationSoundsActive()) {
-      stopNotificationSound();
-    }
-    for (const listener of [...stateListeners]) listener();
-  };
-  channel.addEventListener("message", onMessage);
-  muteChannel = channel;
-  muteChannelHandler = onMessage;
+function notifyStateListeners(): void {
+  for (const listener of [...stateListeners]) listener();
 }
 
-function closeMuteBroadcastListener(): void {
-  if (!muteChannel) return;
-  try {
-    if (muteChannelHandler) {
-      muteChannel.removeEventListener("message", muteChannelHandler);
-    }
-    muteChannel.close();
-  } catch {
-    /* ignore */
+function serviceWorkerController(): ServiceWorker | null {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    return null;
   }
-  muteChannel = null;
-  muteChannelHandler = null;
+  try {
+    const controller = navigator.serviceWorker?.controller ?? null;
+    if (controller && typeof controller.postMessage === "function") {
+      return controller;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function postWorkerSoundInterrupt(
+  action: OutgoingSoundInterruptAction,
+  extra?: Record<string, unknown>,
+  worker?: SoundInterruptWorker | null,
+): boolean {
+  const controller = worker ?? serviceWorkerController();
+  if (!controller || typeof controller.postMessage !== "function") {
+    return false;
+  }
+  try {
+    controller.postMessage(
+      extra
+        ? { type: SW_SOUND_INTERRUPT, action, ...extra }
+        : { type: SW_SOUND_INTERRUPT, action },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Synchronizes failed-write mute state with the active service worker after a
+ * client installs its message listener or acquires a new controller. Never
+ * reads localStorage and never propagates a read-denied local latch.
+ */
+export function syncNotificationSoundsWithWorker(
+  worker?: SoundInterruptWorker | null,
+): boolean {
+  const target = worker ?? serviceWorkerController();
+  if (!target || typeof target.postMessage !== "function") {
+    return false;
+  }
+  workerSyncRequested = true;
+  if (failedWriteMute) {
+    return postWorkerSoundInterrupt(
+      "mute",
+      { at: failedWriteMuteAt || Date.now() },
+      target,
+    );
+  }
+  return postWorkerSoundInterrupt("sync", undefined, target);
+}
+
+function isSoundInterruptAction(value: unknown): value is SoundInterruptAction {
+  return (
+    value === "attention" ||
+    value === "mute" ||
+    value === "enable" ||
+    value === "query"
+  );
+}
+
+function retireSharedMute(enableAt?: number): boolean {
+  if (typeof enableAt === "number" && enableAt < failedWriteMuteAt) {
+    return false;
+  }
+  workerMayBeMuted = false;
+  failedWriteMute = false;
+  failedWriteMuteAt = 0;
+  if (typeof enableAt === "number") {
+    lastExplicitEnableAt = Math.max(lastExplicitEnableAt, enableAt);
+  }
+  return true;
+}
+
+/**
+ * Handles bounded cross-tab sound interruption, failed-off/re-opt signals and
+ * worker restart rehydration inquiries. Never rebroadcasts state signals, never
+ * activates audio and never opts in an origin whose localStorage does not hold
+ * "on".
+ */
+export function handleNotificationSoundInterrupt(
+  data: unknown,
+  worker?: SoundInterruptWorker | null,
+): boolean {
+  if (!data || typeof data !== "object") {
+    return false;
+  }
+  const msg = data as {
+    type?: unknown;
+    action?: unknown;
+    seq?: unknown;
+    at?: unknown;
+    workerId?: unknown;
+  };
+  if (msg.type !== SW_SOUND_INTERRUPT || !isSoundInterruptAction(msg.action)) {
+    return false;
+  }
+  if (msg.action === "attention") {
+    cancelNotificationEventSounds();
+    return true;
+  }
+  if (msg.action === "query") {
+    if (
+      typeof msg.seq !== "number" ||
+      !Number.isSafeInteger(msg.seq) ||
+      msg.seq < 0 ||
+      typeof msg.workerId !== "string" ||
+      msg.workerId.length === 0
+    ) {
+      return false;
+    }
+    if (!failedWriteMute) {
+      return true;
+    }
+    postWorkerSoundInterrupt(
+      "mute",
+      {
+        at: failedWriteMuteAt || Date.now(),
+        replyToSeq: msg.seq,
+        workerId: msg.workerId,
+      },
+      worker,
+    );
+    return true;
+  }
+  if (msg.at !== undefined) {
+    if (typeof msg.at !== "number" || !Number.isFinite(msg.at)) {
+      return false;
+    }
+  }
+  let nextWorkerId: string | null = null;
+  if (msg.seq !== undefined) {
+    if (
+      typeof msg.seq !== "number" ||
+      !Number.isSafeInteger(msg.seq) ||
+      msg.seq <= 0
+    ) {
+      return false;
+    }
+    if (
+      msg.workerId !== undefined &&
+      (typeof msg.workerId !== "string" || msg.workerId.length === 0)
+    ) {
+      return false;
+    }
+    nextWorkerId = typeof msg.workerId === "string" ? msg.workerId : null;
+    if (nextWorkerId === lastStateWorkerId && msg.seq <= lastStateSignalSeq) {
+      return false;
+    }
+  }
+  const msgAt = typeof msg.at === "number" ? msg.at : undefined;
+  if (msg.action === "mute") {
+    if (msgAt !== undefined && msgAt < lastExplicitEnableAt) {
+      return false;
+    }
+    if (msg.seq !== undefined) {
+      lastStateWorkerId = nextWorkerId;
+      lastStateSignalSeq = msg.seq;
+    }
+    const muteAt = msgAt !== undefined && msgAt > 0 ? msgAt : Date.now();
+    muteOverride = true;
+    failedWriteMute = true;
+    failedWriteMuteAt = Math.max(failedWriteMuteAt, muteAt);
+    workerMayBeMuted = true;
+    stopNotificationSound();
+    notifyStateListeners();
+    return true;
+  }
+  if (!retireSharedMute(msgAt)) {
+    return false;
+  }
+  if (msg.seq !== undefined) {
+    lastStateWorkerId = nextWorkerId;
+    lastStateSignalSeq = msg.seq;
+  }
+  if (msgAt !== undefined && msgAt < lastLocalMuteAt) {
+    return false;
+  }
+  const wasMuted = muteOverride;
+  if (!readStoredSoundsEnabled()) {
+    if (!wasMuted && muteOverride) {
+      stopNotificationSound();
+      notifyStateListeners();
+    }
+    return false;
+  }
+  if (muteOverride) {
+    muteOverride = false;
+    notifyStateListeners();
+  }
+  return true;
+}
+
+function signalCrossTabAttention(): void {
+  if (postWorkerSoundInterrupt("attention")) {
+    return;
+  }
+  if (!notificationSoundsActive()) {
+    return;
+  }
+  const storage = getLocalStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(
+      CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
+      `${Date.now()}:${++attentionSignalSeq}`,
+    );
+  } catch {
+    return;
+  }
+  try {
+    storage.removeItem(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY);
+  } catch {
+    /* ignore cleanup failure */
+  }
+}
+
+function ensureSoundInterruptionListeners(): void {
+  if (interruptionCleanup || typeof window === "undefined") return;
+  const onAttention = () => {
+    if (!pageHasAttention()) return;
+    cancelNotificationEventSounds();
+    signalCrossTabAttention();
+  };
+  const onStorage = (event: StorageEvent) => {
+    const storage = getLocalStorage();
+    if (event.storageArea && storage && event.storageArea !== storage) {
+      return;
+    }
+    if (event.key === CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY) {
+      if (event.newValue !== null) {
+        cancelNotificationEventSounds();
+      }
+      return;
+    }
+    if (
+      event.key === null ||
+      event.key === CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY
+    ) {
+      if (
+        event.key === CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY &&
+        event.newValue === "on"
+      ) {
+        if (retireSharedMute(Date.now()) && readStoredSoundsEnabled()) {
+          muteOverride = false;
+        }
+      } else if (event.key === null || event.newValue !== "on") {
+        failedWriteMute = false;
+        failedWriteMuteAt = 0;
+      }
+      if (
+        event.key === null ||
+        event.newValue !== "on" ||
+        !notificationSoundsActive()
+      ) {
+        stopNotificationSound();
+      }
+      notifyStateListeners();
+    }
+  };
+  window.addEventListener("focus", onAttention);
+  window.addEventListener("storage", onStorage);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onAttention);
+  }
+  interruptionCleanup = () => {
+    window.removeEventListener("focus", onAttention);
+    window.removeEventListener("storage", onStorage);
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onAttention);
+    }
+    interruptionCleanup = null;
+  };
+}
+
+function closeSoundInterruptionListeners(): void {
+  interruptionCleanup?.();
 }
 
 export function subscribeNotificationSoundsState(
@@ -219,36 +518,91 @@ export function subscribeNotificationSoundsState(
     onChange();
   };
   stateListeners.add(onChange);
-  ensureMuteBroadcastListener();
+  ensureSoundInterruptionListeners();
   window.addEventListener("focus", notify);
-  window.addEventListener(CODDY_UI_NOTIFY_SOUNDS_COOKIE, notify);
+  window.addEventListener(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, notify);
   return () => {
     stateListeners.delete(onChange);
     window.removeEventListener("focus", notify);
-    window.removeEventListener(CODDY_UI_NOTIFY_SOUNDS_COOKIE, notify);
+    window.removeEventListener(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, notify);
     if (stateListeners.size === 0 && !activationCleanup) {
-      closeMuteBroadcastListener();
+      closeSoundInterruptionListeners();
     }
   };
 }
 
 export function setNotificationSounds(on: boolean): void {
-  if (typeof document !== "undefined") {
-    const secure =
-      typeof window !== "undefined" && window.location.protocol === "https:"
-        ? "; Secure"
-        : "";
-    document.cookie = `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=${on ? "on" : ""}; Path=/; Max-Age=${on ? MAX_AGE_SECONDS : 0}; SameSite=Lax${secure}`;
-  }
-  if (!on) {
-    stopNotificationSound();
+  const storage = getLocalStorage();
+  if (on) {
+    const wasMutedByOverride = muteOverride;
+    const hadWorkerMute = failedWriteMute || workerMayBeMuted;
+    let wasStoredOn = false;
+    let persistedOn = false;
+    if (storage) {
+      try {
+        wasStoredOn =
+          storage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY) === "on";
+        storage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+        persistedOn =
+          storage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY) === "on";
+      } catch {
+        persistedOn = false;
+      }
+    }
+    if (persistedOn) {
+      muteOverride = false;
+      failedWriteMute = false;
+      failedWriteMuteAt = 0;
+      workerMayBeMuted = false;
+      lastExplicitEnableAt = Date.now();
+      if (
+        wasMutedByOverride ||
+        hadWorkerMute ||
+        (wasStoredOn && workerSyncRequested)
+      ) {
+        postWorkerSoundInterrupt("enable");
+      }
+      primeNotificationAudio();
+    } else {
+      muteOverride = true;
+      lastLocalMuteAt = Date.now();
+      stopNotificationSound();
+    }
   } else {
-    primeNotificationAudio();
+    let persistedOff = false;
+    if (storage) {
+      try {
+        storage.removeItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
+        persistedOff =
+          storage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY) !== "on";
+      } catch {
+        try {
+          storage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "off");
+          persistedOff =
+            storage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY) !== "on";
+        } catch {
+          persistedOff = false;
+        }
+      }
+    }
+    if (persistedOff) {
+      muteOverride = false;
+      failedWriteMute = false;
+      failedWriteMuteAt = 0;
+    } else {
+      const now = Date.now();
+      muteOverride = true;
+      failedWriteMute = true;
+      failedWriteMuteAt = now;
+      workerMayBeMuted = true;
+      lastLocalMuteAt = now;
+      postWorkerSoundInterrupt("mute", { at: now });
+    }
+    stopNotificationSound();
   }
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(CODDY_UI_NOTIFY_SOUNDS_COOKIE));
+    window.dispatchEvent(new Event(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY));
   }
-  postBroadcast(CODDY_UI_NOTIFY_SOUNDS_COOKIE, on ? "on" : "off");
 }
 
 // ── Custom sound metadata (Settings UI) & IndexedDB persistence ─────────────
@@ -447,13 +801,12 @@ export async function resetCustomSound(
 // ── Web Audio engine & shared playback path ─────────────────────────────────
 
 let audioContext: AudioContext | null = null;
-let stopGeneration = 0;
+let eventGeneration = 0;
 let previewGeneration = 0;
 const activeEventStoppers = new Set<() => void>();
 const activePreviewStoppers = new Set<() => void>();
 let gestureCleanup: (() => void) | null = null;
 let activationCleanup: (() => void) | null = null;
-let priming = false;
 
 function audioContextCtor(): (new () => AudioContext) | null {
   if (typeof globalThis === "undefined") return null;
@@ -548,9 +901,23 @@ function stopNodes(stoppers: Set<() => void>): void {
   stoppers.clear();
 }
 
+function cancelNotificationEventSounds(): void {
+  eventGeneration++;
+  stopNodes(activeEventStoppers);
+}
+
+/**
+ * Returns the current monotonic event-audio generation and ensures local and
+ * cross-tab interruption listeners are active before dispatching an event.
+ */
+export function currentNotificationEventGeneration(): number {
+  ensureSoundInterruptionListeners();
+  return eventGeneration;
+}
+
 /** Immediately halts any playing or pending notification sound. */
 export function stopNotificationSound(): void {
-  stopGeneration++;
+  eventGeneration++;
   previewGeneration++;
   stopNodes(activeEventStoppers);
   stopNodes(activePreviewStoppers);
@@ -561,12 +928,41 @@ function detachGestureListeners(): void {
   gestureCleanup = null;
 }
 
+function isActivationGesture(event: Event): boolean {
+  if (!event.isTrusted) {
+    return false;
+  }
+  if (event.type === "pointerdown") {
+    const pointer = event as Partial<PointerEvent>;
+    if (pointer.pointerType === "touch") {
+      return false;
+    }
+    if (typeof pointer.button === "number" && pointer.button !== 0) {
+      return false;
+    }
+  }
+  if (event.type === "keydown") {
+    const keyEvent = event as Partial<KeyboardEvent>;
+    if (
+      keyEvent.repeat ||
+      keyEvent.key === "Escape" ||
+      keyEvent.key === "Shift" ||
+      keyEvent.key === "Control" ||
+      keyEvent.key === "Alt" ||
+      keyEvent.key === "Meta"
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Unlocks Web Audio on a trusted user gesture when notification sounds are on.
  * Never constructs an AudioContext while sounds are disabled or reads storage.
  */
 export function primeNotificationAudio(): void {
-  if (!notificationSoundsActive() || priming) {
+  if (!notificationSoundsActive()) {
     return;
   }
   const ctx = ensureAudioContext();
@@ -577,34 +973,20 @@ export function primeNotificationAudio(): void {
     detachGestureListeners();
     return;
   }
-  priming = true;
-  try {
-    const promise = Promise.resolve(ctx.resume());
-    if (isContextRunning(ctx)) {
+  void ensureRunning(ctx).then((running) => {
+    if (running && ctx === audioContext && isContextRunning(ctx)) {
       detachGestureListeners();
     }
-    void promise.then(
-      () => {
-        priming = false;
-        if (isContextRunning(ctx)) {
-          detachGestureListeners();
-        }
-      },
-      () => {
-        priming = false;
-        detachGestureListeners();
-      },
-    );
-  } catch {
-    priming = false;
+  });
+  if (isContextRunning(ctx)) {
     detachGestureListeners();
   }
 }
 
 /**
  * Attaches passive trusted-interaction listeners so audio can unlock after a
- * reload when notification sounds are enabled, and keeps cross-tab mute sync
- * active even while Settings is unmounted.
+ * reload when notification sounds are enabled, and keeps local focus and
+ * cross-tab interruption sync active even while Settings is unmounted.
  */
 export function installNotificationAudioActivation(): () => void {
   if (typeof window === "undefined") {
@@ -613,10 +995,10 @@ export function installNotificationAudioActivation(): () => void {
   if (activationCleanup) {
     return activationCleanup;
   }
-  ensureMuteBroadcastListener();
+  ensureSoundInterruptionListeners();
   const onGesture = (event: Event) => {
-    if (!event.isTrusted || !notificationSoundsActive()) return;
-    if (audioContext && audioContext.state === "running") {
+    if (!notificationSoundsActive() || !isActivationGesture(event)) return;
+    if (audioContext && isContextRunning(audioContext)) {
       detachGestureListeners();
       return;
     }
@@ -634,7 +1016,7 @@ export function installNotificationAudioActivation(): () => void {
     detachGestureListeners();
     activationCleanup = null;
     if (stateListeners.size === 0) {
-      closeMuteBroadcastListener();
+      closeSoundInterruptionListeners();
     }
   };
   return activationCleanup;
@@ -721,52 +1103,50 @@ function scheduleCustomBuffer(
 }
 
 function playbackStillAllowed(
-  stopToken: number,
+  eventToken: number,
   previewToken: number,
   source: "event" | "preview",
   ctx: AudioContext,
 ): boolean {
-  if (
-    stopToken !== stopGeneration ||
-    ctx.state !== "running" ||
-    telegramLaunch()
-  ) {
+  if (ctx.state !== "running" || !notificationSoundsActive()) {
     return false;
   }
   if (source === "preview") {
     return previewToken === previewGeneration;
   }
-  return notificationSoundsActive() && !pageHasAttention();
+  return eventToken === eventGeneration && !pageHasAttention();
 }
 
 export type PlayNotificationSoundOptions = {
   source?: "event" | "preview";
+  eventGeneration?: number;
   beforeStart?: () => Promise<boolean>;
 };
 
 /**
  * Shared playback path for both background attention events and settings
  * previews. Reads the kind's clip directly from IndexedDB and rechecks mute,
- * foreground attention, optional cross-tab focus revalidation and superseding
- * preview calls after every async step.
+ * monotonic event cancellation, foreground attention, optional cross-tab focus
+ * revalidation and superseding preview calls after every async step.
  */
 export async function playNotificationSound(
   kind: AttentionKind,
   options: PlayNotificationSoundOptions = {},
 ): Promise<boolean> {
   const source = options.source ?? "event";
-  if (telegramLaunch()) {
+  if (!notificationSoundsActive()) {
     return false;
   }
+  ensureSoundInterruptionListeners();
+  const eventToken =
+    source === "event" ? (options.eventGeneration ?? eventGeneration) : 0;
   if (
     source === "event" &&
-    (!notificationSoundsActive() || pageHasAttention())
+    (eventToken !== eventGeneration || pageHasAttention())
   ) {
     return false;
   }
 
-  ensureMuteBroadcastListener();
-  const stopToken = stopGeneration;
   const previewToken = source === "preview" ? ++previewGeneration : 0;
   if (source === "preview") {
     stopNodes(activePreviewStoppers);
@@ -777,7 +1157,10 @@ export async function playNotificationSound(
     return false;
   }
   const running = await ensureRunning(ctx);
-  if (!running || !playbackStillAllowed(stopToken, previewToken, source, ctx)) {
+  if (
+    !running ||
+    !playbackStillAllowed(eventToken, previewToken, source, ctx)
+  ) {
     return false;
   }
 
@@ -787,7 +1170,7 @@ export async function playNotificationSound(
   } catch {
     custom = null;
   }
-  if (!playbackStillAllowed(stopToken, previewToken, source, ctx)) {
+  if (!playbackStillAllowed(eventToken, previewToken, source, ctx)) {
     return false;
   }
 
@@ -798,7 +1181,7 @@ export async function playNotificationSound(
     } catch {
       customBuffer = null;
     }
-    if (!playbackStillAllowed(stopToken, previewToken, source, ctx)) {
+    if (!playbackStillAllowed(eventToken, previewToken, source, ctx)) {
       return false;
     }
   }
@@ -812,7 +1195,7 @@ export async function playNotificationSound(
     }
     if (
       !allowed ||
-      !playbackStillAllowed(stopToken, previewToken, source, ctx)
+      !playbackStillAllowed(eventToken, previewToken, source, ctx)
     ) {
       return false;
     }
@@ -836,13 +1219,12 @@ export function previewNotificationSound(
   return playNotificationSound(kind, { source: "preview" });
 }
 
-/** Clears cached audio state, listeners and cookie between unit tests. */
+/** Clears cached audio state, listeners and stored preference between unit tests. */
 export function resetNotificationSoundsForTests(): void {
   stopNotificationSound();
   activationCleanup?.();
   detachGestureListeners();
-  closeMuteBroadcastListener();
-  priming = false;
+  closeSoundInterruptionListeners();
   if (audioContext) {
     try {
       void audioContext.close?.();
@@ -855,8 +1237,24 @@ export function resetNotificationSoundsForTests(): void {
   writeSeq = 0;
   loadSeq = 0;
   snapshot = {};
-  if (typeof document !== "undefined") {
-    document.cookie = `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=; Path=/; Max-Age=0`;
+  attentionSignalSeq = 0;
+  muteOverride = false;
+  failedWriteMute = false;
+  failedWriteMuteAt = 0;
+  workerMayBeMuted = false;
+  workerSyncRequested = false;
+  lastStateWorkerId = null;
+  lastStateSignalSeq = 0;
+  lastExplicitEnableAt = 0;
+  lastLocalMuteAt = 0;
+  const storage = getLocalStorage();
+  if (storage) {
+    try {
+      storage.removeItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
+      storage.removeItem(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY);
+    } catch {
+      /* ignore */
+    }
   }
   for (const listener of [...storeListeners]) listener();
 }

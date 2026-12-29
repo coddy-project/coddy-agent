@@ -41,3 +41,4 @@ Feature: The web UI installs as an app and notifies from the background
 
   Scenario: Background sound plays once per event across tabs
     Then the service worker authorizes sound once per tag for combined notices and sets silent on the visual notice
+    And distinct background events of the same kind each play their sound while same-tag repeats across tabs stay deduplicated

@@ -26,6 +26,7 @@ import {
   type AttentionKind,
 } from "./attentionState";
 import {
+  currentNotificationEventGeneration,
   notificationSoundsActive,
   playNotificationSound,
 } from "./notificationSounds";
@@ -214,6 +215,20 @@ export function noticeTag(notice: AttentionNotice, env: string): string {
   return `coddy:${env}:${notice.sessionId}:${notice.kind}:${notice.key}`;
 }
 
+/**
+ * noticeSoundKey names one audible occurrence in one environment. Terminal
+ * turn outcomes (turn_finished and turn_failed) for the same environment,
+ * session and timestamp share one audio claim while keeping their visible OS
+ * tags distinct.
+ */
+export function noticeSoundKey(notice: AttentionNotice, env: string): string {
+  const kind =
+    notice.kind === "turn_finished" || notice.kind === "turn_failed"
+      ? "turn_ended"
+      : notice.kind;
+  return `coddy:${env}:${notice.sessionId}:${kind}:${notice.key}`;
+}
+
 function showBrowserNotification(
   title: string,
   options: NotificationOptions,
@@ -243,6 +258,8 @@ export function notifyAttention(notice: AttentionNotice): boolean {
   }
   const env = envStorageSuffix();
   const tag = noticeTag(notice, env);
+  const soundKey = sound ? noticeSoundKey(notice, env) : "";
+  const eventGeneration = sound ? currentNotificationEventGeneration() : 0;
   const lang =
     typeof document !== "undefined" ? document.documentElement.lang : "";
   const worker = activeServiceWorker();
@@ -257,7 +274,9 @@ export function notifyAttention(notice: AttentionNotice): boolean {
         env,
         url: sessionAddress(notice.sessionId),
         lang,
-        ...(sound ? { kind: notice.kind, sound: true } : {}),
+        ...(sound
+          ? { kind: notice.kind, sound: true, soundKey, eventGeneration }
+          : {}),
       });
       dispatchAttention();
       return true;
@@ -266,7 +285,9 @@ export function notifyAttention(notice: AttentionNotice): boolean {
       type: SW_NOTIFY_SOUND,
       kind: notice.kind,
       tag,
+      soundKey,
       env,
+      eventGeneration,
     });
     return true;
   }
@@ -297,9 +318,10 @@ export function notifyAttention(notice: AttentionNotice): boolean {
   }
   if (sound) {
     try {
-      void playNotificationSound(notice.kind, { source: "event" }).catch(
-        () => {},
-      );
+      void playNotificationSound(notice.kind, {
+        source: "event",
+        eventGeneration,
+      }).catch(() => {});
     } catch {
       /* never let audio failure affect visual delivery */
     }
@@ -332,9 +354,13 @@ export function emitOpen(sessionId: string, env: string): void {
 export type FocusCheckWorker = Pick<ServiceWorker, "postMessage">;
 
 export type EmitPlaySoundOptions = {
-  checkFocus?: boolean;
+  eventGeneration?: unknown;
   worker?: FocusCheckWorker | null;
 };
+
+function isValidEventGeneration(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
 
 function confirmBackgroundWithWorker(
   worker: FocusCheckWorker | null,
@@ -390,18 +416,23 @@ export function emitPlaySound(
   env: string,
   options: EmitPlaySoundOptions = {},
 ): Promise<boolean> {
-  if (!isAttentionKind(kind) || env !== envStorageSuffix()) {
+  if (
+    !isAttentionKind(kind) ||
+    env !== envStorageSuffix() ||
+    !isValidEventGeneration(options.eventGeneration)
+  ) {
     return Promise.resolve(false);
   }
   const targetWorker =
     options.worker === undefined ? activeServiceWorker() : options.worker;
-  const beforeStart = options.checkFocus
-    ? () => confirmBackgroundWithWorker(targetWorker)
-    : undefined;
+  if (!targetWorker) {
+    return Promise.resolve(false);
+  }
   try {
     return playNotificationSound(kind, {
       source: "event",
-      ...(beforeStart ? { beforeStart } : {}),
+      eventGeneration: options.eventGeneration,
+      beforeStart: () => confirmBackgroundWithWorker(targetWorker),
     }).catch(() => false);
   } catch {
     return Promise.resolve(false);

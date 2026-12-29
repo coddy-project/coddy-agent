@@ -12,8 +12,7 @@ import { AppearanceThemePicker } from "../theme/AppearanceModal";
 import { CODDY_UI_NOTIFY_COOKIE, readNotifyCookie } from "./notifications";
 import { CODDY_UI_TAB_BLINK_COOKIE, readTabBlinkCookie } from "./tabBlink";
 import {
-  CODDY_UI_NOTIFY_SOUNDS_COOKIE,
-  readNotificationSoundsCookie,
+  readNotificationSoundsPreference,
   resetNotificationSoundsForTests,
 } from "./notificationSounds";
 import {
@@ -35,7 +34,6 @@ beforeEach(() => {
   resetNotificationSoundsForTests();
   document.cookie = `${CODDY_UI_NOTIFY_COOKIE}=; Path=/; Max-Age=0`;
   document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
-  document.cookie = `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=; Path=/; Max-Age=0`;
   Fake = installFakeNotification("default");
 });
 
@@ -46,7 +44,6 @@ afterEach(() => {
   vi.mocked(telegramLaunch).mockReturnValue(null);
   document.cookie = `${CODDY_UI_NOTIFY_COOKIE}=; Path=/; Max-Age=0`;
   document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
-  document.cookie = `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=; Path=/; Max-Age=0`;
   initLocale("en");
 });
 
@@ -197,7 +194,8 @@ describe("Settings → Appearance → Notifications", () => {
     expect(screen.queryByTestId("appearance-sound-list")).toBeNull();
     const sound = screen.getByRole("switch", { name: "Notification sounds" });
     fireEvent.click(sound);
-    expect(readNotificationSoundsCookie()).toBe(true);
+    expect(readNotificationSoundsPreference()).toBe(true);
+    expect(document.cookie).not.toContain("coddy_ui_notify_sounds");
 
     const expectedLabels = [
       "Turn finished",

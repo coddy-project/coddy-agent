@@ -234,9 +234,14 @@ describe("the service worker", () => {
       checkFocus: true,
     });
 
-    // A second tab with visual notifications enabled still gets the visual notice.
+    // A second tab with visual notifications enabled still gets the visual notice,
+    // silenced because audio was already handled for that tag.
     await notify({ tag }, "tab-2");
     expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification).toHaveBeenCalledWith(
+      "Fix the build",
+      expect.objectContaining({ tag, silent: true }),
+    );
     expect(windows[1]!.postMessage).not.toHaveBeenCalled();
   });
 
@@ -362,6 +367,426 @@ describe("the service worker", () => {
     await dispatch("message", {
       data: { type: "coddy-check-focus" },
       ports: [],
+    });
+  });
+
+  test("claims one sound for turn_failed and turn_finished at the same timestamp in either order while keeping distinct events independent", async () => {
+    // Order 1: turn_failed first, then turn_finished (raw wire without soundKey, colon session id).
+    const remoteEnv = "remote:https://coddy.example:8443";
+    const colonSid = "org:team:sess:1";
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_failed",
+        tag: `coddy:${remoteEnv}:${colonSid}:turn_failed:2026-10-10T10:00:00Z`,
+        env: remoteEnv,
+        eventGeneration: 4,
+      },
+      source: { id: "tab-1" },
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: `coddy:${remoteEnv}:${colonSid}:turn_finished:2026-10-10T10:00:00Z`,
+        env: remoteEnv,
+        eventGeneration: 5,
+      },
+      source: { id: "tab-2" },
+    });
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
+    expect(windows[0]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-play-sound",
+      kind: "turn_failed",
+      env: remoteEnv,
+      checkFocus: true,
+      eventGeneration: 4,
+    });
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+
+    // Order 2: turn_finished first (with explicit soundKey), then turn_failed for another timestamp.
+    const sharedKey = `coddy:${remoteEnv}:${colonSid}:turn_ended:2026-10-10T10:01:00Z`;
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: `coddy:${remoteEnv}:${colonSid}:turn_finished:2026-10-10T10:01:00Z`,
+        soundKey: sharedKey,
+        env: remoteEnv,
+        eventGeneration: 6,
+      },
+      source: { id: "tab-2" },
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_failed",
+        tag: `coddy:${remoteEnv}:${colonSid}:turn_failed:2026-10-10T10:01:00Z`,
+        soundKey: sharedKey,
+        env: remoteEnv,
+        eventGeneration: 7,
+      },
+      source: { id: "tab-1" },
+    });
+    expect(windows[1]!.postMessage).toHaveBeenCalledTimes(1);
+    expect(windows[1]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-play-sound",
+      kind: "turn_finished",
+      env: remoteEnv,
+      checkFocus: true,
+      eventGeneration: 6,
+    });
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
+
+    // Distinct chat, distinct env, distinct timestamp, and non-turn events stay independent.
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: `coddy:${remoteEnv}:sess_b:turn_finished:2026-10-10T10:00:00Z`,
+        env: remoteEnv,
+      },
+      source: { id: "tab-1" },
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: `coddy:local:${colonSid}:turn_finished:2026-10-10T10:00:00Z`,
+        env: "local",
+      },
+      source: { id: "tab-1" },
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "permission",
+        tag: `coddy:${remoteEnv}:${colonSid}:permission:2026-10-10T10:00:00Z`,
+        env: remoteEnv,
+      },
+      source: { id: "tab-1" },
+    });
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(4);
+  });
+
+  test("silences legacy visual-only notices when audio already handled that turn end and preserves silent fallback", async () => {
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_failed",
+        tag: "coddy:local:sess_a:turn_failed:t9",
+        soundKey: "coddy:local:sess_a:turn_ended:t9",
+        env: "local",
+        eventGeneration: 1,
+      },
+      source: { id: "tab-1" },
+    });
+
+    // Legacy visual-only tab sends turn_finished for the same turn end: silenced, no extra audio.
+    const firstAttemptSilent: unknown[] = [];
+    showNotification.mockImplementationOnce(
+      (_title: string, opts: { silent?: boolean }) => {
+        firstAttemptSilent.push(opts.silent);
+        return Promise.reject(new TypeError("silent unsupported"));
+      },
+    );
+    await notify(
+      {
+        tag: "coddy:local:sess_a:turn_finished:t9",
+        sessionId: "sess_a",
+      },
+      "tab-2",
+    );
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(firstAttemptSilent).toEqual([true]);
+    expect(showNotification.mock.calls[1]![1]).not.toHaveProperty("silent");
+
+    // Legacy visual-only notice with no prior audio stays unsilenced.
+    await notify(
+      {
+        tag: "coddy:local:sess_a:turn_finished:t10",
+        sessionId: "sess_a",
+      },
+      "tab-2",
+    );
+    expect(showNotification).toHaveBeenCalledTimes(3);
+    expect(showNotification.mock.calls[2]![1]).not.toHaveProperty("silent");
+  });
+
+  test("relays validated coddy-sound-interrupt signals to other window clients without arbitrary forwarding", async () => {
+    const tab3 = client("tab-3");
+    windows = [client("tab-1"), client("tab-2"), tab3];
+    boot();
+
+    // Valid attention signal relays only the fixed minimal payload to other tabs, skipping source.
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "attention",
+        extra: "must-not-forward",
+      },
+      source: { id: "tab-2" },
+    });
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+    expect(windows[0]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-sound-interrupt",
+      action: "attention",
+    });
+    expect(tab3.postMessage).toHaveBeenCalledWith({
+      type: "coddy-sound-interrupt",
+      action: "attention",
+    });
+    expect(showNotification).not.toHaveBeenCalled();
+
+    // Failed-off mute and later enable receive strictly increasing worker-assigned seq and strip extras.
+    windows[0]!.postMessage.mockImplementationOnce(() => {
+      throw new Error("tab-1 disconnected");
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "mute",
+        seq: 999,
+        forged: true,
+      },
+      source: { id: "tab-2" },
+    });
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+    const mutePayload = tab3.postMessage.mock.calls.at(-1)![0] as Record<
+      string,
+      unknown
+    >;
+    expect(mutePayload).toEqual({
+      type: "coddy-sound-interrupt",
+      action: "mute",
+      seq: 1,
+      at: expect.any(Number),
+      workerId: expect.any(String),
+    });
+    expect(mutePayload).not.toHaveProperty("forged");
+
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "enable",
+      },
+      source: { id: "tab-2" },
+    });
+    const enablePayload = windows[0]!.postMessage.mock.calls.at(
+      -1,
+    )![0] as Record<string, unknown>;
+    expect(enablePayload).toEqual({
+      type: "coddy-sound-interrupt",
+      action: "enable",
+      seq: 2,
+      at: expect.any(Number),
+      workerId: mutePayload.workerId,
+    });
+
+    // Invalid actions and missing source are ignored completely.
+    const callsBefore =
+      windows[0]!.postMessage.mock.calls.length +
+      windows[1]!.postMessage.mock.calls.length +
+      tab3.postMessage.mock.calls.length;
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "play" },
+      source: { id: "tab-1" },
+    });
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "attention" },
+      source: null,
+    });
+    expect(
+      windows[0]!.postMessage.mock.calls.length +
+        windows[1]!.postMessage.mock.calls.length +
+        tab3.postMessage.mock.calls.length,
+    ).toBe(callsBefore);
+  });
+
+  test("retains failed-write mute for joining tabs and audio dispatch gate, rehydrates on restart, and rejects stale replies", async () => {
+    const tab3 = client("tab-3");
+    windows = [client("tab-1"), client("tab-2"), tab3];
+    boot();
+
+    // 1. tab-1 reports failed-write mute; worker retains mute and blocks audio dispatch
+    // while still delivering visual notifications without claiming the audio tag or setting silent.
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "mute" },
+      source: { id: "tab-1" },
+    });
+    const combinedTag = "coddy:local:sess_a:turn_finished:muted-1";
+    await notify(
+      { tag: combinedTag, kind: "turn_finished", sound: true },
+      "tab-3",
+    );
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "question",
+        tag: "coddy:local:sess_a:question:muted-q",
+        env: "local",
+      },
+      source: { id: "tab-3" },
+    });
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification.mock.calls[0]![1]).not.toHaveProperty("silent");
+    expect(tab3.postMessage).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "coddy-play-sound" }),
+    );
+
+    // 2. Late-joining client requesting sync receives mute directly without broadcasting to peers.
+    const tab4 = client("tab-4");
+    windows.push(tab4);
+    const tab1CallsBeforeSync = windows[0]!.postMessage.mock.calls.length;
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "sync" },
+      source: { id: "tab-4" },
+    });
+    expect(tab4.postMessage).toHaveBeenCalledTimes(1);
+    expect(tab4.postMessage).toHaveBeenCalledWith({
+      type: "coddy-sound-interrupt",
+      action: "mute",
+      seq: 1,
+      at: expect.any(Number),
+      workerId: expect.any(String),
+    });
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(tab1CallsBeforeSync);
+
+    // 3. Explicit enable clears worker mute; previously unclaimed sound tag can now authorize audio.
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "enable" },
+      source: { id: "tab-4" },
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: combinedTag,
+        env: "local",
+      },
+      source: { id: "tab-4" },
+    });
+    expect(tab4.postMessage).toHaveBeenLastCalledWith({
+      type: "coddy-play-sound",
+      kind: "turn_finished",
+      env: "local",
+      checkFocus: true,
+    });
+
+    // 4. Restarted worker performs one bounded inquiry to peers on sync, rehydrates mute once,
+    // ignores duplicate peer replies and forged client queries, and never loops.
+    windows = [client("tab-1"), client("tab-2"), client("tab-3")];
+    boot();
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "query" },
+      source: { id: "tab-1" },
+    });
+    expect(windows[0]!.postMessage).not.toHaveBeenCalled();
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "sync" },
+      source: { id: "tab-3" },
+    });
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
+    expect(windows[1]!.postMessage).toHaveBeenCalledTimes(1);
+    expect(windows[2]!.postMessage).not.toHaveBeenCalled();
+    const query = windows[0]!.postMessage.mock.calls[0]![0] as {
+      type: string;
+      action: string;
+      seq: number;
+      workerId: string;
+    };
+    expect(query).toEqual({
+      type: "coddy-sound-interrupt",
+      action: "query",
+      seq: 0,
+      workerId: expect.any(String),
+    });
+
+    // Second sync before reply does not re-query peers.
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "sync" },
+      source: { id: "tab-3" },
+    });
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
+
+    // First peer reply rehydrates mute and delivers to tab-3; second duplicate reply is ignored.
+    const muteAt = Date.now() - 500;
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "mute",
+        at: muteAt,
+        replyToSeq: query.seq,
+        workerId: query.workerId,
+      },
+      source: { id: "tab-1" },
+    });
+    expect(windows[2]!.postMessage).toHaveBeenCalledTimes(1);
+    expect(windows[2]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-sound-interrupt",
+      action: "mute",
+      seq: 1,
+      at: muteAt,
+      workerId: query.workerId,
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "mute",
+        at: muteAt,
+        replyToSeq: query.seq,
+        workerId: query.workerId,
+      },
+      source: { id: "tab-2" },
+    });
+    expect(windows[2]!.postMessage).toHaveBeenCalledTimes(1);
+
+    // 5. On another restart, an explicit enable arriving before a delayed peer reply blocks re-mute.
+    windows = [client("tab-1"), client("tab-2")];
+    boot();
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "sync" },
+      source: { id: "tab-2" },
+    });
+    const query2 = windows[0]!.postMessage.mock.calls[0]![0] as {
+      seq: number;
+      workerId: string;
+    };
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "enable" },
+      source: { id: "tab-2" },
+    });
+    const tab2CallsBeforeStaleReply = windows[1]!.postMessage.mock.calls.length;
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "mute",
+        at: Date.now(),
+        replyToSeq: query2.seq,
+        workerId: query2.workerId,
+      },
+      source: { id: "tab-1" },
+    });
+    expect(windows[1]!.postMessage).toHaveBeenCalledTimes(
+      tab2CallsBeforeStaleReply,
+    );
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: "coddy:local:sess_a:turn_finished:after-stale-reply",
+        env: "local",
+      },
+      source: { id: "tab-2" },
+    });
+    expect(windows[1]!.postMessage).toHaveBeenLastCalledWith({
+      type: "coddy-play-sound",
+      kind: "turn_finished",
+      env: "local",
+      checkFocus: true,
     });
   });
 });

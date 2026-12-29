@@ -1,19 +1,26 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ATTENTION_KINDS, type AttentionKind } from "./notifications";
 import {
-  CODDY_UI_NOTIFY_SOUNDS_COOKIE,
+  CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
+  CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY,
   DEFAULT_SOUND_CUES,
+  SW_SOUND_INTERRUPT,
   customSoundsSnapshot,
+  handleNotificationSoundInterrupt,
   installNotificationAudioActivation,
   loadCustomSounds,
   notificationSoundsActive,
   playNotificationSound,
   previewNotificationSound,
-  readNotificationSoundsCookie,
+  primeNotificationAudio,
+  readNotificationSoundsPreference,
   replaceCustomSound,
   resetCustomSound,
   resetNotificationSoundsForTests,
   setNotificationSounds,
+  subscribeCustomSounds,
+  subscribeNotificationSoundsState,
+  syncNotificationSoundsWithWorker,
 } from "./notificationSounds";
 import { MAX_SOUND_BYTES } from "./notificationSoundStore";
 import {
@@ -36,6 +43,22 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+function dispatchRemoteStorage(
+  key: string | null,
+  oldValue: string | null,
+  newValue: string | null,
+  storageArea: Storage | null = window.localStorage,
+): void {
+  window.dispatchEvent(
+    new StorageEvent("storage", {
+      key,
+      oldValue,
+      newValue,
+      storageArea,
+    }),
+  );
 }
 
 beforeEach(() => {
@@ -301,9 +324,9 @@ describe("custom notification sound lifecycle", () => {
       makeAudioFile("done.wav", rawBytes),
     );
     expect(saved).toEqual({ ok: true, name: "done.wav" });
-    // Cookie holds only the boolean opt-in, never audio bytes or filename.
-    expect(document.cookie).toContain(`${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=on`);
-    expect(document.cookie).not.toContain("done.wav");
+    // Origin-local storage holds only the boolean opt-in, never audio bytes, filename or a host-wide cookie.
+    expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).toBe("on");
+    expect(document.cookie).not.toContain(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
 
     // Mutate source buffer to verify an independent clone was persisted.
     rawBytes.fill(0);
@@ -320,9 +343,9 @@ describe("custom notification sound lifecycle", () => {
     expect(audio.oscillators.length).toBeGreaterThan(oscBefore);
     expect(audio.bufferSources).toHaveLength(1);
 
-    // Simulate page reload by clearing in-memory state while preserving IndexedDB and cookie.
+    // Simulate page reload by clearing in-memory state while preserving IndexedDB and origin storage.
     resetNotificationSoundsForTests();
-    document.cookie = `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=on; Path=/`;
+    localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
     await loadCustomSounds();
     expect(customSoundsSnapshot().turn_finished?.name).toBe("done.wav");
     expect(customSoundsSnapshot().turn_failed).toBeUndefined();
@@ -340,9 +363,12 @@ describe("custom notification sound lifecycle", () => {
   });
 
   test("a reset in another tab also takes effect in an open chat", async () => {
+    const bc = installFakeBroadcastChannel();
     const backing = new Map<string, unknown>();
     installFakeIndexedDb(backing);
     const audio = installFakeAudio();
+    const onStoreChange = vi.fn();
+    const unsubscribe = subscribeCustomSounds(onStoreChange);
     setNotificationSounds(true);
     await replaceCustomSound(
       "turn_finished",
@@ -351,9 +377,14 @@ describe("custom notification sound lifecycle", () => {
     expect(await playNotificationSound("turn_finished")).toBe(true);
     expect(audio.bufferSources).toHaveLength(1);
     backing.delete("turn_finished");
+    bc.postFromAnotherTab("coddy_ui_notify_sounds_store", null);
+    await vi.waitFor(() =>
+      expect(customSoundsSnapshot().turn_finished).toBeUndefined(),
+    );
     expect(await playNotificationSound("turn_finished")).toBe(true);
     expect(audio.bufferSources).toHaveLength(1);
     expect(audio.oscillators.length).toBeGreaterThan(0);
+    unsubscribe();
   });
 
   test("accepts all five supported extensions when browser decodes them", async () => {
@@ -553,7 +584,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
     });
     const uninstall = installNotificationAudioActivation();
     addSpy.mockRestore();
-    document.cookie = `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=on; Path=/`;
+    localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
 
     const blockedPlay = playNotificationSound("turn_finished");
     await vi.advanceTimersByTimeAsync(200);
@@ -646,22 +677,28 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
     expect(audio.bufferSources[0]!.stopped).toBe(false);
     setNotificationSounds(false);
     expect(audio.bufferSources[0]!.stopped).toBe(true);
-    expect(readNotificationSoundsCookie()).toBe(false);
+    expect(readNotificationSoundsPreference()).toBe(false);
+    expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).toBeNull();
   });
 
   test("muting in another tab stops active and in-flight events while Settings is unmounted", async () => {
-    const bc = installFakeBroadcastChannel();
+    vi.stubGlobal("BroadcastChannel", undefined);
     installFakeIndexedDb();
-    let pendingDecode: ReturnType<typeof deferred<AudioBuffer>> | null = null;
+    const pendingDecodes: Array<ReturnType<typeof deferred<AudioBuffer>>> = [];
+    let holdDecodes = false;
+    const makeBuffer = () =>
+      ({
+        duration: 0.5,
+        length: 3,
+        sampleRate: 44100,
+        numberOfChannels: 1,
+      }) as unknown as AudioBuffer;
     const audio = installFakeAudio({
-      decode: async (buf) => {
-        if (pendingDecode) return await pendingDecode.promise;
-        return {
-          duration: 0.5,
-          length: buf.byteLength,
-          sampleRate: 44100,
-          numberOfChannels: 1,
-        } as unknown as AudioBuffer;
+      decode: async () => {
+        if (!holdDecodes) return makeBuffer();
+        const gate = deferred<AudioBuffer>();
+        pendingDecodes.push(gate);
+        return await gate.promise;
       },
     });
     const uninstall = installNotificationAudioActivation();
@@ -671,50 +708,951 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       makeAudioFile("clip.wav", new Uint8Array([1, 2, 3])),
     );
 
-    // Active playback stops when another tab clears the cookie and broadcasts mute.
+    // Active playback stops when another tab removes the opt-in key, even without BroadcastChannel.
     expect(await playNotificationSound("turn_finished")).toBe(true);
     expect(audio.bufferSources).toHaveLength(1);
     expect(audio.bufferSources[0]!.stopped).toBe(false);
-    document.cookie = `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=; Path=/; Max-Age=0`;
-    bc.postFromAnotherTab(CODDY_UI_NOTIFY_SOUNDS_COOKIE, "off");
+    localStorage.removeItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
+    dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
     expect(audio.bufferSources[0]!.stopped).toBe(true);
 
-    // In-flight decode is also aborted by a cross-tab mute without Settings mounted.
+    // Rapid mute -> reenable in another tab still cancels in-flight audio via oldValue/newValue
+    // even when localStorage already reads "on" again, without swallowing a fresh event afterwards.
     setNotificationSounds(true);
-    pendingDecode = deferred<AudioBuffer>();
+    holdDecodes = true;
     const inflight = playNotificationSound("turn_finished");
-    await vi.waitFor(() => expect(audio.decodedInputs).toHaveLength(3));
-    document.cookie = `${CODDY_UI_NOTIFY_SOUNDS_COOKIE}=; Path=/; Max-Age=0`;
-    bc.postFromAnotherTab(CODDY_UI_NOTIFY_SOUNDS_COOKIE, "off");
-    pendingDecode.resolve({
-      duration: 0.5,
-      length: 3,
-      sampleRate: 44100,
-      numberOfChannels: 1,
-    } as unknown as AudioBuffer);
+    await vi.waitFor(() => expect(pendingDecodes).toHaveLength(1));
+    // Simulate another tab turning off then immediately back on before storage events flush here.
+    localStorage.removeItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
+    localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+    dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+    const freshAfterMute = playNotificationSound("turn_finished");
+    await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
+    dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, null, "on");
+
+    // Unrelated sessionStorage event does not cancel legitimate event audio.
+    dispatchRemoteStorage(
+      CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY,
+      "on",
+      null,
+      window.sessionStorage,
+    );
+
+    pendingDecodes[0]!.resolve(makeBuffer());
+    pendingDecodes[1]!.resolve(makeBuffer());
     expect(await inflight).toBe(false);
-    expect(audio.bufferSources).toHaveLength(1);
+    expect(await freshAfterMute).toBe(true);
+    expect(audio.bufferSources).toHaveLength(2);
     uninstall();
   });
 
-  test("handles unavailable or throwing BroadcastChannel and rejected gesture resume without unhandled errors", async () => {
+  test("a host-wide cookie does not opt another browser origin into sound", () => {
+    document.cookie = "coddy_ui_notify_sounds=on; Path=/";
+    try {
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(notificationSoundsActive()).toBe(false);
+    } finally {
+      document.cookie = "coddy_ui_notify_sounds=; Path=/; Max-Age=0";
+    }
+  });
+
+  test("fails closed without throwing when localStorage is unavailable or throws", async () => {
+    const audio = installFakeAudio();
+    const originalDescriptor = Object.getOwnPropertyDescriptor(
+      window,
+      "localStorage",
+    );
+    try {
+      Object.defineProperty(window, "localStorage", {
+        configurable: true,
+        get() {
+          throw new DOMException("Storage disabled", "SecurityError");
+        },
+      });
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(notificationSoundsActive()).toBe(false);
+      expect(() => setNotificationSounds(true)).not.toThrow();
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(audio.createdContexts).toHaveLength(0);
+      expect(await playNotificationSound("turn_finished")).toBe(false);
+      expect(() => setNotificationSounds(false)).not.toThrow();
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(window, "localStorage", originalDescriptor);
+      }
+    }
+
+    // Throwing setItem/removeItem also fails closed while still allowing mute to stop active audio.
+    setNotificationSounds(true);
+    expect(await playNotificationSound("turn_finished")).toBe(true);
+    expect(audio.oscillators.length).toBeGreaterThan(0);
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      });
+    const removeItemSpy = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(() => {
+        throw new DOMException("Restricted", "SecurityError");
+      });
+    try {
+      expect(() => setNotificationSounds(false)).not.toThrow();
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(await playNotificationSound("turn_finished")).toBe(false);
+      expect(() => setNotificationSounds(true)).not.toThrow();
+      expect(notificationSoundsActive()).toBe(false);
+    } finally {
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+    }
+  });
+
+  test("retains mute override across storage read/remove/write failures until a valid explicit enable succeeds", async () => {
+    const audio = installFakeAudio({ initialState: "suspended" });
+    const snapshots: boolean[] = [];
+    const unsubState = subscribeNotificationSoundsState(() => {
+      snapshots.push(readNotificationSoundsPreference());
+    });
+    const uninstallActivation = installNotificationAudioActivation();
+
+    // 1. Browser persisted "on"; both removeItem and setItem throw while getItem still reads "on".
+    setNotificationSounds(true);
+    expect(readNotificationSoundsPreference()).toBe(true);
+    expect(await playNotificationSound("turn_finished")).toBe(true);
+    const activeEventOsc = audio.oscillators[0]!;
+    expect(await previewNotificationSound("question")).toBe(true);
+    const activePreviewOsc = audio.oscillators.at(-1)!;
+    expect(activeEventOsc.stopCalls).toBe(1);
+    expect(activePreviewOsc.stopCalls).toBe(1);
+
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      });
+    const removeItemSpy = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(() => {
+        throw new DOMException("Restricted", "SecurityError");
+      });
+    try {
+      expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).toBe(
+        "on",
+      );
+      snapshots.length = 0;
+      setNotificationSounds(false);
+
+      // Effective mute override takes priority in snapshots, guards, events, previews and gestures.
+      expect(activeEventOsc.stopCalls).toBe(2);
+      expect(activePreviewOsc.stopCalls).toBe(2);
+      expect(snapshots).toEqual([false]);
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(notificationSoundsActive()).toBe(false);
+      expect(await playNotificationSound("turn_finished")).toBe(false);
+      expect(await previewNotificationSound("question")).toBe(false);
+
+      const resumeBeforeMutedPrime =
+        audio.createdContexts[0]!.resume.mock.calls.length;
+      audio.createdContexts[0]!.state = "suspended";
+      primeNotificationAudio();
+      expect(audio.createdContexts[0]!.resume.mock.calls.length).toBe(
+        resumeBeforeMutedPrime,
+      );
+
+      // Rejected enable while writes still throw keeps the mute override closed.
+      setNotificationSounds(true);
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(notificationSoundsActive()).toBe(false);
+      expect(await playNotificationSound("turn_finished")).toBe(false);
+      expect(await previewNotificationSound("question")).toBe(false);
+      expect(audio.createdContexts[0]!.resume.mock.calls.length).toBe(
+        resumeBeforeMutedPrime,
+      );
+    } finally {
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+    }
+
+    // Even after writes are restored, a stale storage read ("on") does NOT clear muteOverride.
+    expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).toBe("on");
+    expect(readNotificationSoundsPreference()).toBe(false);
+    expect(await playNotificationSound("turn_finished")).toBe(false);
+
+    // Explicit enable succeeds after writes are restored and allows the actual next event & preview.
+    snapshots.length = 0;
+    setNotificationSounds(true);
+    expect(snapshots).toEqual([true]);
+    expect(readNotificationSoundsPreference()).toBe(true);
+    expect(notificationSoundsActive()).toBe(true);
+    expect(await playNotificationSound("turn_finished")).toBe(true);
+    expect(await previewNotificationSound("question")).toBe(true);
+
+    // 2. A transient getItem failure also latches fail-closed until explicit enable.
+    const getItemSpy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new DOMException("Read denied", "SecurityError");
+      });
+    try {
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(notificationSoundsActive()).toBe(false);
+      expect(await playNotificationSound("turn_finished")).toBe(false);
+    } finally {
+      getItemSpy.mockRestore();
+    }
+    expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).toBe("on");
+    expect(readNotificationSoundsPreference()).toBe(false);
+    setNotificationSounds(true);
+    expect(readNotificationSoundsPreference()).toBe(true);
+
+    // 3. When only removeItem throws but setItem works, off persists an unambiguous "off" value.
+    const removeOnlySpy = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(() => {
+        throw new DOMException("Remove denied", "SecurityError");
+      });
+    try {
+      setNotificationSounds(false);
+      expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).toBe(
+        "off",
+      );
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(await playNotificationSound("turn_finished")).toBe(false);
+      // Even without in-memory override, "off" keeps a fresh session/reload disabled.
+      expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).not.toBe(
+        "on",
+      );
+      // Explicit re-enable works normally afterwards.
+      setNotificationSounds(true);
+      expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).toBe(
+        "on",
+      );
+      expect(readNotificationSoundsPreference()).toBe(true);
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+    } finally {
+      removeOnlySpy.mockRestore();
+    }
+
+    // 4. Test reset clears latched mute override cleanly.
+    const setSpy2 = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      });
+    const removeSpy2 = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(() => {
+        throw new DOMException("Restricted", "SecurityError");
+      });
+    try {
+      setNotificationSounds(false);
+      expect(readNotificationSoundsPreference()).toBe(false);
+    } finally {
+      setSpy2.mockRestore();
+      removeSpy2.mockRestore();
+    }
+    unsubState();
+    uninstallActivation();
+    resetNotificationSoundsForTests();
+    localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+    expect(readNotificationSoundsPreference()).toBe(true);
+  });
+
+  test("bounded worker sound interrupt handler rejects invalid payloads, stale mutes, disabled-origin enables and never rebroadcasts", async () => {
+    const audio = installFakeAudio();
+    const postMessage = vi.fn();
+    const originalSw = navigator.serviceWorker;
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { controller: { postMessage } },
+    });
+    try {
+      // Invalid messages are rejected with no side effects.
+      expect(handleNotificationSoundInterrupt(null)).toBe(false);
+      expect(handleNotificationSoundInterrupt({ type: "other" })).toBe(false);
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "play",
+        }),
+      ).toBe(false);
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          seq: -1,
+        }),
+      ).toBe(false);
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          at: Number.NaN,
+        }),
+      ).toBe(false);
+
+      // A peer "enable" cannot opt in a disabled origin or construct AudioContext.
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "enable",
+          seq: 1,
+          workerId: "w1",
+        }),
+      ).toBe(false);
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(audio.createdContexts).toHaveLength(0);
+
+      // Enable origin, then receive peer mute -> newer enable -> stale mute (older seq & older at).
+      setNotificationSounds(true);
+      const now = Date.now();
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          seq: 2,
+          at: now,
+          workerId: "w1",
+        }),
+      ).toBe(true);
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "enable",
+          seq: 3,
+          at: now,
+          workerId: "w1",
+        }),
+      ).toBe(true);
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      // Replayed/stale mute with older seq cannot override newer enable.
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          seq: 2,
+          at: now,
+          workerId: "w1",
+        }),
+      ).toBe(false);
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      // Older mute timestamp cannot override a newer local explicit enable even from a new worker.
+      setNotificationSounds(true);
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          seq: 1,
+          at: Date.now() - 1000,
+          workerId: "w2",
+        }),
+      ).toBe(false);
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      // Handling peer signals never rebroadcasts back to the worker.
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "attention",
+        }),
+      ).toBe(true);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      // Invalid query payloads are rejected; valid query does not reply without failed-write mute.
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "query",
+          seq: -1,
+          workerId: "w3",
+        }),
+      ).toBe(false);
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "query",
+          seq: 0,
+          workerId: "w3",
+        }),
+      ).toBe(true);
+      expect(postMessage).not.toHaveBeenCalled();
+
+      // Read-denied local latch never replies to a worker query and only requests sync.
+      const getItemSpy = vi
+        .spyOn(Storage.prototype, "getItem")
+        .mockImplementation(() => {
+          throw new DOMException("Denied", "SecurityError");
+        });
+      try {
+        expect(readNotificationSoundsPreference()).toBe(false);
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "query",
+            seq: 0,
+            workerId: "w3",
+          }),
+        ).toBe(true);
+        expect(postMessage).not.toHaveBeenCalled();
+        expect(syncNotificationSoundsWithWorker()).toBe(true);
+        expect(postMessage).toHaveBeenLastCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "sync",
+        });
+      } finally {
+        getItemSpy.mockRestore();
+      }
+
+      // Valid newer worker enable retires superseded shared mute evidence even when
+      // this page cannot read localStorage or has a newer local read-failure timestamp,
+      // while older enables keep the active shared mute intact and blocked readers stay muted.
+      postMessage.mockClear();
+      const later = Date.now() + 20;
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          seq: 1,
+          at: later,
+          workerId: "before-restart",
+        }),
+      ).toBe(true);
+      const denied = vi
+        .spyOn(Storage.prototype, "getItem")
+        .mockImplementation(() => {
+          throw new DOMException("blocked", "SecurityError");
+        });
+      try {
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "enable",
+            seq: 1,
+            at: later - 1,
+            workerId: "older-worker",
+          }),
+        ).toBe(false);
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "query",
+            seq: 0,
+            workerId: "still-muted",
+          }),
+        ).toBe(true);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+
+        postMessage.mockClear();
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "enable",
+            seq: 2,
+            at: later + 1,
+            workerId: "before-restart",
+          }),
+        ).toBe(false);
+        expect(readNotificationSoundsPreference()).toBe(false);
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "query",
+            seq: 0,
+            workerId: "after-restart",
+          }),
+        ).toBe(true);
+        expect(postMessage).not.toHaveBeenCalled();
+        expect(syncNotificationSoundsWithWorker()).toBe(true);
+        expect(postMessage).toHaveBeenLastCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "sync",
+        });
+
+        // Replayed older mute from another worker cannot resurrect the retired mute.
+        postMessage.mockClear();
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            seq: 1,
+            at: later,
+            workerId: "replayed-worker",
+          }),
+        ).toBe(false);
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "query",
+            seq: 1,
+            workerId: "after-restart",
+          }),
+        ).toBe(true);
+        expect(postMessage).not.toHaveBeenCalled();
+      } finally {
+        denied.mockRestore();
+      }
+      // Restoring read access alone does not grant consent after a local read failure.
+      expect(readNotificationSoundsPreference()).toBe(false);
+
+      // Shared mute retirement compares against the shared mute timestamp, not a
+      // newer local read-failure timestamp.
+      setNotificationSounds(true);
+      postMessage.mockClear();
+      const clockBase = Date.now() + 100;
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(clockBase + 10);
+      const deniedLater = vi
+        .spyOn(Storage.prototype, "getItem")
+        .mockImplementation(() => {
+          throw new DOMException("blocked", "SecurityError");
+        });
+      try {
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            seq: 1,
+            at: clockBase,
+            workerId: "clock-worker",
+          }),
+        ).toBe(true);
+        setNotificationSounds(true);
+        deniedLater.mockRestore();
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "enable",
+            seq: 2,
+            at: clockBase + 5,
+            workerId: "clock-worker",
+          }),
+        ).toBe(false);
+        expect(readNotificationSoundsPreference()).toBe(false);
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "query",
+            seq: 0,
+            workerId: "clock-after",
+          }),
+        ).toBe(true);
+        expect(postMessage).not.toHaveBeenCalled();
+      } finally {
+        deniedLater.mockRestore();
+        nowSpy.mockRestore();
+      }
+
+      // Genuine later persisted enable observed via storage retires shared mute for
+      // both blocked and allowed readers without erasing a newer shared mute.
+      const unsubStorage = subscribeNotificationSoundsState(() => {});
+      try {
+        setNotificationSounds(true);
+        postMessage.mockClear();
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            seq: 1,
+            at: Date.now() + 50,
+            workerId: "storage-future",
+          }),
+        ).toBe(true);
+        dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "off", "on");
+        expect(readNotificationSoundsPreference()).toBe(false);
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "query",
+            seq: 0,
+            workerId: "storage-future-q",
+          }),
+        ).toBe(true);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+
+        setNotificationSounds(true);
+        postMessage.mockClear();
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            seq: 1,
+            at: Date.now(),
+            workerId: "storage-blocked",
+          }),
+        ).toBe(true);
+        const deniedStorage = vi
+          .spyOn(Storage.prototype, "getItem")
+          .mockImplementation(() => {
+            throw new DOMException("blocked", "SecurityError");
+          });
+        try {
+          dispatchRemoteStorage(
+            CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY,
+            "off",
+            "on",
+          );
+          expect(readNotificationSoundsPreference()).toBe(false);
+          expect(
+            handleNotificationSoundInterrupt({
+              type: SW_SOUND_INTERRUPT,
+              action: "query",
+              seq: 0,
+              workerId: "storage-blocked-q",
+            }),
+          ).toBe(true);
+          expect(postMessage).not.toHaveBeenCalled();
+        } finally {
+          deniedStorage.mockRestore();
+        }
+
+        setNotificationSounds(true);
+        postMessage.mockClear();
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            seq: 1,
+            at: Date.now(),
+            workerId: "storage-allowed",
+          }),
+        ).toBe(true);
+        dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "off", "on");
+        expect(readNotificationSoundsPreference()).toBe(true);
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "query",
+            seq: 0,
+            workerId: "storage-allowed-q",
+          }),
+        ).toBe(true);
+        expect(postMessage).not.toHaveBeenCalled();
+      } finally {
+        unsubStorage();
+      }
+
+      // Active failed-write mute replies to worker query and survives a failed enable,
+      // then clears once explicit enable succeeds.
+      postMessage.mockClear();
+      setNotificationSounds(true);
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(() => {
+          throw new DOMException("Quota exceeded", "QuotaExceededError");
+        });
+      const removeItemSpy = vi
+        .spyOn(Storage.prototype, "removeItem")
+        .mockImplementation(() => {
+          throw new DOMException("Restricted", "SecurityError");
+        });
+      try {
+        setNotificationSounds(false);
+        postMessage.mockClear();
+        setNotificationSounds(true);
+        expect(readNotificationSoundsPreference()).toBe(false);
+        expect(postMessage).not.toHaveBeenCalled();
+        expect(
+          handleNotificationSoundInterrupt({
+            type: SW_SOUND_INTERRUPT,
+            action: "query",
+            seq: 0,
+            workerId: "w4",
+          }),
+        ).toBe(true);
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expect(postMessage).toHaveBeenCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          at: expect.any(Number),
+          replyToSeq: 0,
+          workerId: "w4",
+        });
+      } finally {
+        setItemSpy.mockRestore();
+        removeItemSpy.mockRestore();
+      }
+
+      postMessage.mockClear();
+      setNotificationSounds(true);
+      expect(readNotificationSoundsPreference()).toBe(true);
+      expect(postMessage).toHaveBeenCalledWith({
+        type: SW_SOUND_INTERRUPT,
+        action: "enable",
+      });
+      postMessage.mockClear();
+      expect(
+        handleNotificationSoundInterrupt({
+          type: SW_SOUND_INTERRUPT,
+          action: "query",
+          seq: 1,
+          workerId: "w4",
+        }),
+      ).toBe(true);
+      expect(postMessage).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: originalSw,
+      });
+    }
+  });
+
+  test("a stalled unlock does not block a later activation attempt", async () => {
+    vi.useFakeTimers();
+    const opts = {
+      initialState: "suspended" as const,
+      resumeMode: "hang" as "hang" | "resolve",
+    };
+    const audio = installFakeAudio(opts);
+    setNotificationSounds(true);
+    await vi.advanceTimersByTimeAsync(500);
+    opts.resumeMode = "resolve";
+    setNotificationSounds(true);
+    expect(audio.createdContexts[0]!.state).toBe("running");
+  });
+
+  test("handles unavailable or throwing BroadcastChannel and rejected or hanging gesture resume before later success", async () => {
     installFakeBroadcastChannel({ throwOnConstruct: true });
     installFakeIndexedDb();
-    const audio = installFakeAudio({
-      initialState: "suspended",
-      resumeMode: "reject",
-    });
+    const listeners = new Map<string, EventListener>();
+    const removed = new Set<string>();
+    const addSpy = vi
+      .spyOn(window, "addEventListener")
+      .mockImplementation((type, listener) => {
+        if (typeof listener === "function") {
+          listeners.set(String(type), listener);
+        }
+      });
+    const removeSpy = vi
+      .spyOn(window, "removeEventListener")
+      .mockImplementation((type) => {
+        removed.add(String(type));
+      });
+    const opts = {
+      initialState: "suspended" as const,
+      resumeMode: "reject" as "reject" | "hang" | "resolve",
+    };
+    const audio = installFakeAudio(opts);
 
     const uninstall = installNotificationAudioActivation();
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+
+    // While sounds are disabled, trusted gestures never construct an AudioContext.
+    listeners.get("pointerdown")!({
+      type: "pointerdown",
+      pointerType: "mouse",
+      button: 0,
+      isTrusted: true,
+    } as unknown as Event);
+    expect(audio.createdContexts).toHaveLength(0);
+
     expect(() => setNotificationSounds(true)).not.toThrow();
     await Promise.resolve();
     const ctx = audio.createdContexts[0]!;
-    const callsAfterReject = ctx.resume.mock.calls.length;
-    // Gesture listener detached after rejected resume; further clicks do not hammer resume.
-    window.dispatchEvent(new MouseEvent("pointerdown"));
-    expect(ctx.resume.mock.calls.length).toBe(callsAfterReject);
+    expect(ctx.state).toBe("suspended");
+    expect(removed.size).toBe(0);
+
+    // Inappropriate activation events are ignored without hammering resume.
+    const callsBeforeIgnored = ctx.resume.mock.calls.length;
+    listeners.get("pointerdown")!({
+      type: "pointerdown",
+      pointerType: "touch",
+      button: 0,
+      isTrusted: true,
+    } as unknown as Event);
+    listeners.get("pointerdown")!({
+      type: "pointerdown",
+      pointerType: "mouse",
+      button: 2,
+      isTrusted: true,
+    } as unknown as Event);
+    listeners.get("keydown")!({
+      type: "keydown",
+      key: "Escape",
+      repeat: false,
+      isTrusted: true,
+    } as unknown as Event);
+    listeners.get("keydown")!({
+      type: "keydown",
+      key: "Shift",
+      repeat: false,
+      isTrusted: true,
+    } as unknown as Event);
+    listeners.get("keydown")!({
+      type: "keydown",
+      key: "Enter",
+      repeat: true,
+      isTrusted: true,
+    } as unknown as Event);
+    expect(ctx.resume.mock.calls.length).toBe(callsBeforeIgnored);
+
+    // A rejected trusted gesture keeps listeners attached; a hanging pointerdown
+    // does not block an immediate activating click right behind it.
+    opts.resumeMode = "hang";
+    listeners.get("pointerdown")!({
+      type: "pointerdown",
+      pointerType: "mouse",
+      button: 0,
+      isTrusted: true,
+    } as unknown as Event);
+    expect(ctx.state).toBe("suspended");
+    expect(ctx.resume.mock.calls.length).toBe(callsBeforeIgnored + 1);
+    expect(removed.size).toBe(0);
+
+    opts.resumeMode = "resolve";
+    const detachSpy = vi
+      .spyOn(window, "removeEventListener")
+      .mockImplementation((type) => {
+        removed.add(String(type));
+      });
+    listeners.get("click")!({
+      type: "click",
+      isTrusted: true,
+    } as unknown as Event);
+    detachSpy.mockRestore();
+    expect(ctx.state).toBe("running");
+    expect(ctx.resume.mock.calls.length).toBe(callsBeforeIgnored + 2);
+    expect(removed.has("pointerdown")).toBe(true);
+    expect(removed.has("keydown")).toBe(true);
+    expect(removed.has("click")).toBe(true);
+
     expect(() => setNotificationSounds(false)).not.toThrow();
     uninstall();
+  });
+
+  test("local focus or cross-tab attention cancels active and pending events across focus-blur without affecting previews", async () => {
+    vi.stubGlobal("BroadcastChannel", undefined);
+    installFakeIndexedDb();
+    const pendingDecodes: Array<ReturnType<typeof deferred<AudioBuffer>>> = [];
+    let holdDecodes = false;
+    const makeBuffer = () =>
+      ({
+        duration: 0.5,
+        length: 8000,
+        sampleRate: 44100,
+        numberOfChannels: 1,
+      }) as unknown as AudioBuffer;
+    const audio = installFakeAudio({
+      decode: async () => {
+        if (!holdDecodes) return makeBuffer();
+        const gate = deferred<AudioBuffer>();
+        pendingDecodes.push(gate);
+        return await gate.promise;
+      },
+    });
+    const uninstall = installNotificationAudioActivation();
+
+    // Local focus emits no storage signal while sounds are disabled.
+    const recordedWrites: Array<[string, string]> = [];
+    const recordedRemovals: string[] = [];
+    const origSetItem = Storage.prototype.setItem;
+    const origRemoveItem = Storage.prototype.removeItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        if (this === window.localStorage) {
+          recordedWrites.push([key, value]);
+        }
+        return origSetItem.call(this, key, value);
+      });
+    const removeItemSpy = vi
+      .spyOn(Storage.prototype, "removeItem")
+      .mockImplementation(function (this: Storage, key: string) {
+        if (this === window.localStorage) {
+          recordedRemovals.push(key);
+        }
+        return origRemoveItem.call(this, key);
+      });
+
+    try {
+      setPageAttention(true);
+      window.dispatchEvent(new Event("focus"));
+      expect(recordedWrites).toHaveLength(0);
+      setPageAttention(false);
+
+      setNotificationSounds(true);
+      await replaceCustomSound(
+        "turn_finished",
+        makeAudioFile("done.wav", new Uint8Array([1, 2, 3])),
+      );
+      await replaceCustomSound(
+        "question",
+        makeAudioFile("preview.wav", new Uint8Array([4, 5, 6])),
+      );
+      recordedWrites.length = 0;
+      recordedRemovals.length = 0;
+
+      // Active event stops on local focus while an active preview keeps playing;
+      // attention signal is written and immediately removed from localStorage.
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      expect(await previewNotificationSound("question")).toBe(true);
+      expect(audio.bufferSources).toHaveLength(2);
+      setPageAttention(true);
+      window.dispatchEvent(new Event("focus"));
+      expect(audio.bufferSources[0]!.stopped).toBe(true);
+      expect(audio.bufferSources[1]!.stopped).toBe(false);
+      expect(recordedWrites).toHaveLength(1);
+      expect(recordedWrites[0]![0]).toBe(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY);
+      expect(recordedRemovals).toEqual([CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY]);
+      expect(
+        localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY),
+      ).toBeNull();
+      const capturedAttentionToken = recordedWrites[0]![1];
+
+      // Local focus -> blur while decode is pending cancels stale playback permanently.
+      setPageAttention(false);
+      holdDecodes = true;
+      const localPending = playNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(1));
+      setPageAttention(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      setPageAttention(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      pendingDecodes[0]!.resolve(makeBuffer());
+      expect(await localPending).toBe(false);
+      expect(audio.bufferSources).toHaveLength(2);
+
+      // Cross-tab attention via real storage event cancels pending event even when
+      // BroadcastChannel is undefined and both tabs are hidden at release,
+      // without disturbing a pending foreground preview or issuing a duplicate cancel
+      // on the matching cleanup removal.
+      const crossTabPending = playNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
+      const previewPending = previewNotificationSound("question");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(3));
+      dispatchRemoteStorage(
+        CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
+        null,
+        capturedAttentionToken,
+      );
+
+      // A fresh event started right after the cross-tab focus signal must not be
+      // swallowed when the peer's cleanup removeItem storage event arrives.
+      const freshAfterAttention = playNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(4));
+      dispatchRemoteStorage(
+        CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
+        capturedAttentionToken,
+        null,
+      );
+
+      pendingDecodes[1]!.resolve(makeBuffer());
+      pendingDecodes[2]!.resolve(makeBuffer());
+      pendingDecodes[3]!.resolve(makeBuffer());
+      expect(await crossTabPending).toBe(false);
+      expect(await previewPending).toBe(true);
+      expect(await freshAfterAttention).toBe(true);
+      expect(audio.bufferSources).toHaveLength(4);
+    } finally {
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+      uninstall();
+    }
   });
 
   test("skips audio silently when AudioContext is missing or inside Telegram Mini App", async () => {

@@ -112,6 +112,9 @@ func TestWebUIInstallableAppFeature(t *testing.T) {
 		{`^the service worker authorizes sound once per tag for combined notices and sets silent on the visual notice$`,
 			"src/ui/pwa/serviceWorkerScript.test.ts",
 			"the service worker authorizes sound once per tag for combined notices and sets silent on the visual notice"},
+		{`^distinct background events of the same kind each play their sound while same-tag repeats across tabs stay deduplicated$`,
+			"src/ui/pwa/notifications.test.ts",
+			"service worker sound handoff plays two overlapping same-kind events with distinct tags while deduplicating same-tag repeats"},
 	}
 
 	suite := godog.TestSuite{

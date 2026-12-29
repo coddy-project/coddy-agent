@@ -7,7 +7,7 @@ import {
   customSoundsSnapshot,
   loadCustomSounds,
   previewNotificationSound,
-  readNotificationSoundsCookie,
+  readNotificationSoundsPreference,
   replaceCustomSound,
   resetCustomSound,
   setNotificationSounds,
@@ -228,7 +228,7 @@ export function NotificationSoundsSetting() {
   const { t } = useT();
   const soundsOn = useSyncExternalStore(
     subscribeNotificationSoundsState,
-    readNotificationSoundsCookie,
+    readNotificationSoundsPreference,
     () => false,
   );
   const customSounds = useSyncExternalStore(
