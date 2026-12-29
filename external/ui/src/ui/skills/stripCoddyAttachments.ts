@@ -263,6 +263,80 @@ export function extractSessionAssetsXml(content: string): string {
 /** What a transcript shows in place of piped stdin, as **`mention.StdinLabel`**. */
 export const STDIN_LABEL = "[stdin]";
 
+const MODERN_ASSETS_HEADER =
+  "<coddy_session_assets>Uploaded files saved to session assets (read-only). You can read or copy them:";
+const MODERN_ASSETS_FOOTER = "\n</coddy_session_assets>";
+const LEGACY_ASSETS_HEADER =
+  "[Uploaded files saved to session assets (read-only):";
+const LEGACY_ASSETS_FOOTER =
+  "\nYou can read these files directly or copy them to the workspace as needed.]";
+
+function stripTrailingAssetBlock(
+  text: string,
+  header: string,
+  footer: string,
+): string | null {
+  if (!text.endsWith(footer)) return null;
+  const prefix = `${header}\n- `;
+  // The filename can contain newlines and even another copy of the header.
+  if (text.startsWith(prefix)) return "";
+  const start = text.indexOf(`\n${prefix}`);
+  if (start < 0) return null;
+  // Rewind joins the note with one newline, a fresh send with two.
+  return text.slice(0, text[start - 1] === "\n" ? start - 1 : start);
+}
+
+/** Restore typed text, not the file labels that the transcript displays. */
+export function stripCoddyAttachmentsForPromptRecall(raw: string): string {
+  // Match only the wire format of mention.Attachment.XML, not inline examples.
+  // Advance past each CDATA body once, including split escapes for "]]>",
+  // without decoding paths or repeatedly scanning an unterminated body.
+  const open =
+    /<coddy_attachment path="[^"<>\r\n]+" name="[^"<>\r\n]+"(?: lines="[1-9][0-9]*-[1-9][0-9]*")?(?: kind="[^"<>\r\n]+")?(?: mention="[^"<>\r\n]+")?>\n<!\[CDATA\[/g;
+  const close = `\n${ATTACHMENT_CLOSE_TAG}`;
+  let prompt = "";
+  let last = 0;
+  blocks: for (let match; (match = open.exec(raw)); ) {
+    const start = match.index;
+    if (start !== 0 && !raw.endsWith("\n\n", start)) continue;
+    let end = open.lastIndex;
+    for (;;) {
+      const k = raw.indexOf(CDATA_CLOSE, end);
+      if (k < 0) break blocks;
+      end = k + CDATA_CLOSE.length;
+      if (!raw.startsWith(CDATA_OPEN, end)) break;
+      end += CDATA_OPEN.length;
+    }
+    open.lastIndex = end;
+    if (!raw.startsWith(close, end)) continue;
+    end += close.length;
+    if (end !== raw.length && !raw.startsWith("\n\n", end)) continue;
+    // contentBlocksToText joins adjacent blocks with two newlines.
+    const before = raw.slice(last, start);
+    if (before.endsWith("\n\n")) {
+      prompt += before.slice(0, -2);
+      last = end;
+    } else {
+      prompt += before;
+      last = raw.startsWith("\n\n", end) ? end + 2 : end;
+    }
+  }
+  prompt += raw.slice(last);
+  return (
+    stripTrailingAssetBlock(
+      prompt,
+      MODERN_ASSETS_HEADER,
+      MODERN_ASSETS_FOOTER,
+    ) ??
+    stripTrailingAssetBlock(
+      prompt,
+      LEGACY_ASSETS_HEADER,
+      LEGACY_ASSETS_FOOTER,
+    ) ??
+    prompt
+  );
+}
+
 /**
  * What the transcript shows for a persisted user message, the twin of
  * **`mention.ForDisplay`**: every **<coddy_attachment>** element collapsed to the

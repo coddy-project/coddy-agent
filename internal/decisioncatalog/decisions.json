@@ -600,6 +600,12 @@
       "only": true
     }
   },
+  "tencent-tokenhub": {
+    "hy-decision-v0.1-flash": {
+      "api": "systemone",
+      "only": true
+    }
+  },
   "tinfoil": {
     "decision-large": {
       "api": "decisions",
