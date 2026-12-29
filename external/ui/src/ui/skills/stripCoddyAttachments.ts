@@ -53,9 +53,6 @@ const ATTR_PATH_RE = /\bpath="([^"]*)"/;
 const ATTR_LINES_RE = /\blines="([0-9]{1,9})-([0-9]{1,9})"/;
 const ATTR_MENTION_RE = /\bmention="([^"]*)"/;
 const ATTR_KIND_RE = /\bkind="([^"]*)"/;
-// Mirrors mention.Attachment.XML(): exact attribute order, XML-escaped values.
-const SERIALIZED_ATTRS_RE =
-  /^ path="[^"<>\r\n]+" name="[^"<>\r\n]+"(?: lines="[1-9][0-9]*-[1-9][0-9]*")?(?: kind="[^"<>\r\n]+")?(?: mention="[^"<>\r\n]+")?$/;
 
 type LineRange = { start: number; end: number };
 
@@ -77,23 +74,7 @@ type AttachmentBlock = {
  * tag is looked for, so a file that itself contains **`</coddy_attachment>`**
  * cannot end its block early.
  */
-function attachmentBodyEnd(
-  s: string,
-  from: number,
-  serializedOnly: boolean,
-): number {
-  if (serializedOnly) {
-    if (!s.startsWith(`\n${CDATA_OPEN}`, from)) return -1;
-    let i = from + 1;
-    while (s.startsWith(CDATA_OPEN, i)) {
-      const k = s.indexOf(CDATA_CLOSE, i + CDATA_OPEN.length);
-      if (k < 0) return -1;
-      i = k + CDATA_CLOSE.length;
-    }
-    return s.startsWith(`\n${ATTACHMENT_CLOSE_TAG}`, i)
-      ? i + 1 + ATTACHMENT_CLOSE_TAG.length
-      : -1;
-  }
+function attachmentBodyEnd(s: string, from: number): number {
   let i = from;
   for (;;) {
     let j = i;
@@ -126,10 +107,7 @@ function attachmentBodyEnd(
  * The attachment elements of **`s`** in order, mirroring **`mention.Blocks`**. An
  * opening tag without a well-formed block is ordinary text.
  */
-function attachmentBlocks(
-  s: string,
-  serializedOnly = false,
-): AttachmentBlock[] {
+function attachmentBlocks(s: string): AttachmentBlock[] {
   const out: AttachmentBlock[] = [];
   let from = 0;
   while (from < s.length) {
@@ -138,14 +116,6 @@ function attachmentBlocks(
       break;
     }
     const attrsStart = start + ATTACHMENT_OPEN_TAG.length;
-    if (
-      serializedOnly &&
-      start > 0 &&
-      !(start >= 2 && s[start - 1] === "\n" && s[start - 2] === "\n")
-    ) {
-      from = attrsStart;
-      continue;
-    }
     const tagEnd = s.indexOf(">", attrsStart);
     const first = s[attrsStart];
     if (
@@ -155,19 +125,12 @@ function attachmentBlocks(
       from = attrsStart;
       continue;
     }
+    const end = attachmentBodyEnd(s, tagEnd + 1);
+    if (end < 0) {
+      from = attrsStart;
+      continue;
+    }
     const attrs = s.slice(attrsStart, tagEnd);
-    if (serializedOnly && !SERIALIZED_ATTRS_RE.test(attrs)) {
-      from = attrsStart;
-      continue;
-    }
-    const end = attachmentBodyEnd(s, tagEnd + 1, serializedOnly);
-    if (
-      end < 0 ||
-      (serializedOnly && end < s.length && !s.startsWith("\n\n", end))
-    ) {
-      from = attrsStart;
-      continue;
-    }
     const kind = ATTR_KIND_RE.exec(attrs)?.[1];
     const lm = ATTR_LINES_RE.exec(attrs);
     let lines: LineRange | null = null;
@@ -315,43 +278,63 @@ function stripTrailingAssetBlock(
 ): string | null {
   if (!text.endsWith(footer)) return null;
   const prefix = `${header}\n- `;
-  const maxStart = text.length - footer.length - prefix.length - 1;
-  if (maxStart < 0) return null;
-  const lfIdx =
-    maxStart > 0 ? text.lastIndexOf(`\n${prefix}`, maxStart - 1) : -1;
-  const start = lfIdx >= 0 ? lfIdx + 1 : text.startsWith(prefix) ? 0 : -1;
+  // The filename can contain newlines and even another copy of the header.
+  if (text.startsWith(prefix)) return "";
+  const start = text.indexOf(`\n${prefix}`);
   if (start < 0) return null;
-  if (start === 0) return "";
-  // A rewind edit reattaches the note with one newline, a fresh send with two.
-  return text.slice(0, start - (text[start - 2] === "\n" ? 2 : 1));
-}
-
-// The server appends a single upload note at EOF; filenames are opaque and may
-// contain line breaks or tags, so anchor the exact footer and last real header.
-function withoutUploadNote(text: string): string {
-  return (
-    stripTrailingAssetBlock(text, MODERN_ASSETS_HEADER, MODERN_ASSETS_FOOTER) ??
-    stripTrailingAssetBlock(text, LEGACY_ASSETS_HEADER, LEGACY_ASSETS_FOOTER) ??
-    text
-  );
+  // Rewind joins the note with one newline, a fresh send with two.
+  return text.slice(0, text[start - 1] === "\n" ? start - 1 : start);
 }
 
 /** Restore typed text, not the file labels that the transcript displays. */
 export function stripCoddyAttachmentsForPromptRecall(raw: string): string {
+  // Match only the wire format of mention.Attachment.XML, not inline examples.
+  // Advance past each CDATA body once, including split escapes for "]]>",
+  // without decoding paths or repeatedly scanning an unterminated body.
+  const open =
+    /<coddy_attachment path="[^"<>\r\n]+" name="[^"<>\r\n]+"(?: lines="[1-9][0-9]*-[1-9][0-9]*")?(?: kind="[^"<>\r\n]+")?(?: mention="[^"<>\r\n]+")?>\n<!\[CDATA\[/g;
+  const close = `\n${ATTACHMENT_CLOSE_TAG}`;
   let prompt = "";
   let last = 0;
-  for (const block of attachmentBlocks(raw, true)) {
-    // contentBlocksToText joins text and resources with exactly two newlines.
-    const before = raw.slice(last, block.start);
+  blocks: for (let match; (match = open.exec(raw)); ) {
+    const start = match.index;
+    if (start !== 0 && !raw.endsWith("\n\n", start)) continue;
+    let end = open.lastIndex;
+    for (;;) {
+      const k = raw.indexOf(CDATA_CLOSE, end);
+      if (k < 0) break blocks;
+      end = k + CDATA_CLOSE.length;
+      if (!raw.startsWith(CDATA_OPEN, end)) break;
+      end += CDATA_OPEN.length;
+    }
+    open.lastIndex = end;
+    if (!raw.startsWith(close, end)) continue;
+    end += close.length;
+    if (end !== raw.length && !raw.startsWith("\n\n", end)) continue;
+    // contentBlocksToText joins adjacent blocks with two newlines.
+    const before = raw.slice(last, start);
     if (before.endsWith("\n\n")) {
       prompt += before.slice(0, -2);
-      last = block.end;
+      last = end;
     } else {
       prompt += before;
-      last = raw.startsWith("\n\n", block.end) ? block.end + 2 : block.end;
+      last = raw.startsWith("\n\n", end) ? end + 2 : end;
     }
   }
-  return withoutUploadNote(prompt + raw.slice(last));
+  prompt += raw.slice(last);
+  return (
+    stripTrailingAssetBlock(
+      prompt,
+      MODERN_ASSETS_HEADER,
+      MODERN_ASSETS_FOOTER,
+    ) ??
+    stripTrailingAssetBlock(
+      prompt,
+      LEGACY_ASSETS_HEADER,
+      LEGACY_ASSETS_FOOTER,
+    ) ??
+    prompt
+  );
 }
 
 /**

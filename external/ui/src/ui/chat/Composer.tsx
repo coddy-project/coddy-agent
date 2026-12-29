@@ -4647,6 +4647,7 @@ export function Composer(chatProps: {
                       } else {
                         const next = props.promptRecall.step(
                           ev.key === "ArrowUp" ? -1 : 1,
+                          ev.repeat,
                         );
                         if (next !== null) {
                           ev.preventDefault();

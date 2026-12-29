@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from "react";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   CanvasComposerProvider,
   useCanvasComposerHost,
   type CanvasComposerHost,
 } from "./CanvasComposer";
+import { stripCoddyAttachmentsForPromptRecall as recallText } from "../skills/stripCoddyAttachments";
+import { usePromptRecall } from "./usePromptRecall";
 import { ChatScreen } from "./ChatScreen";
 import type { TranscriptItem } from "./types";
 
@@ -535,6 +537,8 @@ test("recall can continue into an older page", () => {
   press("ArrowUp");
   expect(onLoadOlderTranscript).toHaveBeenCalledTimes(1);
   update({ olderTranscriptLoad: "error" });
+  press("ArrowUp", { repeat: true });
+  expect(onLoadOlderTranscript).toHaveBeenCalledTimes(1);
   press("ArrowUp");
   expect(onLoadOlderTranscript).toHaveBeenCalledTimes(2);
   update(expanded);
@@ -554,4 +558,40 @@ test("recall can continue into an older page", () => {
   update(expanded);
   press("ArrowUp");
   expect(field.value).toBe("second edited");
+});
+
+test("upload headers in a filename never put saved paths in the draft", () => {
+  const header = sessionAssetsXml("b").split("\n")[0];
+  const note = sessionAssetsXml(`/tmp/assets/a\n${header}\n- b`);
+  expect(recallText(note)).toBe("");
+  expect(recallText(`x\n\n${note}`)).toBe("x");
+  expect(recallText(`x\n${note}`)).toBe("x");
+});
+
+test("recall preserves unterminated attachment examples", () => {
+  for (const prefix of [
+    "\n\n<coddy_attachment ",
+    '\n\n<coddy_attachment path="a" name="a">\n<![CDATA[',
+  ]) {
+    const example = prefix.repeat(1024);
+    expect(recallText(example)).toBe(example);
+  }
+});
+
+test("walking an unchanged transcript takes linear row reads", () => {
+  let reads = 0;
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    ...user(String(i), `prompt ${i}`),
+    get id() {
+      reads++;
+      return String(i);
+    },
+  }));
+  const { result } = renderHook(() =>
+    usePromptRecall({ sessionId: "sess_test", draft: "", items }),
+  );
+  for (let i = items.length - 1; i >= 0; i--) {
+    expect(result.current.step(-1)).toBe(`prompt ${i}`);
+  }
+  expect(reads).toBeLessThanOrEqual(3 * items.length);
 });
