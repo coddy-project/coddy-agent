@@ -2185,6 +2185,183 @@ test("scroll-to-top failure after content grew syncs down-button visibility whil
   }
 });
 
+test("scroll-to-top failure survives anchor-compensation scrolls and resizes until explicit takeover or retry", () => {
+  const observers = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      private target?: Element;
+      constructor(private readonly notify: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.target = target;
+        observers.set(target, () =>
+          this.notify([], this as unknown as ResizeObserver),
+        );
+      }
+      disconnect() {
+        if (this.target) observers.delete(this.target);
+      }
+    },
+  );
+  const onLoadOlder = vi.fn();
+  const onAtTail = vi.fn();
+  const page2: TranscriptItem[] = [
+    { type: "user_message", id: "m117", content: "older page" },
+    ...firstTurn,
+  ];
+  const frames = fakeFrameClock();
+  try {
+    const { viewport, update } = renderScrollChat(
+      {
+        items: firstTurn,
+        transcriptHasOlder: true,
+        transcriptOffset: 197,
+        olderTranscriptLoad: "idle",
+        onLoadOlderTranscript: onLoadOlder,
+        onReaderAtTailChange: onAtTail,
+      },
+      { scrollHeight: 300, clientHeight: 400 },
+    );
+    viewport.scrollTop = 0;
+    fireEvent.scroll(viewport);
+    onAtTail.mockClear();
+
+    // Start ↑ on a sparse initial page, load before=197, then immediately fail before=117.
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    expect(onAtTail).toHaveBeenLastCalledWith(false);
+    update({ olderTranscriptLoad: "loading" });
+    update({
+      items: page2,
+      transcriptOffset: 117,
+      transcriptHasOlder: true,
+      olderTranscriptLoad: "idle",
+    });
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+    update({ olderTranscriptLoad: "loading" });
+    update({ olderTranscriptLoad: "error" });
+    expect(screen.getByTestId("chat-scroll-top-error")).toBeInTheDocument();
+
+    // Internal anchor compensation shifts scrollTop and fires pure scroll + ResizeObserver.
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 2800,
+      configurable: true,
+    });
+    viewport.scrollTop = 2400;
+    fireEvent.scroll(viewport);
+    act(() => {
+      for (const notify of observers.values()) notify();
+    });
+
+    expect(screen.getByTestId("chat-scroll-top-error")).toBeInTheDocument();
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+
+    // Retry still works, and a second failure stays through pure scroll events.
+    fireEvent.click(
+      within(screen.getByTestId("chat-scroll-top-error")).getByRole("button", {
+        name: "Retry",
+      }),
+    );
+    expect(onLoadOlder).toHaveBeenCalledTimes(3);
+    expect(screen.queryByTestId("chat-scroll-top-error")).toBeNull();
+    update({ olderTranscriptLoad: "loading" });
+    update({ olderTranscriptLoad: "error" });
+    expect(screen.getByTestId("chat-scroll-top-error")).toBeInTheDocument();
+    viewport.scrollTop = 2300;
+    fireEvent.scroll(viewport);
+    expect(screen.getByTestId("chat-scroll-top-error")).toBeInTheDocument();
+
+    // Explicit keyboard/pointer takeover dismisses the error without spuriously releasing tail,
+    // and subsequent scroll at bottom resumes normal tail reporting.
+    for (const takeOver of [
+      () => fireEvent.wheel(viewport, { deltaY: -40 }),
+      () => fireEvent.pointerDown(viewport),
+      () => fireEvent.keyDown(window, { key: "PageUp" }),
+    ]) {
+      takeOver();
+      expect(screen.queryByTestId("chat-scroll-top-error")).toBeNull();
+      expect(onAtTail).not.toHaveBeenCalledWith(true);
+
+      // Re-arm failure to verify the next input kind.
+      fireEvent.click(screen.getByTestId("chat-scroll-top"));
+      update({ olderTranscriptLoad: "loading" });
+      update({ olderTranscriptLoad: "error" });
+      expect(screen.getByTestId("chat-scroll-top-error")).toBeInTheDocument();
+    }
+
+    fireEvent.mouseDown(viewport);
+    expect(screen.queryByTestId("chat-scroll-top-error")).toBeNull();
+    viewport.scrollTop = 2400;
+    fireEvent.scroll(viewport);
+    expect(onAtTail).toHaveBeenLastCalledWith(true);
+  } finally {
+    frames.restore();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("transcript column growth and collapse while not following updates arrow visibility without moving or releasing tail", () => {
+  const observers = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      private target?: Element;
+      constructor(private readonly notify: () => void) {}
+      observe(target: Element) {
+        this.target = target;
+        observers.set(target, this.notify);
+      }
+      disconnect() {
+        if (this.target) observers.delete(this.target);
+      }
+    },
+  );
+  const onAtTail = vi.fn();
+  try {
+    const { container, viewport } = renderScrollChat(
+      {
+        items: firstTurn,
+        transcriptHasOlder: true,
+        transcriptOffset: 20,
+        onReaderAtTailChange: onAtTail,
+      },
+      { scrollHeight: 1200, clientHeight: 400 },
+    );
+    const column = container.querySelector(".messages-inner")!;
+    const columnResize = () => observers.get(column);
+    expect(columnResize()).toBeTypeOf("function");
+
+    viewport.scrollTop = 200;
+    fireEvent.scroll(viewport);
+    expect(scrollButtonShown()).toBe(true);
+    expect(onAtTail).toHaveBeenLastCalledWith(false);
+    onAtTail.mockClear();
+
+    // Content collapse brings the bottom into band: hide down arrow without moving or releasing tail.
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 560,
+      configurable: true,
+    });
+    act(() => columnResize()?.());
+    expect(viewport.scrollTop).toBe(200);
+    expect(scrollButtonShown()).toBe(false);
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+
+    // Content growth pushes the bottom out of band again: reveal down arrow without pulling reader.
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 1400,
+      configurable: true,
+    });
+    act(() => columnResize()?.());
+    expect(viewport.scrollTop).toBe(200);
+    expect(scrollButtonShown()).toBe(true);
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 function stubPhoneTier() {
   const phone = Object.assign(new EventTarget(), { matches: true });
   vi.stubGlobal("matchMedia", (query: string) =>

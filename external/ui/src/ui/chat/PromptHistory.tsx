@@ -31,6 +31,8 @@ type HistoryProps = {
   olderLoad: "idle" | "loading" | "error";
   loadOlder: () => void;
   jump: (id: string, smooth?: boolean) => boolean;
+  navigationRevision?: number;
+  onSelect?: () => void;
 };
 type Entry = {
   turn: number;
@@ -219,6 +221,8 @@ function HistoryDialog({
   olderLoad,
   loadOlder,
   jump,
+  navigationRevision = 0,
+  onSelect,
   close,
 }: HistoryProps & {
   entries: Entry[];
@@ -236,8 +240,16 @@ function HistoryDialog({
   );
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [jumpFailed, setJumpFailed] = useState(false);
-  const [target, setTarget] = useState<number | null>(null);
+  const [jumpFailedAt, setJumpFailedAt] = useState<number | null>(null);
+  const [pendingTarget, setPendingTarget] = useState<{
+    turn: number;
+    revision: number;
+  } | null>(null);
+  const target =
+    pendingTarget !== null && pendingTarget.revision === navigationRevision
+      ? pendingTarget.turn
+      : null;
+  const jumpFailed = jumpFailedAt === navigationRevision;
 
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -378,8 +390,9 @@ function HistoryDialog({
     focused.current = !loading;
   }, [selected, start, entries.length, loading]);
   function choose(turn: number) {
-    setJumpFailed(false);
-    setTarget(turn);
+    onSelect?.();
+    setJumpFailedAt(null);
+    setPendingTarget({ turn, revision: navigationRevision });
     if (turn < base && olderLoad === "error") loadOlder();
   }
   const targetId = all.find((e) => e.turn === target)?.id;
@@ -391,11 +404,11 @@ function HistoryDialog({
         // A native modal makes everything outside it inert, including the article.
         const el = dialog.current;
         if (stacked) el?.close?.();
-        setTarget(null);
+        setPendingTarget(null);
         if (jump(targetId, smooth === "1")) {
           if (stacked) close(false);
         } else {
-          setJumpFailed(true);
+          setJumpFailedAt(navigationRevision);
           if (stacked) el?.showModal?.();
         }
       });
@@ -412,6 +425,7 @@ function HistoryDialog({
     jump,
     stacked,
     smooth,
+    navigationRevision,
   ]);
   const error =
     jumpFailed ||

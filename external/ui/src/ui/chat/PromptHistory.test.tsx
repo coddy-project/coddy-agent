@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -844,4 +845,283 @@ test("history settings open below Close and Escape dismisses only the menu", () 
   fireEvent.click(trigger);
   fireEvent.pointerDown(rows()[0]!);
   expect(d.queryByRole("menu")).toBeNull();
+});
+
+test("desktop prompt jump superseded by up or down cancels pending load and RAF while keeping history usable", async () => {
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: media.includes("min-width"),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  const fetchMock = vi.fn(async (url: string) =>
+    url.includes("?prompts=")
+      ? Response.json({
+          prompts: [
+            { turn: 0, text: "earlier 0" },
+            { turn: 1, text: "earlier 1" },
+          ],
+        })
+      : Response.json({}),
+  );
+  const promptIndexCalls = () =>
+    fetchMock.mock.calls.filter(([url]) => String(url).includes("?prompts="))
+      .length;
+  vi.stubGlobal("fetch", fetchMock);
+  const load = vi.fn();
+  const tail = [user("u2", "latest")];
+  const mid = [user("old1", "earlier 1"), ...tail];
+  const full = [user("old0", "earlier 0"), ...mid];
+  const { container, rerender } = render(
+    <ChatScreen
+      {...common}
+      items={tail}
+      userMsgIndexBase={2}
+      transcriptOffset={2}
+      transcriptHasOlder
+      olderTranscriptLoad="idle"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  const viewport = container.querySelector("#messages") as HTMLElement;
+  Object.defineProperties(viewport, {
+    scrollHeight: { configurable: true, value: 1200 },
+    clientHeight: { configurable: true, value: 400 },
+  });
+  viewport.scrollTop = 800;
+  fireEvent.scroll(viewport);
+
+  await screen.findByRole("button", { name: "Prompt history" });
+  expect(promptIndexCalls()).toBe(1);
+  const dialog = open();
+
+  // Keep an older prompt outside the page so this fixture never reopens the index.
+  fireEvent.click(await dialog.findByText("earlier 1"));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  rerender(
+    <ChatScreen
+      {...common}
+      items={tail}
+      userMsgIndexBase={2}
+      transcriptOffset={2}
+      transcriptHasOlder
+      olderTranscriptLoad="loading"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  viewport.scrollTop = 200;
+  fireEvent.scroll(viewport);
+  fireEvent.click(screen.getByTestId("chat-scroll-bottom"));
+  rerender(
+    <ChatScreen
+      {...common}
+      items={mid}
+      userMsgIndexBase={1}
+      transcriptOffset={1}
+      transcriptHasOlder
+      olderTranscriptLoad="idle"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  await new Promise<void>((r) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => r())),
+  );
+  expect(
+    document.activeElement
+      ?.closest("[data-row-id]")
+      ?.getAttribute("data-row-id"),
+  ).not.toBe("old1");
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("dialog")).toBeVisible();
+
+  // Case B: delayed unloaded prompt superseded by ↑ continues to first message instead of stopping at old1.
+  load.mockClear();
+  rerender(
+    <ChatScreen
+      {...common}
+      items={tail}
+      userMsgIndexBase={2}
+      transcriptOffset={2}
+      transcriptHasOlder
+      olderTranscriptLoad="idle"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  viewport.scrollTop = 800;
+  fireEvent.scroll(viewport);
+  fireEvent.click(await dialog.findByText("earlier 1"));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  rerender(
+    <ChatScreen
+      {...common}
+      items={tail}
+      userMsgIndexBase={2}
+      transcriptOffset={2}
+      transcriptHasOlder
+      olderTranscriptLoad="loading"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("chat-scroll-top"));
+  rerender(
+    <ChatScreen
+      {...common}
+      items={mid}
+      userMsgIndexBase={1}
+      transcriptOffset={1}
+      transcriptHasOlder
+      olderTranscriptLoad="idle"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  // ↑ keeps paging past old1 rather than letting the superseded prompt cancel it.
+  expect(load).toHaveBeenCalledTimes(2);
+  rerender(
+    <ChatScreen
+      {...common}
+      items={full}
+      userMsgIndexBase={0}
+      transcriptOffset={0}
+      transcriptHasOlder={false}
+      olderTranscriptLoad="idle"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  await waitFor(() => expect(viewport.scrollTop).toBe(0));
+  expect(
+    document.activeElement
+      ?.closest("[data-row-id]")
+      ?.getAttribute("data-row-id"),
+  ).not.toBe("old1");
+
+  // Case C: enqueued RAF for an already-loaded prompt is cancelled when ↓ supersedes it before paint.
+  let nextId = 0;
+  const pending = new Map<number, FrameRequestCallback>();
+  const raf = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((cb) => {
+      nextId += 1;
+      pending.set(nextId, cb);
+      return nextId;
+    });
+  const caf = vi
+    .spyOn(window, "cancelAnimationFrame")
+    .mockImplementation((id) => {
+      pending.delete(id);
+    });
+  try {
+    fireEvent.click(await dialog.findByText("earlier 1"));
+    expect(pending.size).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId("chat-scroll-bottom"));
+    act(() => {
+      const due = [...pending.values()];
+      pending.clear();
+      for (const cb of due) cb(performance.now() + 500);
+    });
+    expect(
+      document.activeElement
+        ?.closest("[data-row-id]")
+        ?.getAttribute("data-row-id"),
+    ).not.toBe("old1");
+  } finally {
+    raf.mockRestore();
+    caf.mockRestore();
+  }
+
+  // Case D: a subsequent valid prompt selection in the same open dialog still jumps normally,
+  // and the prompt index was never refetched.
+  fireEvent.click(await dialog.findByText("earlier 1"));
+  await waitFor(() =>
+    expect(
+      document.activeElement
+        ?.closest("[data-row-id]")
+        ?.getAttribute("data-row-id"),
+    ).toBe("old1"),
+  );
+  expect(promptIndexCalls()).toBe(1);
+});
+
+test("prompt selection supersedes an active jump to the first message immediately, including keyboard activation", async () => {
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    matches: media.includes("min-width"),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        prompts: [
+          { turn: 0, text: "earlier 0" },
+          { turn: 1, text: "earlier 1" },
+        ],
+      }),
+    ),
+  );
+  const load = vi.fn();
+  const tail = [user("u2", "latest")];
+  const mid = [user("old1", "earlier 1"), ...tail];
+  const { container, rerender } = render(
+    <ChatScreen
+      {...common}
+      items={tail}
+      userMsgIndexBase={2}
+      transcriptOffset={2}
+      transcriptHasOlder
+      olderTranscriptLoad="idle"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  const viewport = container.querySelector("#messages") as HTMLElement;
+  Object.defineProperties(viewport, {
+    scrollHeight: { configurable: true, value: 1200 },
+    clientHeight: { configurable: true, value: 400 },
+  });
+  viewport.scrollTop = 800;
+  fireEvent.scroll(viewport);
+
+  await screen.findByRole("button", { name: "Prompt history" });
+  const dialog = open();
+
+  // Start ↑ jump to first message; page load is now in flight.
+  fireEvent.click(screen.getByTestId("chat-scroll-top"));
+  expect(load).toHaveBeenCalledTimes(1);
+  rerender(
+    <ChatScreen
+      {...common}
+      items={tail}
+      userMsgIndexBase={2}
+      transcriptOffset={2}
+      transcriptHasOlder
+      olderTranscriptLoad="loading"
+      onLoadOlderTranscript={load}
+    />,
+  );
+
+  // Activate unloaded prompt #2 via keyboard Enter in search (no pointer/mouse events).
+  const search = dialog.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "#2" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+
+  // Resolving the held page with old1 must land on old1 without ↑ requesting another page for turn 0.
+  rerender(
+    <ChatScreen
+      {...common}
+      items={mid}
+      userMsgIndexBase={1}
+      transcriptOffset={1}
+      transcriptHasOlder
+      olderTranscriptLoad="idle"
+      onLoadOlderTranscript={load}
+    />,
+  );
+  await waitFor(() =>
+    expect(
+      document.activeElement
+        ?.closest("[data-row-id]")
+        ?.getAttribute("data-row-id"),
+    ).toBe("old1"),
+  );
+  expect(load).toHaveBeenCalledTimes(1);
 });
