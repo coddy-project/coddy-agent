@@ -74,7 +74,11 @@ type AttachmentBlock = {
  * tag is looked for, so a file that itself contains **`</coddy_attachment>`**
  * cannot end its block early.
  */
-function attachmentBodyEnd(s: string, from: number): number {
+function attachmentBodyEnd(
+  s: string,
+  from: number,
+  serializedOnly: boolean,
+): number {
   let i = from;
   for (;;) {
     let j = i;
@@ -93,8 +97,11 @@ function attachmentBodyEnd(s: string, from: number): number {
       continue;
     }
     if (s.startsWith(ATTACHMENT_CLOSE_TAG, j)) {
+      if (serializedOnly && i === from) return -1;
       return j + ATTACHMENT_CLOSE_TAG.length;
     }
+    // A literal tag in a question must not consume the next file's CDATA.
+    if (serializedOnly) return -1;
     const k = s.indexOf(ATTACHMENT_CLOSE_TAG, i);
     if (k < 0) {
       return -1;
@@ -107,7 +114,10 @@ function attachmentBodyEnd(s: string, from: number): number {
  * The attachment elements of **`s`** in order, mirroring **`mention.Blocks`**. An
  * opening tag without a well-formed block is ordinary text.
  */
-function attachmentBlocks(s: string): AttachmentBlock[] {
+function attachmentBlocks(
+  s: string,
+  serializedOnly = false,
+): AttachmentBlock[] {
   const out: AttachmentBlock[] = [];
   let from = 0;
   while (from < s.length) {
@@ -125,12 +135,16 @@ function attachmentBlocks(s: string): AttachmentBlock[] {
       from = attrsStart;
       continue;
     }
-    const end = attachmentBodyEnd(s, tagEnd + 1);
+    const attrs = s.slice(attrsStart, tagEnd);
+    if (serializedOnly && (!ATTR_PATH_RE.test(attrs) || attrs.includes("<"))) {
+      from = attrsStart;
+      continue;
+    }
+    const end = attachmentBodyEnd(s, tagEnd + 1, serializedOnly);
     if (end < 0) {
       from = attrsStart;
       continue;
     }
-    const attrs = s.slice(attrsStart, tagEnd);
     const kind = ATTR_KIND_RE.exec(attrs)?.[1];
     const lm = ATTR_LINES_RE.exec(attrs);
     let lines: LineRange | null = null;
@@ -263,38 +277,40 @@ export function extractSessionAssetsXml(content: string): string {
 /** What a transcript shows in place of piped stdin, as **`mention.StdinLabel`**. */
 export const STDIN_LABEL = "[stdin]";
 
-function stripSessionAssetNotes(raw: string): string {
-  // Strip <coddy_session_assets> blocks — backend-injected, not for display.
-  const withoutAssets = raw.replace(
-    /\n*<coddy_session_assets>[\s\S]*?<\/coddy_session_assets>/gi,
-    "",
+// The server appends a single upload note. Match the last opener, not one
+// quoted in the user's question, and remove only the inserted separator.
+function withoutUploadNote(text: string): string {
+  const modern = text.endsWith("</coddy_session_assets>");
+  if (
+    !modern &&
+    !text.endsWith(
+      "You can read these files directly or copy them to the workspace as needed.]",
+    )
+  )
+    return text;
+  const start = text.lastIndexOf(
+    modern
+      ? "<coddy_session_assets>"
+      : "[Uploaded files saved to session assets (read-only):\n",
   );
-  // Strip legacy bracket annotation from older sessions.
-  return withoutAssets.replace(
-    /\n\n\[Uploaded files saved to session assets \(read-only\):\n[\s\S]*?You can read these files directly or copy them to the workspace as needed\.\]/g,
-    "",
-  );
+  if (start < 0 || !text.includes("\n- ", start)) return text;
+  if (start === 0) return "";
+  if (text[start - 1] !== "\n") return text;
+  // A rewind edit reattaches the note with one newline, a fresh send with two.
+  return text.slice(0, start - (text[start - 2] === "\n" ? 2 : 1));
 }
 
-/**
- * What prompt recall restores into the composer for a persisted user message:
- * only the plain text spans outside **`<coddy_attachment>`** blocks, with
- * session asset upload notes stripped from those spans. Never manufactures
- * **`@path`** mentions or **`[stdin]`** labels for attachment blocks.
- */
+/** Restore typed text, not the file labels that the transcript displays. */
 export function stripCoddyAttachmentsForPromptRecall(raw: string): string {
-  const blocks = attachmentBlocks(raw);
-  if (blocks.length === 0) {
-    return stripSessionAssetNotes(raw);
-  }
-  let plain = "";
+  let prompt = "";
   let last = 0;
-  for (const blk of blocks) {
-    plain += stripSessionAssetNotes(raw.slice(last, blk.start));
-    last = blk.end;
+  for (const block of attachmentBlocks(raw, true)) {
+    // contentBlocksToText joins text and resources with exactly two newlines.
+    const before = raw.slice(last, block.start);
+    prompt += before.endsWith("\n\n") ? before.slice(0, -2) : before;
+    last = block.end;
   }
-  plain += stripSessionAssetNotes(raw.slice(last));
-  return plain.replace(/\n{3,}/g, "\n\n");
+  return withoutUploadNote(prompt + raw.slice(last));
 }
 
 /**
@@ -309,7 +325,16 @@ export function stripCoddyAttachmentsForPromptRecall(raw: string): string {
  * blocks and the legacy bracket annotation entirely.
  */
 export function stripCoddyAttachmentsForUserDisplay(raw: string): string {
-  const s = stripSessionAssetNotes(raw);
+  // Strip <coddy_session_assets> blocks — backend-injected, not for display.
+  let s = raw.replace(
+    /\n*<coddy_session_assets>[\s\S]*?<\/coddy_session_assets>/gi,
+    "",
+  );
+  // Strip legacy bracket annotation from older sessions.
+  s = s.replace(
+    /\n\n\[Uploaded files saved to session assets \(read-only\):\n[\s\S]*?You can read these files directly or copy them to the workspace as needed\.\]/g,
+    "",
+  );
 
   const blocks = attachmentBlocks(s);
   const firstBlock = blocks[0];

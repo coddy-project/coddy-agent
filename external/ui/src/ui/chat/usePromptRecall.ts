@@ -5,7 +5,7 @@ import type { TranscriptItem } from "./types";
 const STOP_HOOK_PREFIX = "[Stop hook] ";
 
 function recallableText(item: TranscriptItem): string | null {
-  if (item.type !== "user_message") return null;
+  if (item.type !== "user_message" || item.optimistic) return null;
   if (item.content.startsWith(STOP_HOOK_PREFIX)) return null;
   const text = stripCoddyAttachmentsForPromptRecall(item.content);
   return text.trim() ? text : null;

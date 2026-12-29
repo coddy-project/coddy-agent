@@ -7158,6 +7158,7 @@ export function App() {
         type: "user_message",
         content: text,
         createdAtUtc: new Date().toISOString(),
+        optimistic: true,
         ...(opts?.files && opts.files.length > 0
           ? { files: optimisticUserFiles(opts.files) }
           : {}),

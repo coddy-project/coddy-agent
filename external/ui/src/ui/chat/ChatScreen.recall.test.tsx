@@ -146,6 +146,20 @@ test("recall uses the full visible user text only", () => {
     'Check @src/app.go\n\n<coddy_attachment path="src/app.go"><![CDATA[package main\n<coddy_session_assets>]]></coddy_attachment>' +
     '<coddy_attachment path="rules/style.md" kind="rule"><![CDATA[rule body]]></coddy_attachment>' +
     "\n\n<coddy_session_assets>\n- /tmp/sess/assets/spec.pdf (spec.pdf)\n</coddy_session_assets>";
+  const literalAttachmentPrompt =
+    "Line one\n\n\nExplain <coddy_attachment> in @example.txt";
+  const literalAttachmentRaw =
+    `${literalAttachmentPrompt}\n\n` +
+    '<coddy_attachment path="example.txt" name="example.txt">\n<![CDATA[left </coddy_attachment> right]]>\n</coddy_attachment>';
+  const literalAssetPrompt = "Explain <coddy_session_assets> in this request";
+  const literalAssetRaw =
+    `${literalAssetPrompt}\n\n` +
+    "<coddy_session_assets>Uploaded files saved to session assets (read-only). You can read or copy them:\n- /tmp/sess/assets/note.txt\n</coddy_session_assets>";
+  const legacyPrompt =
+    "Quote\n\n[Uploaded files saved to session assets (read-only):\nnot a note";
+  const legacyRaw =
+    `${legacyPrompt}\n\n` +
+    "[Uploaded files saved to session assets (read-only):\n- /tmp/sess/assets/old.txt\nYou can read these files directly or copy them to the workspace as needed.]";
 
   const items: TranscriptItem[] = [
     user("u1", longUnicode),
@@ -189,19 +203,56 @@ test("recall uses the full visible user text only", () => {
       "u7",
       '<coddy_attachment path="notes.md"><![CDATA[body]]></coddy_attachment>',
     ),
+    user(
+      "u_stdin",
+      '<coddy_attachment path="stdin" name="stdin" kind="stdin">\n<![CDATA[piped diff]]>\n</coddy_attachment>',
+    ),
+    user("u_att", literalAttachmentRaw),
+    {
+      id: "mid_pending",
+      type: "user_message",
+      content: "in flight",
+      optimistic: true,
+    },
+    user("u_asset", literalAssetRaw),
+    user("u_legacy", legacyRaw),
+    user(
+      "edited",
+      'Edited @x\n<coddy_session_assets>\n- /tmp/file.png\n</coddy_session_assets>\n\n<coddy_attachment path="x"><![CDATA[body]]></coddy_attachment>',
+    ),
     user("u8", "@notes.md"),
+    {
+      id: "pending",
+      type: "user_message",
+      content: "not yet sent",
+      optimistic: true,
+    },
   ];
-  const { container, field, press } = mount({ items });
+  const { container, field, press, update } = mount({ items });
   for (const [key, expected] of [
     ["ArrowUp", "@notes.md"],
-    ["ArrowUp", "Check @src/app.go\n\n"],
+    ["ArrowUp", "Edited @x"],
+    ["ArrowUp", legacyPrompt],
+    ["ArrowUp", literalAssetPrompt],
+    ["ArrowUp", literalAttachmentPrompt],
+    ["ArrowUp", "Check @src/app.go"],
     ["ArrowUp", longUnicode],
-    ["ArrowDown", "Check @src/app.go\n\n"],
+    ["ArrowDown", "Check @src/app.go"],
+    ["ArrowDown", literalAttachmentPrompt],
+    ["ArrowDown", literalAssetPrompt],
+    ["ArrowDown", legacyPrompt],
+    ["ArrowDown", "Edited @x"],
     ["ArrowDown", "@notes.md"],
+    ["ArrowDown", ""],
   ] as const) {
     press(key);
     expect(field.value).toBe(expected);
   }
+  update({
+    items: [...items.slice(0, -1), user("pending", "not yet sent")],
+  });
+  press("ArrowUp");
+  expect(field.value).toBe("not yet sent");
   const chips = Array.from(
     container.querySelectorAll(".msg-user-file-chip-name"),
     (el) => el.textContent,
