@@ -53,6 +53,9 @@ const ATTR_PATH_RE = /\bpath="([^"]*)"/;
 const ATTR_LINES_RE = /\blines="([0-9]{1,9})-([0-9]{1,9})"/;
 const ATTR_MENTION_RE = /\bmention="([^"]*)"/;
 const ATTR_KIND_RE = /\bkind="([^"]*)"/;
+// Mirrors mention.Attachment.XML(): exact attribute order, XML-escaped values.
+const SERIALIZED_ATTRS_RE =
+  /^ path="[^"<>\r\n]+" name="[^"<>\r\n]+"(?: lines="[1-9][0-9]*-[1-9][0-9]*")?(?: kind="[^"<>\r\n]+")?(?: mention="[^"<>\r\n]+")?$/;
 
 type LineRange = { start: number; end: number };
 
@@ -79,6 +82,18 @@ function attachmentBodyEnd(
   from: number,
   serializedOnly: boolean,
 ): number {
+  if (serializedOnly) {
+    if (!s.startsWith(`\n${CDATA_OPEN}`, from)) return -1;
+    let i = from + 1;
+    while (s.startsWith(CDATA_OPEN, i)) {
+      const k = s.indexOf(CDATA_CLOSE, i + CDATA_OPEN.length);
+      if (k < 0) return -1;
+      i = k + CDATA_CLOSE.length;
+    }
+    return s.startsWith(`\n${ATTACHMENT_CLOSE_TAG}`, i)
+      ? i + 1 + ATTACHMENT_CLOSE_TAG.length
+      : -1;
+  }
   let i = from;
   for (;;) {
     let j = i;
@@ -97,11 +112,8 @@ function attachmentBodyEnd(
       continue;
     }
     if (s.startsWith(ATTACHMENT_CLOSE_TAG, j)) {
-      if (serializedOnly && i === from) return -1;
       return j + ATTACHMENT_CLOSE_TAG.length;
     }
-    // A literal tag in a question must not consume the next file's CDATA.
-    if (serializedOnly) return -1;
     const k = s.indexOf(ATTACHMENT_CLOSE_TAG, i);
     if (k < 0) {
       return -1;
@@ -126,6 +138,14 @@ function attachmentBlocks(
       break;
     }
     const attrsStart = start + ATTACHMENT_OPEN_TAG.length;
+    if (
+      serializedOnly &&
+      start > 0 &&
+      !(start >= 2 && s[start - 1] === "\n" && s[start - 2] === "\n")
+    ) {
+      from = attrsStart;
+      continue;
+    }
     const tagEnd = s.indexOf(">", attrsStart);
     const first = s[attrsStart];
     if (
@@ -136,12 +156,15 @@ function attachmentBlocks(
       continue;
     }
     const attrs = s.slice(attrsStart, tagEnd);
-    if (serializedOnly && (!ATTR_PATH_RE.test(attrs) || attrs.includes("<"))) {
+    if (serializedOnly && !SERIALIZED_ATTRS_RE.test(attrs)) {
       from = attrsStart;
       continue;
     }
     const end = attachmentBodyEnd(s, tagEnd + 1, serializedOnly);
-    if (end < 0) {
+    if (
+      end < 0 ||
+      (serializedOnly && end < s.length && !s.startsWith("\n\n", end))
+    ) {
       from = attrsStart;
       continue;
     }
@@ -277,27 +300,48 @@ export function extractSessionAssetsXml(content: string): string {
 /** What a transcript shows in place of piped stdin, as **`mention.StdinLabel`**. */
 export const STDIN_LABEL = "[stdin]";
 
-// The server appends a single upload note. Match the last opener, not one
-// quoted in the user's question, and remove only the inserted separator.
+const MODERN_ASSETS_HEADER =
+  "<coddy_session_assets>Uploaded files saved to session assets (read-only). You can read or copy them:";
+const MODERN_ASSETS_FOOTER = "\n</coddy_session_assets>";
+const LEGACY_ASSETS_HEADER =
+  "[Uploaded files saved to session assets (read-only):";
+const LEGACY_ASSETS_FOOTER =
+  "\nYou can read these files directly or copy them to the workspace as needed.]";
+
+function stripTrailingAssetBlock(
+  text: string,
+  header: string,
+  footer: string,
+): string | null {
+  if (!text.endsWith(footer)) return null;
+  let pos = text.length - footer.length;
+  let count = 0;
+  while (pos > 0) {
+    const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+    const line = text.slice(lineStart, pos);
+    if (line.startsWith("- ") && line.slice(2).trim().length > 0) {
+      count++;
+      if (lineStart === 0) return null;
+      pos = lineStart - 1;
+      continue;
+    }
+    if (count === 0 || line !== header) return null;
+    if (lineStart === 0) return "";
+    // A rewind edit reattaches the note with one newline, a fresh send with two.
+    return text.slice(0, lineStart - (text[lineStart - 2] === "\n" ? 2 : 1));
+  }
+  return null;
+}
+
+// The server appends a single upload note at EOF. Walk backwards through the
+// generated "- <path>" lines to the exact header so markers inside a filename
+// or a user's question cannot confuse the boundary.
 function withoutUploadNote(text: string): string {
-  const modern = text.endsWith("</coddy_session_assets>");
-  if (
-    !modern &&
-    !text.endsWith(
-      "You can read these files directly or copy them to the workspace as needed.]",
-    )
-  )
-    return text;
-  const start = text.lastIndexOf(
-    modern
-      ? "<coddy_session_assets>"
-      : "[Uploaded files saved to session assets (read-only):\n",
+  return (
+    stripTrailingAssetBlock(text, MODERN_ASSETS_HEADER, MODERN_ASSETS_FOOTER) ??
+    stripTrailingAssetBlock(text, LEGACY_ASSETS_HEADER, LEGACY_ASSETS_FOOTER) ??
+    text
   );
-  if (start < 0 || !text.includes("\n- ", start)) return text;
-  if (start === 0) return "";
-  if (text[start - 1] !== "\n") return text;
-  // A rewind edit reattaches the note with one newline, a fresh send with two.
-  return text.slice(0, start - (text[start - 2] === "\n" ? 2 : 1));
 }
 
 /** Restore typed text, not the file labels that the transcript displays. */
@@ -307,8 +351,13 @@ export function stripCoddyAttachmentsForPromptRecall(raw: string): string {
   for (const block of attachmentBlocks(raw, true)) {
     // contentBlocksToText joins text and resources with exactly two newlines.
     const before = raw.slice(last, block.start);
-    prompt += before.endsWith("\n\n") ? before.slice(0, -2) : before;
-    last = block.end;
+    if (before.endsWith("\n\n")) {
+      prompt += before.slice(0, -2);
+      last = block.end;
+    } else {
+      prompt += before;
+      last = raw.startsWith("\n\n", block.end) ? block.end + 2 : block.end;
+    }
   }
   return withoutUploadNote(prompt + raw.slice(last));
 }

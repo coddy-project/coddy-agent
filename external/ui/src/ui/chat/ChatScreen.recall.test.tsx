@@ -140,21 +140,55 @@ test("arrows recall sent messages in order without sending", () => {
   expect(onAttachedFilesChange).not.toHaveBeenCalled();
 });
 
+function attachmentXml(
+  path: string,
+  body: string,
+  extra = "",
+  name = path.split("/").pop() || path,
+): string {
+  return `<coddy_attachment path="${path}" name="${name}"${extra ? ` ${extra}` : ""}>\n<![CDATA[${body}]]>\n</coddy_attachment>`;
+}
+
+function sessionAssetsXml(...paths: string[]): string {
+  return (
+    "<coddy_session_assets>Uploaded files saved to session assets (read-only). You can read or copy them:\n" +
+    paths.map((p) => `- ${p}`).join("\n") +
+    "\n</coddy_session_assets>"
+  );
+}
+
 test("recall uses the full visible user text only", () => {
   const longUnicode = "日本語テスト 🚀 ".repeat(24) + "\nSecond line";
   const attachedMsgRaw =
-    'Check @src/app.go\n\n<coddy_attachment path="src/app.go"><![CDATA[package main\n<coddy_session_assets>]]></coddy_attachment>' +
-    '<coddy_attachment path="rules/style.md" kind="rule"><![CDATA[rule body]]></coddy_attachment>' +
-    "\n\n<coddy_session_assets>\n- /tmp/sess/assets/spec.pdf (spec.pdf)\n</coddy_session_assets>";
+    `Check @src/app.go\n\n` +
+    `${attachmentXml("src/app.go", "package main\n<coddy_session_assets>")}\n\n` +
+    `${attachmentXml("rules/style.md", "rule body", 'kind="rule"')}\n\n` +
+    sessionAssetsXml("/tmp/sess/assets/spec.pdf (spec.pdf)");
   const literalAttachmentPrompt =
     "Line one\n\n\nExplain <coddy_attachment> in @example.txt";
   const literalAttachmentRaw =
     `${literalAttachmentPrompt}\n\n` +
-    '<coddy_attachment path="example.txt" name="example.txt">\n<![CDATA[left </coddy_attachment> right]]>\n</coddy_attachment>';
+    attachmentXml("example.txt", "left </coddy_attachment> right");
   const literalAssetPrompt = "Explain <coddy_session_assets> in this request";
   const literalAssetRaw =
-    `${literalAssetPrompt}\n\n` +
-    "<coddy_session_assets>Uploaded files saved to session assets (read-only). You can read or copy them:\n- /tmp/sess/assets/note.txt\n</coddy_session_assets>";
+    `${literalAssetPrompt}\n\n` + sessionAssetsXml("/tmp/sess/assets/note.txt");
+  const openerFileAsset = sessionAssetsXml(
+    "/tmp/assets/report<coddy_session_assets>.txt",
+  );
+  const inlineExamplePrompt =
+    'Explain\n<coddy_attachment data-path="x"><![CDATA[example]]></coddy_attachment>';
+  const wrongAttrsPrompt =
+    'Compare\n\n<coddy_attachment path="x">\n<![CDATA[missing name]]>\n</coddy_attachment>\n\n' +
+    '<coddy_attachment name="x" path="x">\n<![CDATA[wrong order]]>\n</coddy_attachment>';
+  const assetQuestionPrompt =
+    "<coddy_session_assets>Which format is supported?\n- JSON\n- XML\n</coddy_session_assets>";
+  const sandwichedRaw =
+    `${attachmentXml("lead1.md", "1")}\n\n${attachmentXml("lead2.md", "2")}\n\n` +
+    `  Before \n\n\n` +
+    `${attachmentXml("mid1.md", "x ]]]]><![CDATA[> </coddy_attachment> y", 'lines="1-2" mention="~/mid1.md"')}\n\n` +
+    `${attachmentXml("mid2.md", "rule", 'kind="rule"')}\n\n` +
+    `  After  `;
+  const sandwichedExpected = "  Before \n\n\n  After  ";
   const legacyPrompt =
     "Quote\n\n[Uploaded files saved to session assets (read-only):\nnot a note";
   const legacyRaw =
@@ -190,23 +224,15 @@ test("recall uses the full visible user text only", () => {
     },
     user("u2", "[Stop hook] keep working"),
     user("u3", "", [{ name: "only.png", mimeType: "image/png" }]),
-    user(
-      "u4",
-      "<coddy_session_assets>\n- /tmp/sess/assets/pic.png (pic.png)\n</coddy_session_assets>",
-      [{ name: "pic.png", mimeType: "image/png" }],
-    ),
+    user("u4", sessionAssetsXml("/tmp/sess/assets/pic.png (pic.png)"), [
+      { name: "pic.png", mimeType: "image/png" },
+    ]),
     user("u5", "   \n  "),
     user("u6", attachedMsgRaw, [
       { name: "spec.pdf", mimeType: "application/pdf" },
     ]),
-    user(
-      "u7",
-      '<coddy_attachment path="notes.md"><![CDATA[body]]></coddy_attachment>',
-    ),
-    user(
-      "u_stdin",
-      '<coddy_attachment path="stdin" name="stdin" kind="stdin">\n<![CDATA[piped diff]]>\n</coddy_attachment>',
-    ),
+    user("u7", attachmentXml("notes.md", "body")),
+    user("u_stdin", attachmentXml("stdin", "piped diff", 'kind="stdin"')),
     user("u_att", literalAttachmentRaw),
     {
       id: "mid_pending",
@@ -215,12 +241,19 @@ test("recall uses the full visible user text only", () => {
       optimistic: true,
     },
     user("u_asset", literalAssetRaw),
+    user("u_with_opener_file", `Question\n\n${openerFileAsset}`),
+    user("u_example", inlineExamplePrompt),
+    user("u_wrong_attrs", wrongAttrsPrompt),
+    user("u_question", assetQuestionPrompt),
+    user("u_leading", `${attachmentXml("a.md", "body")}\n\nExplain`),
+    user("u_middle", sandwichedRaw),
     user("u_legacy", legacyRaw),
     user(
       "edited",
-      'Edited @x\n<coddy_session_assets>\n- /tmp/file.png\n</coddy_session_assets>\n\n<coddy_attachment path="x"><![CDATA[body]]></coddy_attachment>',
+      `Edited @x\n${sessionAssetsXml("/tmp/file.png")}\n\n${attachmentXml("x", "body")}`,
     ),
     user("u8", "@notes.md"),
+    user("onlyUpload", openerFileAsset),
     {
       id: "pending",
       type: "user_message",
@@ -228,24 +261,28 @@ test("recall uses the full visible user text only", () => {
       optimistic: true,
     },
   ];
+  const expectedHistory = [
+    longUnicode,
+    "Check @src/app.go",
+    literalAttachmentPrompt,
+    literalAssetPrompt,
+    "Question",
+    inlineExamplePrompt,
+    wrongAttrsPrompt,
+    assetQuestionPrompt,
+    "Explain",
+    sandwichedExpected,
+    legacyPrompt,
+    "Edited @x",
+    "@notes.md",
+  ];
   const { container, field, press, update } = mount({ items });
-  for (const [key, expected] of [
-    ["ArrowUp", "@notes.md"],
-    ["ArrowUp", "Edited @x"],
-    ["ArrowUp", legacyPrompt],
-    ["ArrowUp", literalAssetPrompt],
-    ["ArrowUp", literalAttachmentPrompt],
-    ["ArrowUp", "Check @src/app.go"],
-    ["ArrowUp", longUnicode],
-    ["ArrowDown", "Check @src/app.go"],
-    ["ArrowDown", literalAttachmentPrompt],
-    ["ArrowDown", literalAssetPrompt],
-    ["ArrowDown", legacyPrompt],
-    ["ArrowDown", "Edited @x"],
-    ["ArrowDown", "@notes.md"],
-    ["ArrowDown", ""],
-  ] as const) {
-    press(key);
+  for (const expected of [...expectedHistory].reverse()) {
+    press("ArrowUp");
+    expect(field.value).toBe(expected);
+  }
+  for (const expected of [...expectedHistory.slice(1), ""]) {
+    press("ArrowDown");
     expect(field.value).toBe(expected);
   }
   update({
