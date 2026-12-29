@@ -78,9 +78,15 @@ func (b *StdinBuffer) drain() {
 			}
 			return
 		}
-		seq := make([]byte, n)
-		copy(seq, b.buf[:n])
+		report := b.buf[:n]
 		b.buf = b.buf[n:]
+		if isMouseReport(report) {
+			if _, _, _, ok := ParsePanelMouse(report); !ok {
+				continue
+			}
+		}
+		seq := make([]byte, n)
+		copy(seq, report)
 		if string(seq) == pasteStart {
 			b.inPast = true
 			continue

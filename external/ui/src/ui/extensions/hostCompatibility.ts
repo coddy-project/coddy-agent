@@ -1,6 +1,6 @@
 import { productOfInfo, type Product } from "../product";
 
-export const LATEST_EXTENSION_API = 4;
+export const LATEST_EXTENSION_API = 5;
 
 export function supportsExtensionAPI(api: number): boolean {
   return Number.isInteger(api) && api >= 1 && api <= LATEST_EXTENSION_API;
@@ -17,6 +17,10 @@ export function unsupportedAPIFromError(message: string) {
 }
 
 export const EXTENSION_FEATURES = Object.freeze([
+  "views.wasm.v1",
+  "views.draw.v1",
+  "views.virtuallist.v1",
+  "changes.steps.v1",
   "api.namespaces.v1",
   "ui.slots.v1",
   "ui.navigation.v1",

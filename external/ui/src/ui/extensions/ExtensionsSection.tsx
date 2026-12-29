@@ -1,4 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from "react";
+import { ViewPreferences } from "./PortableViews";
 import { useT } from "../i18n/I18nProvider";
 import { useConfirm } from "../components/useConfirm";
 import { extensionRequest, useExtensions } from "./ExtensionsProvider";
@@ -170,6 +171,9 @@ function ExtensionList({
               {entry.name}
               <span className="extension-card-version">v{entry.version}</span>
             </div>
+            {entry.enabled && entry.api === 5 && entry.views && (
+              <ViewPreferences entry={entry} />
+            )}
             {entry.description ? (
               <div className="extension-card-desc">{entry.description}</div>
             ) : null}

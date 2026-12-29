@@ -182,7 +182,7 @@ export class ProviderCatalog {
     ) => {
       signal.throwIfAborted();
       if (
-        entry.api !== 4 ||
+        ![4, 5].includes(entry.api) ||
         !entry.permissions?.includes("ui.alter") ||
         ((key === "preset" || key === "field") &&
           !entry.permissions.includes("config.write"))

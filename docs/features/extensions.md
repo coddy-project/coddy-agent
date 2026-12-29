@@ -6,6 +6,77 @@ An extension can add pages, panels and menu actions, process incoming turn data,
 
 Start with [Your first JavaScript extension](../tutorials/first-extension.md) for a short walkthrough, or use the [example index](https://github.com/coddy-project/coddy-extentions/blob/main/README.md).
 
+## Portable views in API v5
+
+A package can provide a single view for the interactive console and Web UI. Use `views.surfaces` to allow `["web","cli"]` or one of them. A panel or recommendation can narrow that set and use `default_surfaces` to start on just one client. Operators can override the default per contribution in Settings or with `/extensions filetree/main web off`. Use `reset` to restore the manifest default. Coddy saves visibility preferences for the installed extension, not for individual chats.
+
+In the web UI, `left` and `right` go to the corresponding workspace docks; `chat.after` and `afterTurn` go after the chat; `belowPrompt` and `footer` go to the workspace footer. `abovePrompt`, `spinner` and `overlay` currently render inline before the composer. In the console, `left` and `right` use a side dock at 100 columns or wider and render above the prompt on narrower terminals; `footer` and `belowPrompt` render below it, and other placements render above it unless the panel declares `overlay` with a command. The narrow console ignores the `overlay` fallback.
+
+![FileTree panel on the left of the desktop workspace](../assets/extensions/filetree-panel-dark-1280.png)
+
+*FileTree on the left of the desktop workspace.*
+
+![FileTree panel above the composer on a narrow screen](../assets/extensions/filetree-panel-dark-390.png)
+
+*FileTree above the composer on a narrow screen.*
+
+In the console, run `/filetree` to focus the panel. Select a file with Tab or the arrow keys and press Enter to preview it. Esc returns focus to the prompt without closing the preview. Use `/filetree close` to hide the panel.
+
+![FileTree previews README.md beside the output of the extensions command](../assets/extensions/filetree-console-dark-1280.png)
+
+*After `/extensions filetree/main web off`, FileTree stays open in the console.*
+
+Run `coddy extensions validate ZIP` and `coddy extensions install ZIP`, review the digest and permissions, then use `coddy extensions enable ID SHA256`. In the console type `/extensions` to inspect visibility. The [seven example packages and API reference](https://github.com/coddy-project/coddy-extentions/blob/e883abdcb1cf2fe1dbd0b04327ff9d10114d8e23/api-v5/README.md) cover JavaScript controllers, WASM drawing and virtual rows, interactive tasks, edit history and card predicates.
+
+When the console connects to a local `coddy serve`, the service runs its panels so they receive edits from the same session. With `--remote`, the console only receives turn, tool and usage updates. If a folder moves, refresh its parent. After a panel error, focus the panel and press Enter to retry or use Retry in the Web UI.
+
+In the console, Page Up and Page Down account for the height of each list item. After `/resume`, forms from the previous session close. A drawing region shortcut (`regions[].key`) takes a single Unicode code point, such as `я`. A panel with `workspace.read` receives the file list on its first render even when it subscribes to `file.editApplied`.
+
+Use `/extensions focus filetree/main` to focus a panel by ID even if it has no command of its own. If the panel's storage changes, a new revision of the same frame arrives, or the local service disconnects during input, review the unconfirmed text and copy it before closing the recovery form. Coddy does not bind that text to a different task and adds a reply to the draft only after the host accepts it. Changing browser settings unrelated to authentication does not invalidate the panel token.
+
+Workspace directory listing reads at most 1,000 entries before filtering dot names and symbolic links. File previews skip dot names and symbolic links and read at most 4,096 bytes.
+
+For panels that accumulate events, subscribe to `history.gap`. On a gap, discard stale counters and mark the history incomplete. The host checks recommendations only for turns it observed from start to finish without gaps.
+
+The host gives the entire guest refresh, including event processing, two seconds; a refresh mounting a new panel gets 30 seconds. QuickJS batches subscribed events in groups of up to 32 while preserving their order.
+
+For concurrent updates, send `versioned: true` with `kv.get`. Pass the returned `version` as `if_match` in `kv.put`. If another writer has changed the value, the host returns `{"ok":false,"conflict":true}` and leaves the stored value intact. Read it again before retrying.
+
+### Console layouts
+
+Use `/extensions` to find the ID of an enabled panel. Only the operator can replace the chat or editor. One panel at a time can take over these areas or open a window. The header, footer, permission requests and questions stay under Coddy's control.
+
+Try the Scratchpad example from the repository root. Replace `SHA256` with the digest printed by `install` after checking the permissions.
+
+```sh
+python3 -m zipfile -c scratchpad.zip examples/cli/extension-layout/manifest.json examples/cli/extension-layout/main.js
+coddy extensions validate scratchpad.zip
+coddy extensions install scratchpad.zip
+coddy extensions enable scratchpad SHA256
+```
+
+Run `/extensions full scratchpad/notes` to replace both the transcript and the prompt. With an `input` selected, Enter sends the field to the panel, not to the model or shell. Tab and Shift+Tab move between controls when the field is empty. Scratchpad keeps the last six notes in memory until the controller unloads.
+
+![Scratchpad with two notes and a third in the input field](../assets/extensions/scratchpad-full-dark-1280.png)
+
+*The panel has its own field. Coddy keeps the original draft separate.*
+
+Use `/extensions editor scratchpad/notes` to keep the transcript visible. To replace only the transcript, try `/extensions chat filetree/main` with FileTree enabled. F6 switches focus between that panel and the native prompt.
+
+![Scratchpad editor below the output of a local command](../assets/extensions/scratchpad-editor-dark-1280.png)
+
+*The command output stays visible while you edit a note.*
+
+`/scratchpad` opens a centered window because the manifest sets `placement` to `overlay` and declares a command. Use `/extensions popup scratchpad/notes 31 7 62 10` to choose the column, row, width and height in terminal cells. Coordinates start at zero. Omit all four numbers to center the window. The minimum size is 12 columns by 5 rows. Coddy fits the window to the terminal on resize.
+
+![Undo selected in the Scratchpad window over the transcript](../assets/extensions/scratchpad-popup-dark-1280.png)
+
+*Clicking Undo removed the last note.*
+
+`/extensions mouse on` enables left clicks on buttons, fields and drawing regions. The wheel pages through virtual lists. This requires a terminal with SGR mouse reporting. Mouse input is off by default. These layouts and mouse mode use the alternate screen.
+
+When the panel has focus, press Esc to leave the layout. Ctrl+G restores the native layout and turns off mouse reporting. If the panel field still contains text, Coddy opens a recovery dialog so you can copy it. The original draft stays in the chat input. Switching sessions, disabling the panel or replacing its package ends the takeover.
+
 ## Install and enable
 
 ![Extensions settings with an installed package](../assets/extensions/extensions-settings-dark-1280.png)
@@ -52,7 +123,19 @@ The id uses lowercase ASCII letters, digits and hyphens, starts with a letter an
 
 Before the first app render, the browser fetches the enabled packages' `ui.styles` and the legacy engine's `ui.compat_styles` and installs them. Activation adopts the same nodes later, so nothing flashes or loads twice. This gate waits for CSS only, never for JavaScript evaluation or `activate()`; a stalled or broken asset gives up after five seconds and is reported on the extension card instead of holding the app off the screen.
 
-The optional top-level `permissions` lists the scopes the package declares: `ui.page`, `ui.alter`, `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec`, `net.fetch`, `events.publish`, `ide.actions`, `api.publish`, `hooks.run`, `permissions.decide`, `tools.execute`, `context.submit`, `context.manage`, `kv`, `config.read`, `config.write` and `llm.complete`. The vocabulary is closed - at most 32 dotted lowercase names, and an unknown one is refused at install. Enablement stays the authority gate for browser code; v2 backend host calls also check these scopes and the calling tool's `uses`.
+The optional `permissions` array accepts up to 32 scopes. Coddy rejects packages that declare unknown scopes. API v5 adds `views.render`, `views.commands`, `views.draft`, `views.recommend`, `usage.read`, `changes.read`, `activity.read` and `agents.read` for panels and recommendations. Declare each renderer scope in both `permissions` and the renderer's `uses`. Browser code runs only after you enable the package. Host calls from a backend also check the calling tool's `uses`.
+
+| Area | Other supported scopes |
+| --- | --- |
+| Browser and IDE | `ui.page`, `ui.alter`, `ide.actions` |
+| Sessions | `sessions.read`, `sessions.assets.write`, `sessions.title`, `sessions.prompt`, `sessions.append`, `sessions.stop` |
+| Workspace and processes | `workspace.switch`, `workspace.read`, `workspace.write`, `process.exec` |
+| Storage and configuration | `kv`, `config.read`, `config.write`, `blobs` |
+| Channels | `channels.listen`, `channels.serve`, `channels.deliver`, `channels.commands`, `messages.transform` |
+| Events and automation | `events.publish`, `events.read`, `events.content.read`, `hooks.run`, `schedules.run` |
+| Questions and permissions | `questions.ask`, `questions.answer`, `permissions.answer`, `permissions.decide` |
+| Tools and context | `tools.execute`, `tools.call`, `context.submit`, `context.manage`, `llm.complete` |
+| Network and API | `net.fetch`, `api.publish`, `crypto.hmac` |
 
 `required_features` names the API capabilities the package needs, such as `composer.controls`, `stream.text`, `providers.upsert` or `theme.color`. `engines.coddy` holds space-separated semver comparisons, for example `>=1.4.23 <2.0.0`. Coddy checks both before it reads or imports the module. A missing feature or an incompatible host leaves an actionable error in Settings and runs no package code.
 
@@ -570,7 +653,7 @@ python -m zipfile -c stream-tools.zip manifest.json main.js
 
 ## Extensions API v2
 
-API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds; a package with `api` 5 or higher is refused at installation with an unsupported-version error.
+API v2 adds server-side WASM backends, agent tools, custom modes, commands, mention providers and turn context. A package may be manifest-only, UI-only, backend-only or combine both sides. API 1 packages keep the existing browser behavior. A package on API 3 has all of this as well, plus what the next section adds. Coddy supports API versions 1 through 5 and rejects packages that require a later version.
 
 ![Extensions v2 package, backend runtime and browser WebAssembly paths](../assets/diagrams/extensions-v2.png)
 
@@ -717,7 +800,7 @@ No manifest key is needed for a frontend `.wasm` file. The complete `wasm-ui` ex
 
 ## Extensions API v3
 
-API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, a package with `api` 5 or higher is refused at installation, and packages on API 1 and 2 run as before.
+API v3 is API v2 plus what a backend needs to carry a conversation between Coddy and a messenger: a backend that stays loaded while it is called many times a second, a network policy with host-side secret substitution, file bodies that stay outside the module's memory, and a clock. It is opt-in. A package asks for it with `"api": 3`, and packages on API 1 and 2 run as before. Coddy rejects packages with `api` above 5.
 
 ### A module built by a toolchain
 
@@ -979,7 +1062,7 @@ A package on API 1 or 2 that declares one of them is refused at installation, an
 
 ## Extensions API v4
 
-Set `"api": 4` for synchronous WASM hooks, editor execution and context attached to one submission. API 1 through 3 packages continue to work. If `api` exceeds 4, installation reports the requested API and the supported range. The web client also checks the API before loading styles, themes or JavaScript from a newer server. The UI SDK keeps `coddy.api` at `1`. Use `required_features` to check specific capabilities.
+Set `"api": 4` for synchronous WASM hooks, editor execution and context attached to one submission. API 1 through 3 packages continue to work. If `api` exceeds 5, installation reports the requested API and the supported range. The web client also checks the API before loading styles, themes or JavaScript from a newer server. The UI SDK keeps `coddy.api` at `1`. Use `required_features` to check specific capabilities.
 
 ### Workspace and submission context
 

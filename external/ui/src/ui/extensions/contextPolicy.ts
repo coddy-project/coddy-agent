@@ -35,8 +35,11 @@ type Registration = {
 const live = new Map<Owner, Registration>();
 function manage(owner: Owner, signal: AbortSignal) {
   signal.throwIfAborted();
-  if (owner.api !== 4 || !owner.permissions?.includes("context.manage"))
-    throw new Error("Requires API 4 and context.manage");
+  if (
+    ![4, 5].includes(owner.api) ||
+    !owner.permissions?.includes("context.manage")
+  )
+    throw new Error("Requires API 4 or 5 and context.manage");
 }
 function copyCatalog(value: CatalogOptions) {
   return {
@@ -81,8 +84,11 @@ export function contextPolicyAPI(
   };
   async function stats(sessionId?: string) {
     signal.throwIfAborted();
-    if (owner.api !== 4 || !owner.permissions?.includes("sessions.read"))
-      throw new Error("Requires API 4 and sessions.read");
+    if (
+      ![4, 5].includes(owner.api) ||
+      !owner.permissions?.includes("sessions.read")
+    )
+      throw new Error("Requires API 4 or 5 and sessions.read");
     const id = sessionId ?? current();
     if (!id) return null;
     const res = await fetch(
@@ -150,7 +156,7 @@ export function contextPolicyAPI(
       // Mirrors session.EstimateContextTokens, not a provider tokenizer.
       async estimate(text: string) {
         signal.throwIfAborted();
-        if (owner.api !== 4) throw new Error("Requires API 4");
+        if (![4, 5].includes(owner.api)) throw new Error("Requires API 4 or 5");
         let ascii = 0,
           other = 0;
         for (const c of text)

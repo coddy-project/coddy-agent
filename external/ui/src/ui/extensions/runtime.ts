@@ -111,6 +111,7 @@ import { contextPolicyAPI } from "./contextPolicy";
 import { submissionAPI } from "./submission";
 import { extensionWorkspace } from "./workspace";
 export type ExtensionEntry = {
+  views?: import("./PortableViews").PortableManifest;
   api: number;
   id: string;
   name: string;
