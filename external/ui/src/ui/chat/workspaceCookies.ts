@@ -1,4 +1,5 @@
 import { envStorageSuffix } from "../env/remoteEnv";
+import { parseAppHash } from "../scheduler/hashRoute";
 
 /**
  * What the start screen remembers in this browser, in cookies like the theme
@@ -87,7 +88,10 @@ export function takeDesktopWorkspaceHandoff(): {
   const url = new URL(window.location.href);
   const path = url.searchParams.get("desktop_workspace")?.trim() ?? "";
   const pending = url.searchParams.get("desktop_workspace_pending") === "1";
-  if (!path && !pending) {
+  if (
+    !url.searchParams.has("desktop_workspace") &&
+    !url.searchParams.has("desktop_workspace_pending")
+  ) {
     return { path: "", pending: false };
   }
   url.searchParams.delete("desktop_workspace");
@@ -105,7 +109,8 @@ export function takeDesktopWorkspaceDir(): string {
 }
 
 export type DesktopWorkspaceWait = {
-  done: Promise<void>;
+  /** A first send may already own the handoff when the reply arrives. */
+  done: Promise<string | undefined>;
   isSettled: () => boolean;
   /** A manual folder pick settles the wait without applying a late answer. */
   finish: () => void;
@@ -122,8 +127,9 @@ export function waitForDesktopWorkspace(
 ): DesktopWorkspaceWait {
   let settled = false;
   let timer = 0;
-  let resolveDone = () => {};
-  const done = new Promise<void>((resolve) => {
+  let resolvedPath: string | undefined;
+  let resolveDone: (path?: string) => void = () => {};
+  const done = new Promise<string | undefined>((resolve) => {
     resolveDone = resolve;
   });
   const finish = () => {
@@ -131,7 +137,7 @@ export function waitForDesktopWorkspace(
     settled = true;
     window.clearTimeout(timer);
     window.removeEventListener("message", onMessage);
-    resolveDone();
+    resolveDone(resolvedPath);
   };
   const onMessage = (event: MessageEvent) => {
     if (
@@ -154,6 +160,7 @@ export function waitForDesktopWorkspace(
       return;
     }
     try {
+      resolvedPath = data.path;
       onPath(data.path);
     } finally {
       finish();
@@ -178,7 +185,7 @@ export function publishWorkspaceToDesktop(path: string, manual = false): void {
     return;
   }
   const frame = window.frameElement;
-  if (frame?.closest(".frames")) {
+  if (frame?.closest(".frames") && parseAppHash().branch !== "session") {
     const url = new URL(window.location.href);
     if (path) {
       url.searchParams.set("desktop_workspace", path);

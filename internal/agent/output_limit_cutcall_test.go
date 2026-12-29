@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -106,12 +107,51 @@ func TestPromptCacheOutputLimitCutToolCallIsLeftOutAndAppendOnly(t *testing.T) {
 	if err != nil || meta.Status != "failed" {
 		t.Fatalf("tool-call record = %+v, %v; want status failed", meta, err)
 	}
-	if res, err := session.ReadToolCallResult(dir, "call_w"); err != nil || !strings.Contains(res, "cut off") {
+	if res, err := session.ReadToolCallResult(dir, "call_w"); err != nil || !strings.Contains(res, "Tool not run:") {
 		t.Fatalf("tool-call result = %q, %v; want the reason", res, err)
 	}
 	if notice := st.TakeTurnStopNotice(); notice != "" {
 		t.Fatalf("a recovered turn left a stop notice: %q", notice)
 	}
+}
+
+func TestOutputLimitCutoffLiveResultAndStopNotice(t *testing.T) {
+	const id = "call_cutoff"
+	const want = "Tool not run: the model hit its max_tokens output limit (1234) before it finished writing the tool arguments. Reasoning can use part of that budget. This call made no changes. Raise models[].max_tokens or lower reasoning and retry. For a large write, ask the model to write in parts."
+	p := &outputLimitProvider{steps: []outputLimitStep{cutWriteStep("", cutWrite(id))}}
+	ag, st, sender := cutCallAgent(t, p, func(c *config.Config) {
+		c.Models[0].MaxTokens = 1234
+		llmRetryMax(0)(c)
+	})
+	if stop, err := runOutputLimitTurn(ag); err != nil || stop != string(acp.StopReasonMaxTokens) {
+		t.Fatalf("stop = %q, err = %v", stop, err)
+	}
+	if notice := st.TakeTurnStopNotice(); !strings.Contains(notice, "1234") {
+		t.Errorf("notice has no request limit: %q", notice)
+	}
+	found := false
+	for _, event := range sender.updates {
+		update, ok := event.(acp.ToolCallStatusUpdate)
+		if !ok || update.ToolCallID != id || update.Status != "failed" {
+			continue
+		}
+		found = true
+		metadata, _ := update.Meta["coddy"].(map[string]interface{})
+		data, _ := metadata["data"].(json.RawMessage)
+		if string(data) != `{"kind":"max_tokens_tool_cutoff","max_tokens":1234}` {
+			t.Errorf("data = %s", data)
+		}
+		if len(update.Content) != 1 || update.Content[0].Content.Text != want {
+			t.Errorf("content = %+v, want %q", update.Content, want)
+		}
+	}
+	if !found {
+		t.Fatal("no failed tool update")
+	}
+	if got, err := session.ReadToolCallResult(st.GetPersistedSessionDir(), id); err != nil || strings.TrimSpace(got) != want {
+		t.Errorf("saved result = %q, %v; want %q", got, err, want)
+	}
+	requireNoFile(t, st, cutWritePath)
 }
 
 // TestOutputLimitCutToolCallWithoutTextIsAnEmptyStep: a step that only thought

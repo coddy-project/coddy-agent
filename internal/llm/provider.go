@@ -179,6 +179,15 @@ type Message struct {
 	// Output holds the first lines of each call's output; the session's
 	// tool_calls folder keeps the whole.
 	AgentTools []AgentToolCall `json:"agent_tools,omitempty"`
+	// CutOffTool locates a display-only row that was never run. The tool-call
+	// sidecar stores its result and data; this is never a call in LLM history.
+	CutOffTool *CutOffToolRef `json:"cut_off_tool,omitempty"`
+}
+
+// CutOffToolRef links an assistant step to its discarded tool in the UI.
+type CutOffToolRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // RuntimeContext separates host instructions from runtime data that must keep
