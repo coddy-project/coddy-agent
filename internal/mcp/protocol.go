@@ -76,11 +76,11 @@ func modernHTTPError(status int, body []byte) error {
 	e := &rpcError{Code: response.Error.Code}
 	switch e.Code {
 	case -32601:
-		// A JSON-RPC method failure at a modern endpoint is not a missing URL.
+		// A missing method is not a missing endpoint. Never retry it over SSE.
 		if status != http.StatusNotFound {
 			return nil
 		}
-		return errors.New("mcp: HTTP 404: JSON-RPC -32601 method not found")
+		return errHTTPMethodNotFound
 	case -32020:
 		e.Message = "MCP request header mismatch"
 	case -32021:
@@ -94,9 +94,10 @@ func modernHTTPError(status int, body []byte) error {
 }
 
 var (
-	errTryLegacySSE = errors.New("legacy HTTP handshake rejected")
-	errConnClosed   = errors.New("connection closed")
-	errProbeClosed  = errors.New("stdio closed during discovery")
+	errHTTPMethodNotFound = errors.New("mcp: HTTP 404: JSON-RPC -32601 method not found")
+	errTryLegacySSE       = errors.New("legacy HTTP handshake rejected")
+	errConnClosed         = errors.New("connection closed")
+	errProbeClosed        = errors.New("stdio closed during discovery")
 )
 
 func legacyHTTPStatus(err error) bool {
@@ -170,7 +171,8 @@ func (c *conn) discover(ctx context.Context) (bool, error) {
 			}
 			return false, nil
 		}
-		if legacyHTTPStatus(err) || (stdio && errors.Is(err, context.DeadlineExceeded)) {
+		// Some initialization-based servers reject server/discover as an unknown method.
+		if errors.Is(err, errHTTPMethodNotFound) || legacyHTTPStatus(err) || (stdio && errors.Is(err, context.DeadlineExceeded)) {
 			return false, nil
 		}
 		return false, err
