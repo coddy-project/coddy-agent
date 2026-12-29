@@ -132,20 +132,64 @@ export function useTranscriptWindow(p: {
   const [win, setWin] = useState<RenderWindow>(OPENING_RENDER_WINDOW);
   const [jumpPinnedId, setJumpPinnedId] = useState<string | null>(null);
   const [lastKey, setLastKey] = useState(p.resetKey);
+  // Remember the first rendered row while the window's start is still implicit
+  // or dangling (for example a sparse tail page shorter than INITIAL_ROWS): if
+  // older rows prepend above it, pin startId to that row so prepended rows
+  // enter only through commitAbove/captureAnchor instead of shifting the view.
+  const [unanchoredHeadId, setUnanchoredHeadId] = useState<string | null>(() =>
+    enabled && items.length > 0 && items.length <= INITIAL_ROWS
+      ? items[0]!.id
+      : null,
+  );
+  let activeWin = win;
+  let activeUnanchoredHeadId = unanchoredHeadId;
   if (lastKey !== p.resetKey) {
+    activeWin = OPENING_RENDER_WINDOW;
+    activeUnanchoredHeadId = null;
     setLastKey(p.resetKey);
     setWin(OPENING_RENDER_WINDOW);
     setJumpPinnedId(null);
+    setUnanchoredHeadId(null);
   }
   const index = useMemo(() => rowIndexById(items), [items]);
+  const startAnchored =
+    activeWin.startId !== null && index.has(activeWin.startId);
+  if (enabled && !startAnchored && activeUnanchoredHeadId !== null) {
+    const movedTo = index.get(activeUnanchoredHeadId);
+    if (movedTo !== undefined && movedTo > 0) {
+      const anchored: RenderWindow = {
+        startId: activeUnanchoredHeadId,
+        endId: activeWin.endId,
+        start: movedTo,
+        end:
+          activeWin.endId === null
+            ? items.length
+            : Math.max(movedTo, activeWin.end),
+      };
+      activeWin = anchored;
+      activeUnanchoredHeadId = null;
+      setWin(anchored);
+      setUnanchoredHeadId(null);
+    }
+  }
   const range = useMemo(
     () =>
       enabled
-        ? resolveRenderWindow(items, index, win)
+        ? resolveRenderWindow(items, index, activeWin)
         : { start: 0, end: items.length },
-    [enabled, items, index, win],
+    [enabled, items, index, activeWin],
   );
-  const attached = !enabled || win.endId === null;
+  const nextUnanchoredHeadId =
+    enabled &&
+    !(activeWin.startId !== null && index.has(activeWin.startId)) &&
+    range.start === 0 &&
+    items.length > 0
+      ? items[0]!.id
+      : null;
+  if (nextUnanchoredHeadId !== activeUnanchoredHeadId) {
+    setUnanchoredHeadId(nextUnanchoredHeadId);
+  }
+  const attached = !enabled || activeWin.endId === null;
   const waitingIndices = useMemo(() => {
     const waiting: number[] = [];
     for (let i = items.length - 1; i >= 0; i--) {

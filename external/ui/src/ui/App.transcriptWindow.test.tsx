@@ -205,12 +205,13 @@ afterEach(() => {
 });
 
 async function openLongSession() {
-  render(
+  const view = render(
     <ConfirmProvider>
       <App />
     </ConfirmProvider>,
   );
   await waitFor(() => expect(prompts().length).toBeGreaterThan(0));
+  return view;
 }
 
 test("a long session opens on its newest page, numbered as the whole history", async () => {
@@ -379,4 +380,82 @@ test("a held older-page read in one session does not block or corrupt the next s
   await waitFor(() => expect(prompts()[0]).toBe("other 26"));
   expect(chat?.olderTranscriptLoad).toBe("idle");
   expect(chat?.transcriptOffset).toBe(100);
+});
+
+test("sliding to tail while a second older-page read is held clears the stale token without breaking the next jump", async () => {
+  await openLongSession();
+  // First older page succeeds: offset moves 180 -> 100.
+  await act(async () => chat!.onLoadOlderTranscript!());
+  await waitFor(() => expect(chat?.transcriptOffset).toBe(100));
+
+  // Hold the second older-page read (before=100), then return to tail.
+  holdQuery = "?limit=80&before=100";
+  let staleLoad: Promise<void> | undefined;
+  act(() => {
+    staleLoad = Promise.resolve(chat!.onLoadOlderTranscript!());
+  });
+  await waitFor(() => expect(held.has("?limit=80&before=100")).toBe(true));
+  await waitFor(() => expect(chat?.olderTranscriptLoad).toBe("loading"));
+
+  await act(async () => chat!.onReaderAtTailChange!(true));
+  await waitFor(() => expect(chat?.transcriptOffset).toBe(180));
+  expect(chat?.olderTranscriptLoad).toBe("idle");
+  expect(prompts()[0]).toBe("prompt 46");
+
+  // Starting a fresh jump must not be blocked by the stale before=100 token.
+  holdQuery = "?limit=80&before=180";
+  let nextLoad: Promise<void> | undefined;
+  act(() => {
+    nextLoad = Promise.resolve(chat!.onLoadOlderTranscript!());
+  });
+  await waitFor(() => expect(held.has("?limit=80&before=180")).toBe(true));
+  await waitFor(() => expect(chat?.olderTranscriptLoad).toBe("loading"));
+
+  // Settling the stale before=100 response must not clear the new jump's slot or rows.
+  held.get("?limit=80&before=100")!();
+  await act(async () => {
+    await staleLoad;
+  });
+  expect(chat?.olderTranscriptLoad).toBe("loading");
+  expect(chat?.transcriptOffset).toBe(180);
+
+  // Release the new before=180 read: it advances cleanly to 100, and the next page loads too.
+  holdQuery = null;
+  held.get("?limit=80&before=180")!();
+  await act(async () => {
+    await nextLoad;
+  });
+  await waitFor(() => expect(chat?.transcriptOffset).toBe(100));
+  expect(prompts()[0]).toBe("prompt 26");
+  expect(chat?.olderTranscriptLoad).toBe("idle");
+
+  await act(async () => chat!.onLoadOlderTranscript!());
+  await waitFor(() => expect(chat?.transcriptOffset).toBe(20));
+  expect(prompts()[0]).toBe("prompt 6");
+});
+
+test("unmounting App invalidates an in-flight older-page read before tool-call enrichment", async () => {
+  const view = await openLongSession();
+  holdQuery = "?limit=80&before=180";
+  let loaded: Promise<void> | undefined;
+  act(() => {
+    loaded = Promise.resolve(chat!.onLoadOlderTranscript!());
+  });
+  await waitFor(() => expect(held.has("?limit=80&before=180")).toBe(true));
+
+  const toolCallsBefore = fetchMock.mock.calls.filter((c) =>
+    String(c[0]).includes("/tool-calls?from=100&to=180"),
+  ).length;
+  expect(toolCallsBefore).toBe(0);
+
+  view.unmount();
+  held.get("?limit=80&before=180")!();
+  await act(async () => {
+    await loaded;
+  });
+
+  const toolCallsAfter = fetchMock.mock.calls.filter((c) =>
+    String(c[0]).includes("/tool-calls?from=100&to=180"),
+  ).length;
+  expect(toolCallsAfter).toBe(0);
 });

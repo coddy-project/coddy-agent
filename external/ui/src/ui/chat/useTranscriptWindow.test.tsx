@@ -380,3 +380,135 @@ test("changing transcriptGeneration invalidates pending attachToHead and attachT
   expect(onTail).not.toHaveBeenCalled();
   expect(handle.current?.attached).toBe(true);
 });
+
+test("prepending above a sparse tail slice shorter than INITIAL_ROWS anchors the old first row and grows through commitAbove", () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "requestAnimationFrame",
+    vi.fn((cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    }),
+  );
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: true })),
+  );
+  stick.current = false;
+
+  const tailRows: TranscriptItem[] = [
+    { id: "tail-0", type: "user_message", content: "tail prompt" },
+    { id: "tail-1", type: "assistant_message", content: "tall tail answer" },
+  ];
+  const olderRows: TranscriptItem[] = Array.from({ length: 20 }, (_, i) => ({
+    id: `old-${i}`,
+    type: i % 2 === 0 ? "user_message" : "assistant_message",
+    content: `old-${i}`,
+  }));
+  const handle = { current: null as TranscriptListHandle | null };
+  let scrollerEl: HTMLDivElement | null = null;
+  function SparseHarness({
+    list,
+    hasOlder,
+    olderLoad,
+  }: {
+    list: TranscriptItem[];
+    hasOlder: boolean;
+    olderLoad: "idle" | "loading" | "error";
+  }) {
+    const scrollerRef = useRef<HTMLDivElement>(null);
+    return (
+      <div
+        ref={(el) => {
+          scrollerRef.current = el;
+          scrollerEl = el;
+        }}
+      >
+        <TranscriptList
+          items={list}
+          sessionId="sparse"
+          scrollerRef={scrollerRef}
+          docScroll={false}
+          stickToBottomRef={stick}
+          hasOlder={hasOlder}
+          olderLoad={olderLoad}
+          onLoadOlder={() => {}}
+          handleRef={handle}
+          onAttachedChange={() => {}}
+          messageList={{ onEdit: () => {} }}
+        />
+      </div>
+    );
+  }
+
+  const { container, rerender } = render(
+    <SparseHarness list={tailRows} hasOlder={true} olderLoad="loading" />,
+  );
+  expect(
+    Array.from(container.querySelectorAll("[data-row-id]")).map(
+      (el) => (el as HTMLElement).dataset.rowId,
+    ),
+  ).toEqual(["tail-0", "tail-1"]);
+  expect(handle.current?.atHead).toBe(true);
+
+  // Prepend 20 older rows (e.g. before=197 resolves) while the next page fails (before=117 error).
+  // Must NOT pull 6 extra prepended rows into the DOM without commitAbove/captureAnchor.
+  rerender(
+    <SparseHarness
+      list={[...olderRows, ...tailRows]}
+      hasOlder={true}
+      olderLoad="error"
+    />,
+  );
+  expect(
+    Array.from(container.querySelectorAll("[data-row-id]")).map(
+      (el) => (el as HTMLElement).dataset.rowId,
+    ),
+  ).toEqual(["tail-0", "tail-1"]);
+  expect(handle.current?.atHead).toBe(false);
+
+  // When the animation frame grows one chunk above tail-0, captureAnchor compensates scrollTop
+  // so tail-0 stays at y=227 instead of jumping down to y=615.
+  expect(scrollerEl).not.toBeNull();
+  scrollerEl!.scrollTop = 0;
+  vi.spyOn(scrollerEl!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 800, 800),
+  );
+  const sentinel = container.querySelector(".transcript-earlier")!;
+  vi.spyOn(sentinel, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 180, 800, 40),
+  );
+  const tail0El = container.querySelector('[data-row-id="tail-0"]')!;
+  let mountedAbove = false;
+  vi.spyOn(tail0El, "getBoundingClientRect").mockImplementation(() => {
+    const count = container.querySelectorAll("[data-row-id]").length;
+    mountedAbove = count > 2;
+    return new DOMRect(0, mountedAbove ? 615 : 227, 800, 120);
+  });
+
+  const nextFrame = frames.at(-1);
+  expect(nextFrame).toBeTypeOf("function");
+  act(() => {
+    nextFrame!(16);
+  });
+  expect(mountedAbove).toBe(true);
+  expect(scrollerEl!.scrollTop).toBe(615 - 227);
+  expect(screen.getByText("old-19")).not.toBeNull();
+
+  // Final attachToHead still jumps immediately to the head slice and runs its callback.
+  const onHead = vi.fn();
+  act(() => {
+    handle.current?.attachToHead(onHead);
+  });
+  expect(onHead).toHaveBeenCalledTimes(1);
+  expect(handle.current?.atHead).toBe(true);
+  expect(screen.getByText("old-0")).not.toBeNull();
+});

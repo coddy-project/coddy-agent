@@ -1912,6 +1912,136 @@ test("scroll-to-top on a fitting transcript retains the first page without repor
   }
 });
 
+test("resizing viewport height 888 -> 300 -> 888 after landing at true first preserves held-at-first on desktop and phone and syncs the down arrow", () => {
+  const firstRow: TranscriptItem = {
+    type: "assistant_message",
+    id: "m0",
+    content: "first note",
+  };
+  for (const phone of [false, true]) {
+    const setPhone = phone ? stubPhoneTier() : null;
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        private target?: Element;
+        constructor(private readonly notify: () => void) {}
+        observe(target: Element) {
+          this.target = target;
+          observers.set(target, this.notify);
+        }
+        disconnect() {
+          if (this.target) observers.delete(this.target);
+        }
+      },
+    );
+    const onLoadOlder = vi.fn();
+    const onAtTail = vi.fn();
+    const frames = fakeFrameClock();
+    try {
+      const { viewport, update } = renderScrollChat(
+        {
+          items: firstTurn,
+          transcriptHasOlder: true,
+          transcriptOffset: 1,
+          olderTranscriptLoad: "idle",
+          onLoadOlderTranscript: onLoadOlder,
+          onReaderAtTailChange: onAtTail,
+        },
+        { scrollHeight: 441, clientHeight: 888 },
+      );
+      const portResize = () => observers.get(viewport);
+      expect(portResize()).toBeTypeOf("function");
+
+      viewport.scrollTop = 0;
+      fireEvent.scroll(viewport);
+      onAtTail.mockClear();
+
+      fireEvent.click(screen.getByTestId("chat-scroll-top"));
+      expect(onLoadOlder).toHaveBeenCalledTimes(1);
+      expect(onAtTail).toHaveBeenCalledWith(false);
+
+      update({ olderTranscriptLoad: "loading" });
+      update({
+        items: [firstRow, ...firstTurn],
+        transcriptOffset: 0,
+        transcriptHasOlder: false,
+        olderTranscriptLoad: "idle",
+      });
+      expect(onAtTail).not.toHaveBeenCalledWith(true);
+      expect(scrollTopButtonShown()).toBe(false);
+      expect(scrollButtonShown()).toBe(false);
+
+      // Shrink viewport 888 -> 300 (gap 141 >= 80): down arrow must appear without reporting tail or scrolling.
+      Object.defineProperty(viewport, "clientHeight", {
+        value: 300,
+        configurable: true,
+      });
+      act(() => portResize()?.());
+      expect(viewport.scrollTop).toBe(0);
+      expect(scrollButtonShown()).toBe(true);
+      expect(scrollTopButtonShown()).toBe(false);
+      expect(onAtTail).not.toHaveBeenCalledWith(true);
+
+      // Restore viewport 300 -> 888: held-at-first survives so tail is still not reported and before=1 is not repeated.
+      Object.defineProperty(viewport, "clientHeight", {
+        value: 888,
+        configurable: true,
+      });
+      act(() => portResize()?.());
+      expect(viewport.scrollTop).toBe(0);
+      expect(scrollButtonShown()).toBe(false);
+      expect(scrollTopButtonShown()).toBe(false);
+      expect(onAtTail).not.toHaveBeenCalledWith(true);
+      expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+      // Surface tier switch also preserves held-at-first; real reader movement clears it.
+      if (setPhone) {
+        setPhone(false);
+        expect(onAtTail).not.toHaveBeenCalledWith(true);
+        setPhone(true);
+        expect(onAtTail).not.toHaveBeenCalledWith(true);
+      }
+
+      // Real scroll movement away from 0 releases held-at-first and resumes tail reporting at bottom.
+      Object.defineProperty(viewport, "clientHeight", {
+        value: 300,
+        configurable: true,
+      });
+      act(() => portResize()?.());
+      viewport.scrollTop = 141;
+      fireEvent.scroll(viewport);
+      expect(onAtTail).toHaveBeenLastCalledWith(true);
+      expect(scrollButtonShown()).toBe(false);
+    } finally {
+      cleanup();
+      frames.restore();
+      vi.unstubAllGlobals();
+    }
+  }
+});
+
+test("outgoing loading or fading chat hides and blocks scroll jump and older-page controls", () => {
+  const onLoadOlder = vi.fn();
+  const { viewport, update } = renderScrollChat({
+    items: firstTurn,
+    transcriptHasOlder: true,
+    transcriptOffset: 80,
+    olderTranscriptLoad: "idle",
+    onLoadOlderTranscript: onLoadOlder,
+  });
+  viewport.scrollTop = 200;
+  fireEvent.scroll(viewport);
+  expect(scrollTopButtonShown()).toBe(true);
+  expect(scrollButtonShown()).toBe(true);
+
+  update({ sessionLoading: true, sessionFadingOut: true });
+  expect(scrollTopButtonShown()).toBe(false);
+  expect(scrollButtonShown()).toBe(false);
+  fireEvent.click(screen.getByTestId("chat-scroll-top"));
+  expect(onLoadOlder).not.toHaveBeenCalled();
+});
+
 test("keyboard scroll keys and touchmove on the up button cancel held jumps while preserving button activation and editable controls", () => {
   const onLoadOlder = vi.fn();
   const page2: TranscriptItem[] = [

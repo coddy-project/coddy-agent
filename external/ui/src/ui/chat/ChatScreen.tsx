@@ -299,7 +299,14 @@ export function ChatScreen(props: {
   const transcriptRef = useRef<TranscriptListHandle | null>(null);
   const transcriptAttached = () => transcriptRef.current?.attached ?? true;
   const transcriptAtHead = () => transcriptRef.current?.atHead ?? true;
-  const hasOlder = props.transcriptHasOlder === true;
+  const transcriptControlsBlocked =
+    props.sessionLoading === true || props.sessionFadingOut === true;
+  const transcriptControlsBlockedRef = useRef(transcriptControlsBlocked);
+  transcriptControlsBlockedRef.current = transcriptControlsBlocked;
+  const sessionFadingOutRef = useRef(props.sessionFadingOut === true);
+  sessionFadingOutRef.current = props.sessionFadingOut === true;
+  const hasOlder =
+    !transcriptControlsBlocked && props.transcriptHasOlder === true;
   const olderLoad = props.olderTranscriptLoad ?? "idle";
   const olderCursor: number | string | null =
     props.transcriptOffset !== undefined
@@ -360,9 +367,10 @@ export function ChatScreen(props: {
     sawLoading: false,
     requestedBeforeCursor: null,
   });
-  // Explicit landing on the first message when top and bottom bands overlap
-  // (a short transcript that fits in the viewport): keep sync from re-enabling
-  // tail follow and releasing the loaded first page.
+  // Explicit landing on the first message: preserve across layout-only changes
+  // (such as viewport height/surface resizes) until real reader movement or
+  // explicit navigation, so returning to a fitting height does not re-enable
+  // tail follow and release the loaded first page.
   const heldAtFirstRef = useRef(false);
   const [firstJumpFailedAt, setFirstJumpFailedAt] = useState<number | null>(
     null,
@@ -697,8 +705,7 @@ export function ChatScreen(props: {
       (atBottom || (stickToBottomRef.current && unmoved)) &&
       transcriptAttached();
     const atFirst = isAtFirstMessage();
-    const holdingFirst =
-      heldAtFirstRef.current && atFirst && atBottom && scrollTop <= 2;
+    const holdingFirst = heldAtFirstRef.current && atFirst && scrollTop <= 2;
     if (!holdingFirst) {
       heldAtFirstRef.current = false;
     }
@@ -763,6 +770,7 @@ export function ChatScreen(props: {
   );
 
   const jumpToNewestMessage = useCallback(() => {
+    if (transcriptControlsBlockedRef.current) return;
     cancelTranscriptJump();
     heldAtFirstRef.current = false;
     setFirstJumpFailed(null);
@@ -825,6 +833,7 @@ export function ChatScreen(props: {
   );
 
   const jumpToFirstMessage = useCallback(() => {
+    if (transcriptControlsBlockedRef.current) return;
     const paging = olderPagingRef.current;
     if (
       firstJumpRef.current.active &&
@@ -1026,7 +1035,6 @@ export function ChatScreen(props: {
       // No animation or deferred write may measure or scroll the old surface
       // after the tier, the conversation or the empty state has changed.
       cancelTranscriptJump();
-      heldAtFirstRef.current = false;
       setFirstJumpFailed(null);
       if (documentFollowFrameRef.current !== null) {
         cancelAnimationFrame(documentFollowFrameRef.current);
@@ -1075,6 +1083,7 @@ export function ChatScreen(props: {
   ]);
 
   useEffect(() => {
+    if (props.sessionFadingOut) return;
     const oldSurface = lastScrollSurfaceRef.current;
     lastScrollSurfaceRef.current = scrollSurface;
     if (isEmpty) {
@@ -1130,6 +1139,7 @@ export function ChatScreen(props: {
     props.items,
     props.backgroundTasks,
     props.sessionId,
+    props.sessionFadingOut,
     isEmpty,
     mobileDocScroll,
     scheduleDocumentFollow,
@@ -1224,18 +1234,25 @@ export function ChatScreen(props: {
     };
   }, [isEmpty, followTranscriptEnd, syncTranscriptPosition]);
 
-  // The in-flow dock changes the scrollport's height, not the reserve under
-  // its content. Keep following through keyboard and dock resizes, without
-  // moving someone who has scrolled away.
+  // Keep following through viewport, keyboard, and dock resizes on any element
+  // scrollport (desktop and phone inner scroll), without moving someone who
+  // has scrolled away, and keep both jump controls in sync with the position.
   useLayoutEffect(() => {
     const port = messagesRef.current;
-    if (!phoneChatInner || !port || typeof ResizeObserver === "undefined")
+    if (
+      isEmpty ||
+      mobileDocScroll ||
+      !port ||
+      typeof ResizeObserver === "undefined"
+    ) {
       return;
+    }
     const observer = new ResizeObserver(() => {
       if (
         openingRef.current ||
         jumpFrameRef.current !== null ||
-        firstJumpRef.current.active
+        firstJumpRef.current.active ||
+        sessionFadingOutRef.current
       ) {
         return;
       }
@@ -1244,7 +1261,7 @@ export function ChatScreen(props: {
     });
     observer.observe(port);
     return () => observer.disconnect();
-  }, [phoneChatInner, followTranscriptEnd, syncTranscriptPosition]);
+  }, [isEmpty, mobileDocScroll, followTranscriptEnd, syncTranscriptPosition]);
 
   useEffect(() => {
     if (isEmpty) return;
@@ -1875,8 +1892,13 @@ export function ChatScreen(props: {
                     items={props.items}
                     base={props.userMsgIndexBase ?? 0}
                     olderLoad={props.olderTranscriptLoad ?? "idle"}
-                    loadOlder={() => props.onLoadOlderTranscript?.()}
+                    loadOlder={() => {
+                      if (!transcriptControlsBlockedRef.current) {
+                        props.onLoadOlderTranscript?.();
+                      }
+                    }}
                     jump={(id, smooth) => {
+                      if (transcriptControlsBlockedRef.current) return false;
                       cancelTranscriptJump();
                       heldAtFirstRef.current = false;
                       setFirstJumpFailed(null);
@@ -1897,9 +1919,13 @@ export function ChatScreen(props: {
                 scrollerRef={messagesRef}
                 docScroll={mobileDocScroll}
                 stickToBottomRef={stickToBottomRef}
-                hasOlder={props.transcriptHasOlder === true}
+                hasOlder={hasOlder}
                 olderLoad={props.olderTranscriptLoad ?? "idle"}
-                onLoadOlder={() => props.onLoadOlderTranscript?.()}
+                onLoadOlder={() => {
+                  if (!transcriptControlsBlockedRef.current) {
+                    props.onLoadOlderTranscript?.();
+                  }
+                }}
                 handleRef={transcriptRef}
                 // The window reaching or leaving the newest rows changes what
                 // "at the newest message" means for the same scroll position.
@@ -1952,7 +1978,8 @@ export function ChatScreen(props: {
               <ExtensionAnchor name="statusline" />
               {firstJumpFailedAt !== null &&
               showScrollToTop &&
-              !composerExpanded ? (
+              !composerExpanded &&
+              !transcriptControlsBlocked ? (
                 <div
                   className="chat-scroll-top-error"
                   data-testid="chat-scroll-top-error"
@@ -1971,12 +1998,20 @@ export function ChatScreen(props: {
               ) : null}
               <TranscriptScrollButton
                 direction="top"
-                visible={showScrollToTop && !composerExpanded}
+                visible={
+                  showScrollToTop &&
+                  !composerExpanded &&
+                  !transcriptControlsBlocked
+                }
                 onClick={jumpToFirstMessage}
               />
               <TranscriptScrollButton
                 direction="bottom"
-                visible={showScrollToBottom && !composerExpanded}
+                visible={
+                  showScrollToBottom &&
+                  !composerExpanded &&
+                  !transcriptControlsBlocked
+                }
                 onClick={jumpToNewestMessage}
               />
               {subagentBox && childChat?.parentSessionId ? (

@@ -1037,6 +1037,12 @@ export function App() {
     sessionId: string;
     generation: number;
   } | null>(null);
+  useEffect(
+    () => () => {
+      olderLoadInFlightRef.current = null;
+    },
+    [],
+  );
   /** Whether the reader sits at the newest message (ChatScreen reports it). */
   const readerAtTailRef = useRef(true);
   const postAbortBySidRef = useRef<Map<string, AbortController>>(new Map());
@@ -1244,6 +1250,12 @@ export function App() {
     if (prev && prev.seq !== seq) {
       // A window started over: the older pages read against the old one are
       // released rather than joined to a window they no longer border.
+      if (
+        olderTranscriptRef.current?.sessionId === sid &&
+        olderTranscriptRef.current.generation !== seq
+      ) {
+        olderTranscriptRef.current = null;
+      }
       setOlderTranscript((cur) =>
         cur && cur.sessionId === sid && cur.generation !== seq ? null : cur,
       );
@@ -5434,6 +5446,7 @@ export function App() {
     if (
       !sid ||
       !live ||
+      sessionLoadingRef.current ||
       (inFlight !== null &&
         inFlight.sessionId === sid &&
         inFlight.generation === live.seq)
@@ -5574,6 +5587,8 @@ export function App() {
       return;
     }
     if (olderTranscriptRef.current) {
+      olderLoadInFlightRef.current = null;
+      olderTranscriptRef.current = null;
       setOlderTranscript(null);
       setOlderTranscriptLoad("idle");
     }
@@ -6272,9 +6287,8 @@ export function App() {
     editingPrevDraftRef.current = null;
     // Another conversation: the older pages read for the last one go, and the
     // reader starts at the newest message of this one.
-    if (olderLoadInFlightRef.current?.sessionId !== sessionId.trim()) {
-      olderLoadInFlightRef.current = null;
-    }
+    olderLoadInFlightRef.current = null;
+    olderTranscriptRef.current = null;
     setOlderTranscript(null);
     setOlderTranscriptLoad("idle");
     readerAtTailRef.current = true;
@@ -10381,14 +10395,23 @@ export function App() {
             onTitleSave={(t: string) => void saveSessionTitle(sessionId, t)}
             items={fadingRows ?? transcriptItems}
             transcriptGeneration={viewedLiveWindow?.seq ?? 0}
-            userMsgIndexBase={transcriptTopWindow?.turnsBefore ?? 0}
-            transcriptHasOlder={(transcriptTopWindow?.offset ?? 0) > 0}
-            {...(transcriptTopWindow !== null
+            userMsgIndexBase={
+              fadingRows ? 0 : (transcriptTopWindow?.turnsBefore ?? 0)
+            }
+            transcriptHasOlder={
+              !fadingRows &&
+              !sessionLoading &&
+              (transcriptTopWindow?.offset ?? 0) > 0
+            }
+            {...(transcriptTopWindow !== null && !fadingRows && !sessionLoading
               ? { transcriptOffset: transcriptTopWindow.offset }
               : {})}
-            olderTranscriptLoad={olderTranscriptLoad}
+            olderTranscriptLoad={
+              fadingRows || sessionLoading ? "idle" : olderTranscriptLoad
+            }
             onLoadOlderTranscript={() => void loadOlderTranscript()}
             onReaderAtTailChange={(atTail: boolean) => {
+              if (fadingRows) return;
               readerAtTailRef.current = atTail;
               if (atTail) slideTranscriptToTail();
             }}
