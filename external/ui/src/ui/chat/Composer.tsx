@@ -1252,11 +1252,13 @@ export function Composer(chatProps: {
     setCaretPos(el.selectionStart);
   }
 
-  function syncDraftSelection() {
+  function syncDraftSelection(ev: React.SyntheticEvent<HTMLTextAreaElement>) {
     const el = taRef.current;
     if (!el) return;
     syncDraftCaret(el);
-    updatePickerMenus(props.value, el.selectionStart);
+    if (ev.type !== "select" || !props.promptRecall?.isRecalling()) {
+      updatePickerMenus(props.value, el.selectionStart);
+    }
     syncComposerScroll();
   }
 
@@ -4652,7 +4654,6 @@ export function Composer(chatProps: {
                             preEnhanceRef.current = null;
                             setEnhanceErr(null);
                             props.onChange(next);
-                            composerBridge.draftChanged();
                             setRecallCaretEpoch((n) => n + 1);
                           }
                           return;

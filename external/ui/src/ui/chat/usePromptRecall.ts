@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { stripCoddyAttachmentsForUserDisplay } from "../skills/stripCoddyAttachments";
+import { stripCoddyAttachmentsForPromptRecall } from "../skills/stripCoddyAttachments";
 import type { TranscriptItem } from "./types";
 
 const STOP_HOOK_PREFIX = "[Stop hook] ";
@@ -7,7 +7,7 @@ const STOP_HOOK_PREFIX = "[Stop hook] ";
 function recallableText(item: TranscriptItem): string | null {
   if (item.type !== "user_message") return null;
   if (item.content.startsWith(STOP_HOOK_PREFIX)) return null;
-  const text = stripCoddyAttachmentsForUserDisplay(item.content);
+  const text = stripCoddyAttachmentsForPromptRecall(item.content);
   return text.trim() ? text : null;
 }
 
@@ -15,6 +15,7 @@ function recallableText(item: TranscriptItem): string | null {
 export function usePromptRecall({
   sessionId,
   transcriptGeneration,
+  sessionLoading,
   sessionFadingOut,
   editingUserMsgIdx,
   draft,
@@ -25,6 +26,7 @@ export function usePromptRecall({
 }: {
   sessionId: string;
   transcriptGeneration?: number;
+  sessionLoading?: boolean;
   sessionFadingOut?: boolean;
   editingUserMsgIdx?: number | null;
   draft: string;
@@ -34,9 +36,16 @@ export function usePromptRecall({
   onLoadOlderTranscript?: () => void;
 }) {
   const cursor = useRef<{ id: string; text: string } | null>(null);
-  const disabled = !sessionId || sessionFadingOut || editingUserMsgIdx != null;
+  const disabled =
+    !sessionId ||
+    sessionLoading ||
+    sessionFadingOut ||
+    editingUserMsgIdx != null;
   function reset() {
     cursor.current = null;
+  }
+  function isRecalling() {
+    return cursor.current !== null;
   }
   useLayoutEffect(reset, [sessionId, transcriptGeneration, disabled]);
   useLayoutEffect(() => {
@@ -78,5 +87,5 @@ export function usePromptRecall({
       onLoadOlderTranscript?.();
     return current ? draft : null;
   }
-  return { step, reset };
+  return { step, reset, isRecalling };
 }

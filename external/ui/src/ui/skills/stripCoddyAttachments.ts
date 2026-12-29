@@ -263,6 +263,40 @@ export function extractSessionAssetsXml(content: string): string {
 /** What a transcript shows in place of piped stdin, as **`mention.StdinLabel`**. */
 export const STDIN_LABEL = "[stdin]";
 
+function stripSessionAssetNotes(raw: string): string {
+  // Strip <coddy_session_assets> blocks — backend-injected, not for display.
+  const withoutAssets = raw.replace(
+    /\n*<coddy_session_assets>[\s\S]*?<\/coddy_session_assets>/gi,
+    "",
+  );
+  // Strip legacy bracket annotation from older sessions.
+  return withoutAssets.replace(
+    /\n\n\[Uploaded files saved to session assets \(read-only\):\n[\s\S]*?You can read these files directly or copy them to the workspace as needed\.\]/g,
+    "",
+  );
+}
+
+/**
+ * What prompt recall restores into the composer for a persisted user message:
+ * only the plain text spans outside **`<coddy_attachment>`** blocks, with
+ * session asset upload notes stripped from those spans. Never manufactures
+ * **`@path`** mentions or **`[stdin]`** labels for attachment blocks.
+ */
+export function stripCoddyAttachmentsForPromptRecall(raw: string): string {
+  const blocks = attachmentBlocks(raw);
+  if (blocks.length === 0) {
+    return stripSessionAssetNotes(raw);
+  }
+  let plain = "";
+  let last = 0;
+  for (const blk of blocks) {
+    plain += stripSessionAssetNotes(raw.slice(last, blk.start));
+    last = blk.end;
+  }
+  plain += stripSessionAssetNotes(raw.slice(last));
+  return plain.replace(/\n{3,}/g, "\n\n");
+}
+
 /**
  * What the transcript shows for a persisted user message, the twin of
  * **`mention.ForDisplay`**: every **<coddy_attachment>** element collapsed to the
@@ -275,16 +309,7 @@ export const STDIN_LABEL = "[stdin]";
  * blocks and the legacy bracket annotation entirely.
  */
 export function stripCoddyAttachmentsForUserDisplay(raw: string): string {
-  // Strip <coddy_session_assets> blocks — backend-injected, not for display.
-  let s = raw.replace(
-    /\n*<coddy_session_assets>[\s\S]*?<\/coddy_session_assets>/gi,
-    "",
-  );
-  // Strip legacy bracket annotation from older sessions.
-  s = s.replace(
-    /\n\n\[Uploaded files saved to session assets \(read-only\):\n[\s\S]*?You can read these files directly or copy them to the workspace as needed\.\]/g,
-    "",
-  );
+  const s = stripSessionAssetNotes(raw);
 
   const blocks = attachmentBlocks(s);
   const firstBlock = blocks[0];

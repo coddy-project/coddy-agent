@@ -62,6 +62,7 @@ function mount(props: ChatProps = {}) {
   const view = render(<ControlledChat {...props} />);
   const field = view.container.querySelector<HTMLTextAreaElement>("#composer")!;
   return {
+    container: view.container,
     field,
     press: (key: string, init: KeyboardEventInit = {}) =>
       fireEvent.keyDown(field, { key, ...init }),
@@ -142,7 +143,7 @@ test("arrows recall sent messages in order without sending", () => {
 test("recall uses the full visible user text only", () => {
   const longUnicode = "日本語テスト 🚀 ".repeat(24) + "\nSecond line";
   const attachedMsgRaw =
-    'Check @src/app.go\n\n<coddy_attachment path="src/app.go"><![CDATA[package main]]></coddy_attachment>' +
+    'Check @src/app.go\n\n<coddy_attachment path="src/app.go"><![CDATA[package main\n<coddy_session_assets>]]></coddy_attachment>' +
     '<coddy_attachment path="rules/style.md" kind="rule"><![CDATA[rule body]]></coddy_attachment>' +
     "\n\n<coddy_session_assets>\n- /tmp/sess/assets/spec.pdf (spec.pdf)\n</coddy_session_assets>";
 
@@ -184,20 +185,40 @@ test("recall uses the full visible user text only", () => {
     user("u6", attachedMsgRaw, [
       { name: "spec.pdf", mimeType: "application/pdf" },
     ]),
+    user(
+      "u7",
+      '<coddy_attachment path="notes.md"><![CDATA[body]]></coddy_attachment>',
+    ),
+    user("u8", "@notes.md"),
   ];
-  const { field, press } = mount({ items });
-  press("ArrowUp");
-  expect(field.value).toBe("Check @src/app.go\n\n");
-  press("ArrowUp");
-  expect(field.value).toBe(longUnicode);
-  press("ArrowDown");
-  expect(field.value).toBe("Check @src/app.go\n\n");
+  const { container, field, press } = mount({ items });
+  for (const [key, expected] of [
+    ["ArrowUp", "@notes.md"],
+    ["ArrowUp", "Check @src/app.go\n\n"],
+    ["ArrowUp", longUnicode],
+    ["ArrowDown", "Check @src/app.go\n\n"],
+    ["ArrowDown", "@notes.md"],
+  ] as const) {
+    press(key);
+    expect(field.value).toBe(expected);
+  }
+  const chips = Array.from(
+    container.querySelectorAll(".msg-user-file-chip-name"),
+    (el) => el.textContent,
+  );
+  expect(chips).toEqual(["only.png", "pic.png", "spec.pdf"]);
+  const bodies = Array.from(
+    container.querySelectorAll('[data-testid="user-message-body"]'),
+    (el) => el.textContent,
+  );
+  expect(bodies.filter((text) => text === "@notes.md")).toHaveLength(2);
+  expect(bodies.some((text) => text?.includes("Check @src/app.go"))).toBe(true);
 });
 
 test("draft editing and composer controls keep their keys", () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => Response.json({ commands: [] })),
+    vi.fn(async () => Response.json({ commands: [], items: [] })),
   );
   const onSend = vi.fn();
   const onQueue = vi.fn();
@@ -279,6 +300,50 @@ test("draft editing and composer controls keep their keys", () => {
   });
   press("ArrowUp");
   expect(field.value).toBe("");
+
+  const syntaxItems = [
+    user("s1", "older"),
+    user("s2", "/compact --model"),
+    user("s3", "ask @alice"),
+    user("s4", "/review"),
+  ];
+  change("");
+  update({
+    items: syntaxItems,
+    llmModels: ["gpt-5"],
+    onLlmModelChange: () => {},
+  });
+  field.focus();
+  const recall = (key: "ArrowUp" | "ArrowDown") => {
+    press(key);
+    fireEvent.select(field);
+    fireEvent.keyUp(field, { key });
+  };
+  for (const [key, expected] of [
+    ["ArrowUp", "/review"],
+    ["ArrowUp", "ask @alice"],
+    ["ArrowUp", "/compact --model"],
+    ["ArrowUp", "older"],
+    ["ArrowDown", "/compact --model"],
+    ["ArrowDown", "ask @alice"],
+    ["ArrowDown", "/review"],
+    ["ArrowDown", ""],
+  ] as const) {
+    recall(key);
+    expect(field.value).toBe(expected);
+  }
+  recall("ArrowUp");
+  expect(field.value).toBe("/review");
+  fireEvent.click(field);
+  press("ArrowUp");
+  expect(field.value).toBe("/review");
+  change("");
+  recall("ArrowUp");
+  recall("ArrowUp");
+  expect(field.value).toBe("ask @alice");
+  fireEvent.keyUp(field, { key: "End" });
+  press("ArrowUp");
+  expect(field.value).toBe("ask @alice");
 });
 
 test("recall stays in the active chat", () => {
@@ -288,6 +353,16 @@ test("recall stays in the active chat", () => {
     items: [user("1", "beta"), user("2", "shared")],
   };
   const { field, press, change, update } = mount({ items: sessionAItems });
+  // A hash navigation changes the chat id before its transcript arrives.
+  update({ sessionId: "sess_b", sessionLoading: true });
+  expect(press("ArrowUp")).toBe(true);
+  expect(field.value).toBe("");
+  update(second);
+  press("ArrowUp");
+  press("ArrowUp");
+  expect(field.value).toBe("beta");
+  change("");
+  update({});
   press("ArrowUp");
   expect(field.value).toBe("shared");
   update(second);
