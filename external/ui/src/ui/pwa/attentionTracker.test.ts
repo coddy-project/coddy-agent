@@ -1,16 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AttentionTracker, TURN_END_SETTLE_MS } from "./attentionTracker";
-import { adoptServiceWorker, type AttentionNotice } from "./notifications";
-import {
-  resetNotificationSoundsForTests,
-  setNotificationSounds,
-} from "./notificationSounds";
-import { setTabBlink } from "./tabBlink";
-import {
-  installFakeAudio,
-  restorePageAttention,
-  setPageAttention,
-} from "./notifications.fakes";
+import type { AttentionNotice } from "./notifications";
 import { initLocale } from "../i18n/i18n";
 
 let viewed = "";
@@ -45,14 +35,7 @@ beforeEach(() => {
   timers = [];
 });
 
-afterEach(() => {
-  adoptServiceWorker(null);
-  setTabBlink(false);
-  resetNotificationSoundsForTests();
-  restorePageAttention();
-  vi.unstubAllGlobals();
-  initLocale("en");
-});
+afterEach(() => initLocale("en"));
 
 describe("the end of a turn", () => {
   test("of the chat on screen is announced once it settled, tagged by its time", () => {
@@ -203,96 +186,5 @@ describe("what waits for an answer", () => {
     t.turnEnded("sess_a", "t1");
     settle();
     expect(shown[0]!.body).toBe("Агент закончил ход.");
-  });
-
-  test("delivers five distinct built-in audio cues through real tracker and notifyAttention boundary", async () => {
-    const audio = installFakeAudio();
-    setPageAttention(false);
-    setNotificationSounds(true);
-    viewed = "sess_a";
-    const liveTracker = new AttentionTracker({
-      viewedSessionId: () => viewed,
-      sessionTitle: () => "Fix the build",
-      setTimer: (fn, ms) => timers.push({ fn, ms }),
-    });
-    liveTracker.setLive(true);
-
-    const signatures: string[] = [];
-    const capture = async (fire: () => void) => {
-      const start = audio.oscillators.length;
-      fire();
-      await vi.waitFor(() =>
-        expect(audio.oscillators.length).toBeGreaterThan(start),
-      );
-      const played = audio.oscillators.slice(start);
-      signatures.push(
-        JSON.stringify(
-          played.map((o) => ({ type: o.type, freqStarts: o.freqStarts })),
-        ),
-      );
-    };
-
-    await capture(() => {
-      liveTracker.turnEnded("sess_a", "t1");
-      settle();
-    });
-    await capture(() => {
-      liveTracker.turnEnded("sess_a", "t2");
-      liveTracker.noteStreamError("sess_a", "boom");
-      settle();
-    });
-    await capture(() => {
-      liveTracker.permission({
-        sessionId: "sess_a",
-        toolCall: { toolCallId: "p1", title: "run" },
-        options: [],
-      });
-    });
-    await capture(() => {
-      liveTracker.question({
-        sessionId: "sess_a",
-        requestId: "q1",
-        questions: [{ question: "Continue?", options: [] }],
-      });
-    });
-    await capture(() => {
-      liveTracker.subagentPermission("sess_a", {
-        phase: "asked",
-        childSessionId: "child_1",
-        toolCallId: "sp1",
-        agentName: "worker",
-        toolTitle: "edit",
-      });
-    });
-
-    expect(signatures).toHaveLength(5);
-    expect(new Set(signatures).size).toBe(5);
-  });
-
-  test("a throwing worker sound handoff still lets tracker show tab status", () => {
-    setPageAttention(false);
-    setTabBlink(true);
-    setNotificationSounds(true);
-    const postMessage = vi.fn(() => {
-      throw new DOMException("Worker unavailable", "InvalidStateError");
-    });
-    adoptServiceWorker({
-      active: { postMessage },
-    } as unknown as ServiceWorkerRegistration);
-    viewed = "sess_a";
-    const liveTracker = new AttentionTracker({
-      viewedSessionId: () => viewed,
-      sessionTitle: () => "Fix the build",
-      setTimer: (fn, ms) => timers.push({ fn, ms }),
-    });
-
-    expect(() => {
-      liveTracker.turnEnded("sess_a", "t-throw");
-      settle();
-    }).not.toThrow();
-    expect(postMessage).toHaveBeenCalledTimes(1);
-    expect(
-      document.head.querySelector('link[rel="icon"][type="image/svg+xml"]'),
-    ).not.toBeNull();
   });
 });

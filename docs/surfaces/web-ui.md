@@ -459,13 +459,13 @@ Limits of system notifications:
 - Safari on iPhone and iPad shows notifications only to Coddy added to the home screen and opened from it.
 - Inside the [Telegram Mini App](gateway.md#mini-app) none of the three switches is drawn: Telegram shows a Mini App's page no notifications and has no tab strip for the icon, so the whole **Notifications** block stays hidden.
 
-**Notification sounds** play a distinct built-in signal for each eligible background event: a finished turn, a failed turn, a question from the agent, a permission request and a background subagent's permission request. The switch is off by default, works independently of system notifications and tab icon status, is remembered per browser and needs no OS notification permission.
+**Notification sounds** are off by default. Turn them on to hear one short chime for the first event while Coddy is in the background. Further events stay quiet until you return to Coddy. To see which chats need attention without desktop banners, turn on **Chat status on the tab icon** and leave **System notifications** off.
 
-Sounds follow the same focus and open-tab rules as system notifications. Nothing plays while you look at Coddy. A tab of Coddy has to stay open in the background or minimized. The service worker asks one tab to play each sound and ignores repeats for 30 seconds. Without it, tabs act independently. A restart clears the worker's history. If the browser blocks playback, Coddy does not try another tab. After a page reload, some browsers require an interaction with the page before allowing audio playback.
+The browser remembers your choice. Sounds need no notification permission. Keep a tab open. After a reload, your browser may require a click before it allows audio.
 
-When **Notification sounds** is on, each of the five events has controls to preview the current sound, choose a local audio file and reset the event to its built-in signal. Coddy accepts MP3, WAV, OGG, M4A and FLAC files that the browser can decode, up to 1 MiB and 10 seconds long. If a chosen file cannot be decoded or exceeds those limits, Coddy rejects it and keeps the previous sound. Custom files stay in the browser's IndexedDB and are never uploaded to Coddy.
+Without an active service worker, each tab checks its own focus. If several tabs are open, you may hear an extra chime.
 
-The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `tabBlink.ts` shows chat status on the tab icon, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
+The code is `external/ui/src/ui/pwa/` (`notificationSounds.ts` plays the chime, `attentionState.ts` coordinates tabs, `notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `tabBlink.ts` shows chat status on the tab icon, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
 
 ## Wallpaper
 

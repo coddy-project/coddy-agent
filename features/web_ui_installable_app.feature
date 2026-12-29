@@ -33,12 +33,7 @@ Feature: The web UI installs as an app and notifies from the background
     Then the service worker shows the same tag once when several tabs heard the event
     And it shows nothing while another window of the app has the focus
 
-  Scenario: Notification sounds work independently with per-event defaults and custom clips
-    Then notification sounds work independently of system notifications
-    And enabling notification sounds reveals five per-event rows with preview, custom replacement and reset
-    And all five attention kinds produce distinct Web Audio signals
-    And a saved custom file plays for its kind across reload while others stay default, and reset restores default
-
-  Scenario: Background sound plays once per event across tabs
-    Then the service worker authorizes sound once per tag for combined notices and sets silent on the visual notice
-    And distinct background events of the same kind each play their sound while same-tag repeats across tabs stay deduplicated
+  Scenario: One chime while away
+    Then sound starts off and can be enabled without system notifications
+    And only the first background event chimes until the user returns
+    And the service worker grants one chime across tabs until the user returns

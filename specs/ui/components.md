@@ -484,15 +484,10 @@ The web UI installs as an app and shows system notifications while it is in the 
   exclamation mark (**`/coddy-favicon-alert.svg`**), then a finished turn, a static lilac dot.
   Settling a child request clears only that request. Viewing a chat in the focused tab clears
   that chat. With no pending chats or the switch off, restore all original icons and stop watching.
-- **Notification sounds.** The third **`SwitchField`** in **`NotificationsSetting`** is off by
-  default, stored per browser, independent of system notifications and tab icon status, requires no
-  OS notification permission and is hidden with the rest of the block inside the Telegram Mini App.
-  When enabled, it lists the five eligible background events - turn finished, turn failed,
-  question, permission request and background subagent permission request - with per-event controls
-  to preview the active sound, choose a local audio file and reset to the distinct built-in signal
-  for that event. Accepted local files are MP3, WAV, OGG, M4A and FLAC that the browser can decode,
-  up to 1 MiB and 10 seconds; an invalid selection keeps the prior sound. Custom audio files are
-  stored locally in IndexedDB and never uploaded to Coddy.
+- **Notification sounds.** One switch, off by default, stored per browser and independent of system
+  notifications and tab icon status. The first eligible event while away plays a short built-in
+  chime. Later events still update the tab icon when enabled, but do not chime again until the
+  user returns to Coddy. Audio needs no OS notification permission.
 - **When a notice or sound fires.** Only while the page does not have the person's attention
   (hidden, or its window not focused) and, through the service worker, only while no window of the
   app has the focus; a tab of Coddy must stay open, and browsers may require a page interaction
@@ -501,13 +496,9 @@ The web UI installs as an app and shows system notifications while it is in the 
   **`turn_ended`**, worded from the turn stream's error when it failed), a permission request, a
   question, a background subagent's prompt that arrives live (never one the stream replays on
   connect).
-- **One notice and one sound per occurrence.** The tag is
-  **`coddy:<environment>:<session>:<kind>:<key>`**, where the key is what every tab hears alike:
-  the server's time of the turn's end, the tool call's or the request's id. The service worker
-  checks window focus and de-duplicates visual notifications and audio alerts separately for the
-  same tag over 30 seconds. For an eligible background sound, the service worker authorizes a single
-  sending tab to play it; when no service worker is active, the unfocused page plays the sound
-  directly.
+- **One notice per occurrence.** The tag is **`coddy:<environment>:<session>:<kind>:<key>`**,
+  where the key is what every tab hears alike: the server's time of the turn's end, the tool call's
+  or the request's id. The service worker shows a tag once within 30 seconds.
 - **What a notice says.** Title: the chat's title, else **Coddy**. Body: one line of at most 140
   characters in the page's language (**`notify.*`**), naming what happened; it never quotes the
   answer, since a notification lands on a lock screen. Icon: **`/icon-192.png`**.

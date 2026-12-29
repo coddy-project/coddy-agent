@@ -20,60 +20,20 @@
  */
 import { envStorageSuffix } from "../env/remoteEnv";
 import {
-  ATTENTION_KINDS,
-  isAttentionKind,
+  activeServiceWorker,
   pageHasAttention,
-  type AttentionKind,
+  requestAttentionSound,
 } from "./attentionState";
-import {
-  activeServiceWorker,
-  adoptServiceWorker,
-  currentNotificationEventGeneration,
-  nextNotificationActionTime,
-  notificationSoundsActive,
-  playNotificationSound,
-} from "./notificationSounds";
 
-export {
-  ATTENTION_KINDS,
-  activeServiceWorker,
-  adoptServiceWorker,
-  isAttentionKind,
-  pageHasAttention,
-  type AttentionKind,
-};
+export { adoptServiceWorker, pageHasAttention } from "./attentionState";
 
 export const CODDY_UI_NOTIFY_COOKIE = "coddy_ui_notify";
 
 const MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
 
-/** The messages a tab and the service worker exchange for notices and sounds. */
+/** The message a tab sends the service worker, and the one it gets back on a click. */
 export const SW_NOTIFY = "coddy-notify";
-export const SW_NOTIFY_SOUND = "coddy-notify-sound";
 export const SW_OPEN = "coddy-open";
-export const SW_PLAY_SOUND = "coddy-play-sound";
-export const SW_CHECK_FOCUS = "coddy-check-focus";
-
-const FOCUS_CHECK_TIMEOUT_MS = 250;
-const LOCAL_SOUND_DEDUP_MS = 30 * 1000;
-
-const recentLocalSounds = new Map<string, number>();
-
-export function resetLocalNotificationSoundsForTests(): void {
-  recentLocalSounds.clear();
-}
-
-function claimRecentLocalSound(soundKey: string): boolean {
-  const now = Date.now();
-  for (const [seen, at] of recentLocalSounds) {
-    if (now - at > LOCAL_SOUND_DEDUP_MS) recentLocalSounds.delete(seen);
-  }
-  if (recentLocalSounds.has(soundKey)) {
-    return false;
-  }
-  recentLocalSounds.set(soundKey, now);
-  return true;
-}
 
 /**
  * ATTENTION_EVENT is fired on the window when a notice is shown: a session
@@ -200,6 +160,13 @@ export function disableNotifications(): void {
   emit();
 }
 
+export type AttentionKind =
+  | "turn_finished"
+  | "turn_failed"
+  | "permission"
+  | "question"
+  | "subagent_permission";
+
 export type AttentionNotice = {
   kind: AttentionKind;
   sessionId: string;
@@ -226,136 +193,62 @@ export function noticeTag(notice: AttentionNotice, env: string): string {
 }
 
 /**
- * noticeSoundKey names one audible occurrence in one environment. Terminal
- * turn outcomes (turn_finished and turn_failed) for the same environment,
- * session and timestamp share one audio claim while keeping their visible OS
- * tags distinct.
- */
-export function noticeSoundKey(notice: AttentionNotice, env: string): string {
-  const kind =
-    notice.kind === "turn_finished" || notice.kind === "turn_failed"
-      ? "turn_ended"
-      : notice.kind;
-  return `coddy:${env}:${notice.sessionId}:${kind}:${notice.key}`;
-}
-
-function showBrowserNotification(
-  title: string,
-  options: NotificationOptions,
-): Notification {
-  try {
-    return new Notification(title, options);
-  } catch (error) {
-    if (options.silent && error instanceof TypeError) {
-      const { silent: _ignored, ...fallback } = options;
-      return new Notification(title, fallback);
-    }
-    throw error;
-  }
-}
-
-/**
- * notifyAttention delivers visual notifications and/or notification sounds
- * independently when the person is not looking at this page. It answers
- * whether at least one channel was handed on (to the service worker, which
- * enforces cross-tab focus and tag deduplication, or directly on the page).
+ * notifyAttention shows the notice when notifications are on and the person
+ * is not looking at this page. It answers whether the notice was handed on
+ * (to the service worker, which can still decide another window has the
+ * focus, or to the browser).
  */
 export function notifyAttention(notice: AttentionNotice): boolean {
-  const visual = notificationsActive();
-  const sound = notificationSoundsActive();
-  if ((!visual && !sound) || pageHasAttention()) {
-    return false;
-  }
+  if (pageHasAttention()) return false;
+  const sound = requestAttentionSound();
+  if (!notificationsActive()) return false;
   const env = envStorageSuffix();
   const tag = noticeTag(notice, env);
-  const soundKey = sound ? noticeSoundKey(notice, env) : "";
-  const eventGeneration = sound ? currentNotificationEventGeneration() : 0;
-  const issuedAt = sound ? nextNotificationActionTime() : 0;
   const lang =
     typeof document !== "undefined" ? document.documentElement.lang : "";
   const worker = activeServiceWorker();
   if (worker) {
-    if (visual) {
-      try {
-        worker.postMessage({
-          type: SW_NOTIFY,
-          title: notice.title,
-          body: notice.body,
-          tag,
-          sessionId: notice.sessionId,
-          env,
-          url: sessionAddress(notice.sessionId),
-          lang,
-          ...(sound
-            ? {
-                kind: notice.kind,
-                sound: true,
-                soundKey,
-                eventGeneration,
-                issuedAt,
-              }
-            : {}),
-        });
-        dispatchAttention();
-        return true;
-      } catch {
-        return false;
-      }
-    }
     try {
       worker.postMessage({
-        type: SW_NOTIFY_SOUND,
-        kind: notice.kind,
-        tag,
-        soundKey,
-        env,
-        eventGeneration,
-        issuedAt,
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  let visualDispatched = false;
-  if (visual) {
-    try {
-      const shown = showBrowserNotification(notice.title, {
+        type: SW_NOTIFY,
+        title: notice.title,
         body: notice.body,
         tag,
-        icon: "/icon-192.png",
-        ...(lang ? { lang } : {}),
+        sessionId: notice.sessionId,
+        env,
+        url: sessionAddress(notice.sessionId),
+        lang,
         ...(sound ? { silent: true } : {}),
       });
-      shown.onclick = () => {
-        try {
-          window.focus();
-        } catch {
-          /* a browser may refuse */
-        }
-        emitOpen(notice.sessionId, env);
-        shown.close();
-      };
       dispatchAttention();
-      visualDispatched = true;
+      return true;
     } catch {
-      // Chrome on Android constructs no notification without a service worker.
+      // The worker can become redundant; use the page fallback.
     }
   }
-  let soundDispatched = false;
-  if (sound && claimRecentLocalSound(soundKey)) {
-    soundDispatched = true;
-    try {
-      void playNotificationSound(notice.kind, {
-        source: "event",
-        eventGeneration,
-        issuedAt,
-      }).catch(() => {});
-    } catch {
-      /* never let audio failure affect visual delivery */
-    }
+  try {
+    const shown = new Notification(notice.title, {
+      body: notice.body,
+      tag,
+      icon: "/icon-192.png",
+      ...(lang ? { lang } : {}),
+      ...(sound ? { silent: true } : {}),
+    });
+    shown.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        /* a browser may refuse */
+      }
+      emitOpen(notice.sessionId, env);
+      shown.close();
+    };
+    dispatchAttention();
+    return true;
+  } catch {
+    // Chrome on Android constructs no notification without a service worker.
+    return false;
   }
-  return visualDispatched || soundDispatched;
 }
 
 const openListeners = new Set<(sessionId: string) => void>();
@@ -378,119 +271,4 @@ export function emitOpen(sessionId: string, env: string): void {
     return;
   }
   for (const listener of [...openListeners]) listener(sessionId);
-}
-
-export type FocusCheckWorker = Pick<ServiceWorker, "postMessage">;
-
-export type EmitPlaySoundOptions = {
-  eventGeneration?: unknown;
-  issuedAt?: unknown;
-  interruptEpoch?: unknown;
-  worker?: FocusCheckWorker | null;
-};
-
-function isValidEventGeneration(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function isValidActionTime(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0;
-}
-
-function confirmBackgroundWithWorker(
-  worker: FocusCheckWorker | null,
-  issuedAt?: number,
-  interruptEpoch?: number,
-): Promise<boolean> {
-  if (!worker || typeof MessageChannel !== "function") {
-    return Promise.resolve(false);
-  }
-  return new Promise<boolean>((resolve) => {
-    let channel: MessageChannel;
-    try {
-      channel = new MessageChannel();
-    } catch {
-      resolve(false);
-      return;
-    }
-    let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (allowed: boolean) => {
-      if (settled) return;
-      settled = true;
-      if (timer !== undefined) clearTimeout(timer);
-      channel.port1.onmessage = null;
-      channel.port1.onmessageerror = null;
-      try {
-        channel.port1.close();
-      } catch {
-        /* ignore */
-      }
-      resolve(allowed);
-    };
-    channel.port1.onmessage = (event: MessageEvent) => {
-      const data = event.data as { focused?: unknown } | null | undefined;
-      finish(Boolean(data && data.focused === false));
-    };
-    channel.port1.onmessageerror = () => finish(false);
-    timer = setTimeout(() => finish(false), FOCUS_CHECK_TIMEOUT_MS);
-    const payload: Record<string, unknown> = { type: SW_CHECK_FOCUS };
-    if (issuedAt !== undefined) payload.issuedAt = issuedAt;
-    if (interruptEpoch !== undefined) payload.interruptEpoch = interruptEpoch;
-    try {
-      worker.postMessage(payload, [channel.port2]);
-    } catch {
-      try {
-        channel.port2.close();
-      } catch {
-        /* ignore */
-      }
-      finish(false);
-    }
-  });
-}
-
-/** emitPlaySound plays a worker-authorized cue for this environment only. */
-export function emitPlaySound(
-  kind: unknown,
-  env: string,
-  options: EmitPlaySoundOptions = {},
-): Promise<boolean> {
-  if (
-    !isAttentionKind(kind) ||
-    env !== envStorageSuffix() ||
-    !isValidEventGeneration(options.eventGeneration)
-  ) {
-    return Promise.resolve(false);
-  }
-  let issuedAt: number | undefined;
-  if (options.issuedAt !== undefined) {
-    if (!isValidActionTime(options.issuedAt)) {
-      return Promise.resolve(false);
-    }
-    issuedAt = options.issuedAt;
-  }
-  let interruptEpoch: number | undefined;
-  if (options.interruptEpoch !== undefined) {
-    if (!isValidEventGeneration(options.interruptEpoch)) {
-      return Promise.resolve(false);
-    }
-    interruptEpoch = options.interruptEpoch;
-  }
-  const targetWorker =
-    options.worker === undefined ? activeServiceWorker() : options.worker;
-  if (!targetWorker) {
-    return Promise.resolve(false);
-  }
-  try {
-    return playNotificationSound(kind, {
-      source: "event",
-      eventGeneration: options.eventGeneration,
-      ...(issuedAt !== undefined ? { issuedAt } : {}),
-      beforeStart: () =>
-        confirmBackgroundWithWorker(targetWorker, issuedAt, interruptEpoch),
-    }).catch(() => false);
-  } catch {
-    return Promise.resolve(false);
-  }
 }

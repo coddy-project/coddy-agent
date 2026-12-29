@@ -535,33 +535,7 @@ export const messagesRu: Record<string, string> = {
     "Сиреневая точка означает, что ход завершён. Красный восклицательный знак указывает на ошибку. Когда агент ждёт ответа или разрешения, мигает вопросительный знак. Если в системе ограничена анимация, он не мигает. Разрешение браузера не нужно.",
   "appearance.notifications.soundsToggle": "Звуки уведомлений",
   "appearance.notifications.soundsHint":
-    "Воспроизводить короткий звук в этом браузере, когда фоновый чат требует внимания, даже без разрешения на системные уведомления. Для каждого события есть встроенный звук; его можно заменить локально файлом MP3, WAV, OGG, M4A или FLAC до 1 МиБ и 10 с.",
-  "appearance.notifications.soundDefault": "По умолчанию",
-  "appearance.notifications.soundSaving": "Проверка и сохранение звука...",
-  "appearance.notifications.soundResetting": "Возврат встроенного звука...",
-  "appearance.notifications.soundPreview": "Прослушать звук: {event}",
-  "appearance.notifications.soundChange": "Выбрать свой звук: {event}",
-  "appearance.notifications.soundReset": "Вернуть встроенный звук: {event}",
-  "appearance.notifications.soundKind.turn_finished": "Ход завершён",
-  "appearance.notifications.soundKind.turn_failed": "Ошибка хода",
-  "appearance.notifications.soundKind.permission": "Запрос разрешения",
-  "appearance.notifications.soundKind.question": "Вопрос агента",
-  "appearance.notifications.soundKind.subagent_permission":
-    "Разрешение субагенту",
-  "appearance.notifications.soundError.empty":
-    "Файл пуст. Выберите непустой файл MP3, WAV, OGG, M4A или FLAC.",
-  "appearance.notifications.soundError.unsupportedFormat":
-    "Неподдерживаемый формат файла. Выберите MP3, WAV, OGG, M4A или FLAC.",
-  "appearance.notifications.soundError.tooLarge":
-    "Файл слишком большой. Выберите аудиофайл размером до 1 МиБ.",
-  "appearance.notifications.soundError.tooLong":
-    "Звук слишком длинный. Выберите короткий клип до 10 секунд.",
-  "appearance.notifications.soundError.unreadable":
-    "Браузер не смог декодировать аудиофайл. Попробуйте другой файл MP3, WAV, OGG, M4A или FLAC.",
-  "appearance.notifications.soundError.storage":
-    "Не удалось сохранить звук в хранилище браузера. Предыдущий звук сохранён.",
-  "appearance.notifications.soundError.playback":
-    "Не удалось воспроизвести звук в этом браузере. Проверьте, что звук разрешён, и попробуйте снова.",
+    "В фоне прозвучит один сигнал. Следующего не будет, пока Вы не вернётесь в Coddy. Разрешение на системные уведомления не нужно.",
   "appearance.notifications.denied":
     "Браузер запретил уведомления для этого сайта. Разрешите их в настройках сайта в браузере и включите переключатель.",
   "appearance.notifications.insecure":
