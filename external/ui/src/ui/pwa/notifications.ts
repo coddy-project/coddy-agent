@@ -29,6 +29,7 @@ import {
   activeServiceWorker,
   adoptServiceWorker,
   currentNotificationEventGeneration,
+  nextNotificationActionTime,
   notificationSoundsActive,
   playNotificationSound,
 } from "./notificationSounds";
@@ -269,36 +270,52 @@ export function notifyAttention(notice: AttentionNotice): boolean {
   const tag = noticeTag(notice, env);
   const soundKey = sound ? noticeSoundKey(notice, env) : "";
   const eventGeneration = sound ? currentNotificationEventGeneration() : 0;
+  const issuedAt = sound ? nextNotificationActionTime() : 0;
   const lang =
     typeof document !== "undefined" ? document.documentElement.lang : "";
   const worker = activeServiceWorker();
   if (worker) {
     if (visual) {
-      worker.postMessage({
-        type: SW_NOTIFY,
-        title: notice.title,
-        body: notice.body,
-        tag,
-        sessionId: notice.sessionId,
-        env,
-        url: sessionAddress(notice.sessionId),
-        lang,
-        ...(sound
-          ? { kind: notice.kind, sound: true, soundKey, eventGeneration }
-          : {}),
-      });
-      dispatchAttention();
-      return true;
+      try {
+        worker.postMessage({
+          type: SW_NOTIFY,
+          title: notice.title,
+          body: notice.body,
+          tag,
+          sessionId: notice.sessionId,
+          env,
+          url: sessionAddress(notice.sessionId),
+          lang,
+          ...(sound
+            ? {
+                kind: notice.kind,
+                sound: true,
+                soundKey,
+                eventGeneration,
+                issuedAt,
+              }
+            : {}),
+        });
+        dispatchAttention();
+        return true;
+      } catch {
+        return false;
+      }
     }
-    worker.postMessage({
-      type: SW_NOTIFY_SOUND,
-      kind: notice.kind,
-      tag,
-      soundKey,
-      env,
-      eventGeneration,
-    });
-    return true;
+    try {
+      worker.postMessage({
+        type: SW_NOTIFY_SOUND,
+        kind: notice.kind,
+        tag,
+        soundKey,
+        env,
+        eventGeneration,
+        issuedAt,
+      });
+      return true;
+    } catch {
+      return false;
+    }
   }
   let visualDispatched = false;
   if (visual) {
@@ -332,6 +349,7 @@ export function notifyAttention(notice: AttentionNotice): boolean {
       void playNotificationSound(notice.kind, {
         source: "event",
         eventGeneration,
+        issuedAt,
       }).catch(() => {});
     } catch {
       /* never let audio failure affect visual delivery */
@@ -366,6 +384,8 @@ export type FocusCheckWorker = Pick<ServiceWorker, "postMessage">;
 
 export type EmitPlaySoundOptions = {
   eventGeneration?: unknown;
+  issuedAt?: unknown;
+  interruptEpoch?: unknown;
   worker?: FocusCheckWorker | null;
 };
 
@@ -373,8 +393,14 @@ function isValidEventGeneration(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+function isValidActionTime(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
 function confirmBackgroundWithWorker(
   worker: FocusCheckWorker | null,
+  issuedAt?: number,
+  interruptEpoch?: number,
 ): Promise<boolean> {
   if (!worker || typeof MessageChannel !== "function") {
     return Promise.resolve(false);
@@ -408,8 +434,11 @@ function confirmBackgroundWithWorker(
     };
     channel.port1.onmessageerror = () => finish(false);
     timer = setTimeout(() => finish(false), FOCUS_CHECK_TIMEOUT_MS);
+    const payload: Record<string, unknown> = { type: SW_CHECK_FOCUS };
+    if (issuedAt !== undefined) payload.issuedAt = issuedAt;
+    if (interruptEpoch !== undefined) payload.interruptEpoch = interruptEpoch;
     try {
-      worker.postMessage({ type: SW_CHECK_FOCUS }, [channel.port2]);
+      worker.postMessage(payload, [channel.port2]);
     } catch {
       try {
         channel.port2.close();
@@ -434,6 +463,20 @@ export function emitPlaySound(
   ) {
     return Promise.resolve(false);
   }
+  let issuedAt: number | undefined;
+  if (options.issuedAt !== undefined) {
+    if (!isValidActionTime(options.issuedAt)) {
+      return Promise.resolve(false);
+    }
+    issuedAt = options.issuedAt;
+  }
+  let interruptEpoch: number | undefined;
+  if (options.interruptEpoch !== undefined) {
+    if (!isValidEventGeneration(options.interruptEpoch)) {
+      return Promise.resolve(false);
+    }
+    interruptEpoch = options.interruptEpoch;
+  }
   const targetWorker =
     options.worker === undefined ? activeServiceWorker() : options.worker;
   if (!targetWorker) {
@@ -443,7 +486,9 @@ export function emitPlaySound(
     return playNotificationSound(kind, {
       source: "event",
       eventGeneration: options.eventGeneration,
-      beforeStart: () => confirmBackgroundWithWorker(targetWorker),
+      ...(issuedAt !== undefined ? { issuedAt } : {}),
+      beforeStart: () =>
+        confirmBackgroundWithWorker(targetWorker, issuedAt, interruptEpoch),
     }).catch(() => false);
   } catch {
     return Promise.resolve(false);

@@ -1134,4 +1134,230 @@ describe("the service worker", () => {
       checkFocus: true,
     });
   });
+
+  test("settles concurrent ready syncs independent of timer, keeps unresponsive peers closed, and resolves joiners missing from stale matchAll snapshots", async () => {
+    vi.useFakeTimers();
+    const sync = (source: FakeClient) =>
+      dispatch("message", {
+        data: { type: "coddy-sound-interrupt", action: "sync" },
+        source,
+      });
+    try {
+      // 1. Concurrent load: A syncs before B listens (B misses query), then B syncs while A is pending.
+      const tabA = client("tab-a");
+      const tabB = client("tab-b");
+      windows = [tabA, tabB];
+      boot();
+      const pendingA = sync(tabA);
+      await Promise.resolve();
+      expect(tabB.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "query", seq: 0 }),
+      );
+      expect(tabA.postMessage).not.toHaveBeenCalled();
+
+      // B sends ready sync without advancing any timer: both settle once immediately and fresh events play.
+      await sync(tabB);
+      await pendingA;
+      expect(tabA.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      expect(tabB.postMessage).toHaveBeenCalledTimes(2);
+      expect(tabB.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      await dispatch("message", {
+        data: {
+          type: "coddy-notify-sound",
+          kind: "turn_finished",
+          tag: "coddy:local:sess_a:turn_finished:concurrent-ready",
+          env: "local",
+        },
+        source: tabB,
+      });
+      expect(tabB.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "coddy-play-sound" }),
+      );
+
+      // 2. No early grant when a third unresponsive peer C has not answered yet.
+      const peerA = client("peer-a");
+      const peerB = client("peer-b");
+      const silentC = client("silent-c");
+      windows = [peerA, peerB, silentC];
+      boot();
+      const waitA = sync(peerA);
+      await Promise.resolve();
+      const waitB = sync(peerB);
+      await Promise.resolve();
+      expect(peerA.postMessage).not.toHaveBeenCalled();
+      expect(peerB.postMessage).toHaveBeenCalledTimes(1); // query only, no settled
+
+      await notify(
+        {
+          tag: "coddy:local:sess_a:turn_finished:while-c-unanswered",
+          kind: "turn_finished",
+          sound: true,
+        },
+        peerA.id,
+      );
+      expect(showNotification).toHaveBeenCalledTimes(1);
+      expect(showNotification.mock.calls[0]![1]).not.toHaveProperty("silent");
+      expect(peerA.postMessage).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(1100);
+      await Promise.all([waitA, waitB]);
+      expect(peerA.postMessage).not.toHaveBeenCalled();
+
+      // When C finally sends ready sync, every waiting client receives one settled resolution.
+      await sync(silentC);
+      expect(peerA.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      expect(peerB.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      expect(silentC.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+
+      // 3. Joiner B arriving during an in-flight matchAll snapshot that lacks B still receives one settled.
+      const first = client("first");
+      const lateInSnapshot = client("late-in-snapshot");
+      windows = [first];
+      boot();
+      let resolveMatchAll!: (list: FakeClient[]) => void;
+      matchAll.mockImplementationOnce(
+        () =>
+          new Promise<FakeClient[]>((resolve) => {
+            resolveMatchAll = resolve;
+          }),
+      );
+      const firstSync = sync(first);
+      const lateSync = sync(lateInSnapshot);
+      resolveMatchAll([first]); // stale snapshot lacking lateInSnapshot
+      await Promise.all([firstSync, lateSync]);
+      expect(first.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      expect(lateInSnapshot.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+
+      // 4. Departed waiter from an earlier cycle is pruned on a subsequent matchAll without stale delivery.
+      const holdA = client("hold-a");
+      const goneB = client("gone-b");
+      const unresponsiveC = client("unresponsive-c");
+      const joinD = client("join-d");
+      windows = [holdA, unresponsiveC];
+      boot();
+      let resolveFirstScan!: (list: FakeClient[]) => void;
+      matchAll.mockImplementationOnce(
+        () =>
+          new Promise<FakeClient[]>((resolve) => {
+            resolveFirstScan = resolve;
+          }),
+      );
+      const scan1 = sync(holdA);
+      const goneSync = sync(goneB);
+      resolveFirstScan([holdA, unresponsiveC]);
+      await vi.advanceTimersByTimeAsync(1100);
+      await Promise.all([scan1, goneSync]);
+
+      // Next inquiry scan no longer sees goneB; pruning removes it before C settles live windows.
+      windows = [holdA, unresponsiveC, joinD];
+      await sync(joinD);
+      await sync(unresponsiveC);
+      expect(holdA.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      expect(joinD.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      expect(goneB.postMessage).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("coddy-check-focus rejects while muted, unresolved, or invalidated by a newer focus interrupt", async () => {
+    const checkFocus = async (extra: Record<string, unknown> = {}) => {
+      const port = { postMessage: vi.fn() };
+      await dispatch("message", {
+        data: { type: "coddy-check-focus", ...extra },
+        ports: [port],
+      });
+      return port.postMessage.mock.calls[0]?.[0] as { focused: boolean };
+    };
+
+    // Unresolved inquiry rejects final focus probe even when no window is focused.
+    const tab1 = windows[0]!;
+    const tab2 = windows[1]!;
+    const pendingSync = dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "sync" },
+      source: tab1,
+    });
+    await Promise.resolve();
+    expect(await checkFocus({ issuedAt: 100, interruptEpoch: 0 })).toEqual({
+      focused: true,
+    });
+    const query = tab2.postMessage.mock.lastCall![0] as {
+      workerId: string;
+      seq: number;
+    };
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "ack",
+        workerId: query.workerId,
+        replyToSeq: query.seq,
+      },
+      source: tab2,
+    });
+    await pendingSync;
+    expect(await checkFocus({ issuedAt: 100, interruptEpoch: 0 })).toEqual({
+      focused: false,
+    });
+
+    // Timestamped attention rejects earlier issuedAt while allowing newer issuedAt.
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "attention", at: 200 },
+      source: tab2,
+    });
+    expect(await checkFocus({ issuedAt: 150, interruptEpoch: 0 })).toEqual({
+      focused: true,
+    });
+    expect(await checkFocus({ issuedAt: 200, interruptEpoch: 0 })).toEqual({
+      focused: true,
+    });
+    expect(await checkFocus({ issuedAt: 250, interruptEpoch: 0 })).toEqual({
+      focused: false,
+    });
+
+    // Legacy un-timestamped attention advances interruptEpoch and rejects older grants.
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "attention" },
+      source: tab2,
+    });
+    expect(await checkFocus({ issuedAt: 250, interruptEpoch: 0 })).toEqual({
+      focused: true,
+    });
+    expect(await checkFocus({ issuedAt: 250, interruptEpoch: 1 })).toEqual({
+      focused: false,
+    });
+
+    // Active worker mute rejects final probe until explicit newer enable clears it.
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "mute", at: 300 },
+      source: tab2,
+    });
+    expect(await checkFocus({ issuedAt: 350, interruptEpoch: 1 })).toEqual({
+      focused: true,
+    });
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "enable", at: 400 },
+      source: tab2,
+    });
+    expect(await checkFocus({ issuedAt: 450, interruptEpoch: 1 })).toEqual({
+      focused: false,
+    });
+  });
 });

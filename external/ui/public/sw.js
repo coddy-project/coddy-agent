@@ -46,13 +46,16 @@ const WORKER_INSTANCE_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}
 let soundStateSeq = 0;
 let soundMuteAt = 0;
 let lastSoundEnableAt = 0;
+let lastFocusInterruptAt = 0;
+let focusInterruptEpoch = 0;
 let soundInquiryState = "idle";
 let inquiryEnumerated = false;
 let pendingInquiry = null;
+let syncWaiterSeq = 0;
 const queriedPeers = new Set();
 const unansweredPeers = new Set();
 const ackedPeers = new Set();
-const waitingSyncIds = new Set();
+const waitingSyncClients = new Map();
 
 /** How long a tag counts as shown: the tabs of one browser hear an event at once. */
 const SHOWN_TAG_MS = 30 * 1000;
@@ -68,6 +71,10 @@ function pruneShownTags(now) {
 
 function isValidEventGeneration(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isValidActionTime(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
 /**
@@ -142,7 +149,7 @@ self.addEventListener("message", (event) => {
   if (msg.type === CHECK_FOCUS) {
     const port = event.ports && event.ports[0];
     if (port) {
-      event.waitUntil(replyWindowFocus(port));
+      event.waitUntil(replyWindowFocus(port, msg));
     }
     return;
   }
@@ -161,9 +168,19 @@ self.addEventListener("message", (event) => {
       return;
     }
     if (action === "attention") {
-      event.waitUntil(
-        relaySoundInterrupt(source, { type: SOUND_INTERRUPT, action }),
-      );
+      const payload = { type: SOUND_INTERRUPT, action };
+      if (msg.at !== undefined) {
+        if (!isValidActionTime(msg.at)) {
+          return;
+        }
+        if (msg.at > lastFocusInterruptAt) {
+          lastFocusInterruptAt = msg.at;
+        }
+        payload.at = msg.at;
+      } else {
+        focusInterruptEpoch++;
+      }
+      event.waitUntil(relaySoundInterrupt(source, payload));
       return;
     }
     const isReply = action === "ack" || msg.replyToSeq !== undefined;
@@ -193,10 +210,10 @@ self.addEventListener("message", (event) => {
       }
       return;
     }
-    if (!Number.isFinite(msg.at) || msg.at <= 0) {
+    if (!isValidActionTime(msg.at)) {
       return;
     }
-    const at = Math.min(msg.at, Date.now());
+    const at = msg.at;
     if (action === "mute") {
       if (at < lastSoundEnableAt || (isReply && at === lastSoundEnableAt)) {
         if (!soundMuteAt) {
@@ -210,6 +227,12 @@ self.addEventListener("message", (event) => {
       soundMuteAt = at;
     } else {
       if (at < Math.max(soundMuteAt, lastSoundEnableAt)) {
+        if (soundMuteAt) {
+          event.waitUntil(replySoundState(source, event.source));
+        }
+        return;
+      }
+      if (!soundMuteAt && at <= lastSoundEnableAt) {
         return;
       }
       soundMuteAt = 0;
@@ -217,8 +240,11 @@ self.addEventListener("message", (event) => {
     }
     ++soundStateSeq;
     soundInquiryState = "resolved";
+    const waitingClients = snapshotWaitingSyncClients();
     clearSoundInquiryState();
-    event.waitUntil(relaySoundInterrupt(source, soundStateMessage()));
+    event.waitUntil(
+      relaySoundInterrupt(source, soundStateMessage(), waitingClients),
+    );
     return;
   }
   if (msg.type !== NOTIFY && msg.type !== NOTIFY_SOUND) {
@@ -236,14 +262,40 @@ self.addEventListener("message", (event) => {
   event.waitUntil(handleAttention(msg, source, wantsVisual, wantsSound));
 });
 
-async function replyWindowFocus(port) {
+function isSoundPlaybackBlocked(msg) {
+  if (soundMuteAt || soundInquiryState === "unresolved") {
+    return true;
+  }
+  if (msg && msg.issuedAt !== undefined) {
+    if (
+      !isValidActionTime(msg.issuedAt) ||
+      msg.issuedAt <= lastFocusInterruptAt
+    ) {
+      return true;
+    }
+  }
+  if (msg && msg.interruptEpoch !== undefined) {
+    if (
+      !isValidEventGeneration(msg.interruptEpoch) ||
+      msg.interruptEpoch !== focusInterruptEpoch
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function replyWindowFocus(port, msg) {
   let focused = true;
   try {
-    const windows = await self.clients.matchAll({
-      type: "window",
-      includeUncontrolled: true,
-    });
-    focused = windows.some((client) => client.focused);
+    if (!isSoundPlaybackBlocked(msg)) {
+      const windows = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      focused =
+        isSoundPlaybackBlocked(msg) || windows.some((client) => client.focused);
+    }
   } catch {
     focused = true;
   }
@@ -297,12 +349,29 @@ function releasePendingInquiry() {
   inquiry.resolve();
 }
 
+function recordWaitingSyncClient(sourceId, source) {
+  const existing = waitingSyncClients.get(sourceId);
+  const client =
+    typeof source?.postMessage === "function"
+      ? source
+      : (existing?.client ?? null);
+  waitingSyncClients.set(sourceId, { client, seq: ++syncWaiterSeq });
+}
+
+function snapshotWaitingSyncClients() {
+  const snapshot = new Map();
+  for (const [id, entry] of waitingSyncClients) {
+    if (entry.client) snapshot.set(id, entry.client);
+  }
+  return snapshot;
+}
+
 function clearSoundInquiryState() {
   inquiryEnumerated = false;
   queriedPeers.clear();
   unansweredPeers.clear();
   ackedPeers.clear();
-  waitingSyncIds.clear();
+  waitingSyncClients.clear();
   releasePendingInquiry();
 }
 
@@ -318,16 +387,26 @@ async function settleSoundInquiryNeutral(knownWindows) {
     }
   }
   if (soundInquiryState === "resolved" || soundStateSeq > 0) return;
+  const recipients = new Map();
+  for (const client of windows) {
+    if (client && client.id) recipients.set(client.id, client);
+  }
+  for (const [id, entry] of waitingSyncClients) {
+    if (!recipients.has(id) && entry.client) {
+      recipients.set(id, entry.client);
+    }
+  }
   soundInquiryState = "resolved";
   clearSoundInquiryState();
   const settled = soundStateMessage();
-  for (const client of windows) {
+  for (const client of recipients.values()) {
     postSoundInterrupt(client, settled);
   }
 }
 
 async function querySoundPeers(sourceId, inquiry) {
   try {
+    const seenBeforeMatchAll = syncWaiterSeq;
     const windows = await soundWindows();
     if (soundInquiryState === "resolved" || pendingInquiry !== inquiry) {
       return;
@@ -343,14 +422,30 @@ async function querySoundPeers(sourceId, inquiry) {
     for (const id of [...ackedPeers]) {
       if (!liveIds.has(id)) ackedPeers.delete(id);
     }
-    for (const id of [...waitingSyncIds]) {
-      if (!liveIds.has(id)) waitingSyncIds.delete(id);
+    for (const client of windows) {
+      const waiter = waitingSyncClients.get(client.id);
+      if (
+        waiter &&
+        !waiter.client &&
+        typeof client.postMessage === "function"
+      ) {
+        waiter.client = client;
+      }
+    }
+    for (const [id, entry] of [...waitingSyncClients]) {
+      if (
+        !liveIds.has(id) &&
+        entry.seq <= seenBeforeMatchAll &&
+        id !== sourceId
+      ) {
+        waitingSyncClients.delete(id);
+      }
     }
     const peers = windows.filter(
       (client) =>
         client.id !== sourceId &&
         !ackedPeers.has(client.id) &&
-        !waitingSyncIds.has(client.id),
+        !waitingSyncClients.has(client.id),
     );
     for (const client of peers) {
       unansweredPeers.add(client.id);
@@ -390,8 +485,12 @@ async function handleSoundSync(sourceId, source) {
     return;
   }
   if (sourceId) {
-    waitingSyncIds.add(sourceId);
+    recordWaitingSyncClient(sourceId, source);
     unansweredPeers.delete(sourceId);
+    if (inquiryEnumerated && unansweredPeers.size === 0) {
+      await settleSoundInquiryNeutral();
+      return;
+    }
   }
   if (pendingInquiry) {
     await pendingInquiry.promise;
@@ -414,13 +513,30 @@ async function handleSoundSync(sourceId, source) {
   }
 }
 
-async function relaySoundInterrupt(sourceId, payload) {
+async function relaySoundInterrupt(sourceId, payload, extraClients) {
   try {
+    const recipients = new Map();
     for (const client of await soundWindows()) {
-      if (client.id !== sourceId) postSoundInterrupt(client, payload);
+      if (client && client.id && client.id !== sourceId) {
+        recipients.set(client.id, client);
+      }
+    }
+    if (extraClients) {
+      for (const [id, client] of extraClients) {
+        if (id !== sourceId && !recipients.has(id) && client) {
+          recipients.set(id, client);
+        }
+      }
+    }
+    for (const client of recipients.values()) {
+      postSoundInterrupt(client, payload);
     }
   } catch {
-    /* clients are unavailable */
+    if (extraClients) {
+      for (const [id, client] of extraClients) {
+        if (id !== sourceId && client) postSoundInterrupt(client, payload);
+      }
+    }
   }
 }
 
@@ -438,10 +554,15 @@ async function handleAttention(msg, sourceId, wantsVisual, wantsSound) {
 
   pruneShownTags(Date.now());
   let soundHandled = Boolean(soundKey && shownTags.has(`sound:${soundKey}`));
+  const hasIssuedAt = msg.issuedAt !== undefined;
+  const issuedAt = isValidActionTime(msg.issuedAt) ? msg.issuedAt : 0;
+  const staleByInterrupt =
+    hasIssuedAt && (!issuedAt || issuedAt <= lastFocusInterruptAt);
   if (
     wantsSound &&
     !soundMuteAt &&
     soundInquiryState !== "unresolved" &&
+    !staleByInterrupt &&
     !soundHandled &&
     sourceId
   ) {
@@ -455,6 +576,10 @@ async function handleAttention(msg, sourceId, wantsVisual, wantsSound) {
       };
       if (isValidEventGeneration(msg.eventGeneration)) {
         payload.eventGeneration = msg.eventGeneration;
+      }
+      if (issuedAt > 0) {
+        payload.issuedAt = issuedAt;
+        payload.interruptEpoch = focusInterruptEpoch;
       }
       try {
         sourceClient.postMessage(payload);

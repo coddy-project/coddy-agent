@@ -18,6 +18,7 @@ import {
   replaceCustomSound,
   resetCustomSound,
   resetNotificationSoundsForTests,
+  setNotificationActionClockForTests,
   setNotificationSounds,
   subscribeCustomSounds,
   subscribeNotificationSoundsState,
@@ -963,7 +964,8 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
   test("bounded worker sound interrupt handler rejects invalid payloads, stale mutes, disabled-origin enables and never rebroadcasts", async () => {
     const audio = installFakeAudio();
     const postMessage = vi.fn();
-    const nowSpy = vi.spyOn(Date, "now");
+    let clock = 10000;
+    setNotificationActionClockForTests(() => clock);
     const expectAck = (seq: number, workerId: string) =>
       expect(postMessage).toHaveBeenLastCalledWith({
         type: SW_SOUND_INTERRUPT,
@@ -1016,7 +1018,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
 
       // Enable origin, then receive peer mute -> newer enable -> stale mute (older seq & older at).
       setNotificationSounds(true);
-      const now = Date.now();
+      const now = clock;
       postMessage.mockClear();
       expect(
         handleNotificationSoundInterrupt({
@@ -1052,13 +1054,14 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       expect(readNotificationSoundsPreference()).toBe(true);
 
       // Older mute timestamp cannot override a newer local explicit enable even from a new worker.
+      clock += 10;
       setNotificationSounds(true);
       expect(
         handleNotificationSoundInterrupt({
           type: SW_SOUND_INTERRUPT,
           action: "mute",
           seq: 1,
-          at: Date.now() - 1000,
+          at: clock - 1000,
           workerId: "w2",
         }),
       ).toBe(false);
@@ -1131,7 +1134,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       // this page cannot read localStorage or has a newer local read-failure timestamp,
       // while older enables keep the active shared mute intact and blocked readers stay muted.
       postMessage.mockClear();
-      const later = Date.now() + 20;
+      const later = clock + 20;
       expect(
         handleNotificationSoundInterrupt({
           type: SW_SOUND_INTERRUPT,
@@ -1220,14 +1223,14 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       // Restoring read access alone does not grant consent after a local read failure.
       expect(readNotificationSoundsPreference()).toBe(false);
 
-      nowSpy.mockReturnValue(later + 2);
+      clock = later + 2;
 
       // Shared mute retirement compares against the shared mute timestamp, not a
       // newer local read-failure timestamp.
       setNotificationSounds(true);
       postMessage.mockClear();
-      const clockBase = Date.now() + 100;
-      nowSpy.mockReturnValue(clockBase + 10);
+      const clockBase = clock + 100;
+      clock = clockBase + 10;
       const deniedLater = vi
         .spyOn(Storage.prototype, "getItem")
         .mockImplementation(() => {
@@ -1267,7 +1270,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
         expectAck(0, "clock-after");
       } finally {
         deniedLater.mockRestore();
-        nowSpy.mockReturnValue(clockBase + 11);
+        clock = clockBase + 11;
       }
 
       // Active failed-write mute replies to worker query and survives a failed enable,
@@ -1285,8 +1288,10 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
           throw new DOMException("Restricted", "SecurityError");
         });
       try {
+        clock = clockBase + 12;
         setNotificationSounds(false);
         postMessage.mockClear();
+        clock = clockBase + 13;
         setNotificationSounds(true);
         expect(readNotificationSoundsPreference()).toBe(false);
         expect(postMessage).not.toHaveBeenCalled();
@@ -1312,12 +1317,13 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       }
 
       postMessage.mockClear();
+      clock = clockBase + 14;
       setNotificationSounds(true);
       expect(readNotificationSoundsPreference()).toBe(true);
       expect(postMessage).toHaveBeenCalledWith({
         type: SW_SOUND_INTERRUPT,
         action: "enable",
-        at: Date.now(),
+        at: clock,
       });
       postMessage.mockClear();
       expect(
@@ -1331,7 +1337,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       expect(postMessage).toHaveBeenCalledTimes(1);
       expectAck(1, "w4");
     } finally {
-      nowSpy.mockRestore();
+      setNotificationActionClockForTests(null);
       Object.defineProperty(navigator, "serviceWorker", {
         configurable: true,
         value: originalSw,

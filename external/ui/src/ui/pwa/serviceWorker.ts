@@ -21,6 +21,8 @@ import {
 } from "./notifications";
 import {
   SW_SOUND_INTERRUPT,
+  beginNotificationSoundWorkerDiscovery,
+  finishNotificationSoundWorkerDiscovery,
   handleNotificationSoundInterrupt,
   syncNotificationSoundsWithWorker,
 } from "./notificationSounds";
@@ -37,10 +39,18 @@ export function registerServiceWorker(): void {
   }
   started = true;
   const seq = ++registrationSeq;
-  if (!window.isSecureContext || !("serviceWorker" in navigator)) {
+  let container: ServiceWorkerContainer | undefined;
+  try {
+    if (!window.isSecureContext || !("serviceWorker" in navigator)) {
+      return;
+    }
+    container = navigator.serviceWorker;
+  } catch {
     return;
   }
-  const container = navigator.serviceWorker;
+  if (!container || typeof container.register !== "function") {
+    return;
+  }
   const syncWithWorker = (worker: FocusCheckWorker | null | undefined) => {
     if (
       seq !== registrationSeq ||
@@ -63,6 +73,8 @@ export function registerServiceWorker(): void {
           kind?: unknown;
           env?: unknown;
           eventGeneration?: unknown;
+          issuedAt?: unknown;
+          interruptEpoch?: unknown;
         }
       | null
       | undefined;
@@ -79,6 +91,8 @@ export function registerServiceWorker(): void {
       if (worker && (!msgEvent.source || msgEvent.source === worker)) {
         void emitPlaySound(data.kind, env, {
           eventGeneration: data.eventGeneration,
+          issuedAt: data.issuedAt,
+          interruptEpoch: data.interruptEpoch,
           worker,
         });
       }
@@ -94,25 +108,52 @@ export function registerServiceWorker(): void {
   const onControllerChange = () => {
     syncWithWorker(activeServiceWorker());
   };
-  container.addEventListener("message", onMessage);
-  container.addEventListener("controllerchange", onControllerChange);
+  try {
+    container.addEventListener("message", onMessage);
+    container.addEventListener("controllerchange", onControllerChange);
+  } catch {
+    return;
+  }
   cleanupListeners = () => {
-    container.removeEventListener?.("message", onMessage);
-    container.removeEventListener?.("controllerchange", onControllerChange);
+    try {
+      container.removeEventListener?.("message", onMessage);
+      container.removeEventListener?.("controllerchange", onControllerChange);
+    } catch {
+      /* ignore */
+    }
     cleanupListeners = null;
   };
-  syncWithWorker(activeServiceWorker());
-  container
-    .register("/sw.js", { scope: "/" })
+  const current = activeServiceWorker();
+  if (current) {
+    syncWithWorker(current);
+  } else {
+    beginNotificationSoundWorkerDiscovery();
+  }
+  let registration: Promise<ServiceWorkerRegistration>;
+  try {
+    registration = container.register("/sw.js", { scope: "/" });
+  } catch {
+    finishNotificationSoundWorkerDiscovery();
+    return;
+  }
+  Promise.resolve(registration)
     .then((reg) => {
       if (seq !== registrationSeq) {
         return;
       }
-      adoptServiceWorker(reg);
-      syncWithWorker(activeServiceWorker());
+      adoptServiceWorker(reg ?? null);
+      const target = activeServiceWorker();
+      if (target) {
+        syncWithWorker(target);
+      } else {
+        finishNotificationSoundWorkerDiscovery();
+      }
     })
     .catch(() => {
-      /* the page notifies by itself */
+      if (seq !== registrationSeq) {
+        return;
+      }
+      finishNotificationSoundWorkerDiscovery();
     });
 }
 
@@ -122,6 +163,7 @@ export function resetServiceWorkerForTests(): void {
   cleanupListeners?.();
   syncedWorker = null;
   adoptServiceWorker(null);
+  finishNotificationSoundWorkerDiscovery();
   resetLocalNotificationSoundsForTests();
   started = false;
 }

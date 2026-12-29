@@ -175,14 +175,70 @@ function postBroadcast(name: string, payload: unknown): void {
   }
 }
 
+type PendingWorkerSync = SoundInterruptWorker | "discovering" | null;
+
 let failedWriteMuteAt = 0;
 let workerRegistration: ServiceWorkerRegistration | null = null;
-let pendingWorkerSync: SoundInterruptWorker | null = null;
+let pendingWorkerSync: PendingWorkerSync = null;
+let pendingWorkerEnableAt = 0;
 let lastStateWorkerId: string | null = null;
 let lastStateSignalSeq = 0;
 let lastExplicitEnableAt = 0;
 let lastLocalMuteAt = 0;
+let lastActionAt = 0;
+let lastFocusInterruptAt = 0;
 let reportedAttentionWorker: SoundInterruptWorker | null | undefined;
+let actionClockForTests: (() => number) | null = null;
+
+function isValidActionTime(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function readActionClock(): number {
+  if (actionClockForTests) {
+    return actionClockForTests();
+  }
+  if (
+    typeof performance !== "undefined" &&
+    typeof performance.timeOrigin === "number" &&
+    Number.isFinite(performance.timeOrigin) &&
+    typeof performance.now === "function"
+  ) {
+    const now = performance.timeOrigin + performance.now();
+    if (Number.isFinite(now) && now > 0) {
+      return now;
+    }
+  }
+  return Date.now();
+}
+
+function advanceActionClock(at: number): void {
+  if (at > lastActionAt) {
+    lastActionAt = at;
+  }
+}
+
+/**
+ * Returns a strictly increasing comparable monotonic instant for sound consent,
+ * attention interruption and event ordering across live window contexts.
+ */
+export function nextNotificationActionTime(): number {
+  const raw = readActionClock();
+  if (raw > lastActionAt) {
+    lastActionAt = raw;
+    return raw;
+  }
+  const stepped = lastActionAt + 0.001;
+  lastActionAt = stepped > lastActionAt ? stepped : lastActionAt + 1;
+  return lastActionAt;
+}
+
+/** Replaces the monotonic action clock in tests to simulate exact action ordering. */
+export function setNotificationActionClockForTests(
+  clock: (() => number) | null,
+): void {
+  actionClockForTests = clock;
+}
 
 function getLocalStorage(): Storage | null {
   if (typeof window === "undefined") return null;
@@ -197,13 +253,13 @@ function readStoredSoundsEnabled(): boolean {
   if (typeof window === "undefined") return false;
   const storage = getLocalStorage();
   if (!storage) {
-    lastLocalMuteAt = Date.now();
+    lastLocalMuteAt = nextNotificationActionTime();
     return false;
   }
   try {
     return storage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY) === "on";
   } catch {
-    lastLocalMuteAt = Date.now();
+    lastLocalMuteAt = nextNotificationActionTime();
     return false;
   }
 }
@@ -292,9 +348,36 @@ function clearPendingWorkerSync(): boolean {
 }
 
 /**
- * Synchronizes failed-write mute state with the active service worker after a
- * client installs its message listener or acquires a new controller. Never
- * reads localStorage and never propagates a read-denied local latch.
+ * Holds stale stored consent closed while service worker registration is in
+ * flight without a controller yet.
+ */
+export function beginNotificationSoundWorkerDiscovery(): void {
+  if (
+    failedWriteMuteAt ||
+    pendingWorkerEnableAt ||
+    pendingWorkerSync ||
+    activeServiceWorker()
+  ) {
+    return;
+  }
+  pendingWorkerSync = "discovering";
+  notifyStateListeners();
+}
+
+/** Releases the startup discovery gate when no service worker becomes available. */
+export function finishNotificationSoundWorkerDiscovery(): void {
+  if (pendingWorkerSync !== "discovering") {
+    return;
+  }
+  pendingWorkerSync = null;
+  notifyStateListeners();
+}
+
+/**
+ * Synchronizes failed-write mute or pre-adoption explicit enable state with the
+ * active service worker after a client installs its message listener or
+ * acquires a controller. Never reads localStorage and never propagates a
+ * read-denied local latch.
  */
 export function syncNotificationSoundsWithWorker(
   worker?: SoundInterruptWorker | null,
@@ -306,9 +389,19 @@ export function syncNotificationSoundsWithWorker(
     return false;
   }
   reportPageAttention(target);
-  clearPendingWorkerSync();
+  const hadPending = clearPendingWorkerSync();
   if (failedWriteMuteAt) {
+    if (hadPending) notifyStateListeners();
     return postWorkerSoundInterrupt("mute", { at: failedWriteMuteAt }, target);
+  }
+  if (pendingWorkerEnableAt) {
+    const at = pendingWorkerEnableAt;
+    const sent = postWorkerSoundInterrupt("enable", { at }, target);
+    if (sent) {
+      pendingWorkerEnableAt = 0;
+    }
+    if (hadPending) notifyStateListeners();
+    return sent;
   }
   pendingWorkerSync = target;
   notifyStateListeners();
@@ -354,7 +447,15 @@ export function handleNotificationSoundInterrupt(
     return false;
   }
   if (msg.action === "attention") {
-    cancelNotificationEventSounds();
+    if (msg.at === undefined) {
+      cancelNotificationEventSounds();
+      return true;
+    }
+    if (!isValidActionTime(msg.at)) {
+      return false;
+    }
+    advanceActionClock(msg.at);
+    cancelNotificationEventSounds(msg.at);
     return true;
   }
   const { action, seq, at, workerId } = msg;
@@ -379,7 +480,11 @@ export function handleNotificationSoundInterrupt(
     );
     return true;
   }
-  if (pendingWorkerSync && targetWorker !== pendingWorkerSync) {
+  if (
+    pendingWorkerSync &&
+    pendingWorkerSync !== "discovering" &&
+    targetWorker !== pendingWorkerSync
+  ) {
     return false;
   }
   if (action === "settled") {
@@ -389,24 +494,25 @@ export function handleNotificationSoundInterrupt(
   }
   if (
     seq === 0 ||
-    typeof at !== "number" ||
-    !Number.isFinite(at) ||
-    at <= 0 ||
+    !isValidActionTime(at) ||
     at < Math.max(failedWriteMuteAt, lastExplicitEnableAt) ||
     (workerId === lastStateWorkerId && seq <= lastStateSignalSeq)
   ) {
     return false;
   }
+  advanceActionClock(at);
   lastStateWorkerId = workerId;
   lastStateSignalSeq = seq;
   const hadPendingSync = clearPendingWorkerSync();
   if (action === "mute") {
+    if (at >= pendingWorkerEnableAt) pendingWorkerEnableAt = 0;
     failedWriteMuteAt = at;
     stopNotificationSound();
     notifyStateListeners();
     return true;
   }
   const wasMuted = Boolean(failedWriteMuteAt || lastLocalMuteAt);
+  if (at >= pendingWorkerEnableAt) pendingWorkerEnableAt = 0;
   failedWriteMuteAt = 0;
   lastExplicitEnableAt = at;
   const allowed = at >= lastLocalMuteAt && readStoredSoundsEnabled();
@@ -448,11 +554,12 @@ function reportPageAttention(
     (!worker && reportedAttentionWorker)
   )
     return;
-  if (reportedAttentionWorker === undefined) cancelNotificationEventSounds();
+  const at = nextNotificationActionTime();
+  if (reportedAttentionWorker === undefined) cancelNotificationEventSounds(at);
   reportedAttentionWorker = worker;
   if (!worker) {
     signalCrossTabAttentionViaStorage();
-  } else if (!postWorkerSoundInterrupt("attention", undefined, worker)) {
+  } else if (!postWorkerSoundInterrupt("attention", { at }, worker)) {
     reportedAttentionWorker = undefined;
   }
 }
@@ -537,7 +644,7 @@ export function subscribeNotificationSoundsState(
 }
 
 export function setNotificationSounds(on: boolean): void {
-  const at = Date.now();
+  const at = nextNotificationActionTime();
   const storage = getLocalStorage();
   if (on) {
     let persistedOn = false;
@@ -558,12 +665,17 @@ export function setNotificationSounds(on: boolean): void {
         lastExplicitEnableAt = at;
         primeNotificationAudio();
       }
-      postWorkerSoundInterrupt("enable", { at });
+      if (postWorkerSoundInterrupt("enable", { at })) {
+        pendingWorkerEnableAt = 0;
+      } else {
+        pendingWorkerEnableAt = Math.max(pendingWorkerEnableAt, at);
+      }
     } else {
       lastLocalMuteAt = at;
       stopNotificationSound();
     }
   } else {
+    pendingWorkerEnableAt = 0;
     let persistedOff = false;
     if (storage) {
       try {
@@ -792,7 +904,7 @@ export async function resetCustomSound(
 let audioContext: AudioContext | null = null;
 let eventGeneration = 0;
 let previewGeneration = 0;
-const activeEventStoppers = new Set<() => void>();
+const activeEventStoppers = new Map<() => void, number>();
 const activePreviewStoppers = new Set<() => void>();
 let gestureCleanup: (() => void) | null = null;
 let activationCleanup: (() => void) | null = null;
@@ -890,9 +1002,29 @@ function stopNodes(stoppers: Set<() => void>): void {
   stoppers.clear();
 }
 
-function cancelNotificationEventSounds(): void {
+function stopEventNodes(upTo?: number): void {
+  for (const [stop, issuedAt] of [...activeEventStoppers]) {
+    if (upTo === undefined || issuedAt <= upTo) {
+      try {
+        stop();
+      } catch {
+        /* node already ended */
+      }
+      activeEventStoppers.delete(stop);
+    }
+  }
+}
+
+function cancelNotificationEventSounds(at?: number): void {
+  if (at !== undefined) {
+    if (at > lastFocusInterruptAt) {
+      lastFocusInterruptAt = at;
+    }
+    stopEventNodes(at);
+    return;
+  }
   eventGeneration++;
-  stopNodes(activeEventStoppers);
+  stopEventNodes();
 }
 
 /**
@@ -908,7 +1040,7 @@ export function currentNotificationEventGeneration(): number {
 export function stopNotificationSound(): void {
   eventGeneration++;
   previewGeneration++;
-  stopNodes(activeEventStoppers);
+  stopEventNodes();
   stopNodes(activePreviewStoppers);
 }
 
@@ -1015,11 +1147,14 @@ function trackNode(
   node: AudioScheduledSourceNode,
   gain: GainNode,
   source: "event" | "preview",
+  eventIssuedAt = 0,
 ): void {
-  const stoppers =
-    source === "preview" ? activePreviewStoppers : activeEventStoppers;
   const cleanup = () => {
-    stoppers.delete(stop);
+    if (source === "preview") {
+      activePreviewStoppers.delete(stop);
+    } else {
+      activeEventStoppers.delete(stop);
+    }
     try {
       node.disconnect();
       gain.disconnect();
@@ -1035,7 +1170,11 @@ function trackNode(
     }
     cleanup();
   };
-  stoppers.add(stop);
+  if (source === "preview") {
+    activePreviewStoppers.add(stop);
+  } else {
+    activeEventStoppers.set(stop, eventIssuedAt);
+  }
   node.onended = cleanup;
 }
 
@@ -1043,6 +1182,7 @@ function scheduleSyntheticCue(
   ctx: AudioContext,
   kind: AttentionKind,
   source: "event" | "preview",
+  eventIssuedAt: number,
 ): void {
   const base = Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
   for (const step of DEFAULT_SOUND_CUES[kind]) {
@@ -1067,7 +1207,7 @@ function scheduleSyntheticCue(
 
     osc.connect(gain);
     gain.connect(ctx.destination);
-    trackNode(osc, gain, source);
+    trackNode(osc, gain, source, eventIssuedAt);
     osc.start(start);
     osc.stop(end + 0.01);
   }
@@ -1077,6 +1217,7 @@ function scheduleCustomBuffer(
   ctx: AudioContext,
   buffer: AudioBuffer,
   source: "event" | "preview",
+  eventIssuedAt: number,
 ): void {
   const node = ctx.createBufferSource();
   const gain = ctx.createGain();
@@ -1087,12 +1228,13 @@ function scheduleCustomBuffer(
   );
   node.connect(gain);
   gain.connect(ctx.destination);
-  trackNode(node, gain, source);
+  trackNode(node, gain, source, eventIssuedAt);
   node.start(0);
 }
 
 function playbackStillAllowed(
   eventToken: number,
+  eventIssuedAt: number,
   previewToken: number,
   source: "event" | "preview",
   ctx: AudioContext,
@@ -1103,12 +1245,17 @@ function playbackStillAllowed(
   if (source === "preview") {
     return previewToken === previewGeneration;
   }
-  return eventToken === eventGeneration && !pageHasAttention();
+  return (
+    eventToken === eventGeneration &&
+    eventIssuedAt > lastFocusInterruptAt &&
+    !pageHasAttention()
+  );
 }
 
 export type PlayNotificationSoundOptions = {
   source?: "event" | "preview";
   eventGeneration?: number;
+  issuedAt?: number;
   beforeStart?: () => Promise<boolean>;
 };
 
@@ -1129,9 +1276,13 @@ export async function playNotificationSound(
   ensureSoundInterruptionListeners();
   const eventToken =
     source === "event" ? (options.eventGeneration ?? eventGeneration) : 0;
+  const eventIssuedAt =
+    source === "event" ? (options.issuedAt ?? nextNotificationActionTime()) : 0;
   if (
     source === "event" &&
-    (eventToken !== eventGeneration || pageHasAttention())
+    (eventToken !== eventGeneration ||
+      eventIssuedAt <= lastFocusInterruptAt ||
+      pageHasAttention())
   ) {
     return false;
   }
@@ -1148,7 +1299,7 @@ export async function playNotificationSound(
   const running = await ensureRunning(ctx);
   if (
     !running ||
-    !playbackStillAllowed(eventToken, previewToken, source, ctx)
+    !playbackStillAllowed(eventToken, eventIssuedAt, previewToken, source, ctx)
   ) {
     return false;
   }
@@ -1159,7 +1310,9 @@ export async function playNotificationSound(
   } catch {
     custom = null;
   }
-  if (!playbackStillAllowed(eventToken, previewToken, source, ctx)) {
+  if (
+    !playbackStillAllowed(eventToken, eventIssuedAt, previewToken, source, ctx)
+  ) {
     return false;
   }
 
@@ -1170,7 +1323,15 @@ export async function playNotificationSound(
     } catch {
       customBuffer = null;
     }
-    if (!playbackStillAllowed(eventToken, previewToken, source, ctx)) {
+    if (
+      !playbackStillAllowed(
+        eventToken,
+        eventIssuedAt,
+        previewToken,
+        source,
+        ctx,
+      )
+    ) {
       return false;
     }
   }
@@ -1184,7 +1345,13 @@ export async function playNotificationSound(
     }
     if (
       !allowed ||
-      !playbackStillAllowed(eventToken, previewToken, source, ctx)
+      !playbackStillAllowed(
+        eventToken,
+        eventIssuedAt,
+        previewToken,
+        source,
+        ctx,
+      )
     ) {
       return false;
     }
@@ -1192,9 +1359,9 @@ export async function playNotificationSound(
 
   try {
     if (customBuffer) {
-      scheduleCustomBuffer(ctx, customBuffer, source);
+      scheduleCustomBuffer(ctx, customBuffer, source, eventIssuedAt);
     } else {
-      scheduleSyntheticCue(ctx, kind, source);
+      scheduleSyntheticCue(ctx, kind, source, eventIssuedAt);
     }
     return true;
   } catch {
@@ -1230,11 +1397,15 @@ export function resetNotificationSoundsForTests(): void {
   failedWriteMuteAt = 0;
   workerRegistration = null;
   clearPendingWorkerSync();
+  pendingWorkerEnableAt = 0;
   lastStateWorkerId = null;
   lastStateSignalSeq = 0;
   lastExplicitEnableAt = 0;
   lastLocalMuteAt = 0;
+  lastActionAt = 0;
+  lastFocusInterruptAt = 0;
   reportedAttentionWorker = undefined;
+  actionClockForTests = null;
   const storage = getLocalStorage();
   if (storage) {
     try {

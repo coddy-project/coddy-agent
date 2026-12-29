@@ -32,11 +32,13 @@ import {
   SW_SOUND_INTERRUPT,
   currentNotificationEventGeneration,
   installNotificationAudioActivation,
+  nextNotificationActionTime,
   notificationSoundsActive,
   previewNotificationSound,
   readNotificationSoundsPreference,
   replaceCustomSound,
   resetNotificationSoundsForTests,
+  setNotificationActionClockForTests,
   setNotificationSounds,
   subscribeNotificationSoundsState,
 } from "./notificationSounds";
@@ -210,6 +212,21 @@ describe("notifyAttention", () => {
     off();
   });
 
+  test("a rejected worker sound handoff does not interrupt other alerts", () => {
+    Fake.permission = "denied";
+    setNotificationSounds(true);
+    const postMessage = vi.fn(() => {
+      throw new DOMException("Worker unavailable", "InvalidStateError");
+    });
+    adoptServiceWorker({
+      active: { postMessage },
+    } as unknown as ServiceWorkerRegistration);
+    expect(notifyAttention(notice)).toBe(false);
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: SW_NOTIFY_SOUND }),
+    );
+  });
+
   test("sound-only via service worker sends distinct message with no title and no dashboard event", () => {
     Fake.permission = "denied";
     setNotificationSounds(true);
@@ -229,6 +246,7 @@ describe("notifyAttention", () => {
       soundKey: noticeSoundKey(notice, env),
       env,
       eventGeneration: expect.any(Number),
+      issuedAt: expect.any(Number),
     });
     expect(onAttention).not.toHaveBeenCalled();
     expect(Fake.instances).toHaveLength(0);
@@ -496,9 +514,12 @@ function installRealServiceWorkerBridge(
     configurable: true,
     get: () => true,
   });
-  const register = vi.fn(async () => ({
-    active: worker,
-  }));
+  const register = vi.fn<() => Promise<ServiceWorkerRegistration | null>>(
+    async () =>
+      ({
+        active: worker,
+      }) as unknown as ServiceWorkerRegistration,
+  );
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
     value: Object.assign(swTarget, {
@@ -516,6 +537,7 @@ function installRealServiceWorkerBridge(
   return {
     windows,
     worker,
+    register,
     swTarget,
     matchAll,
     showNotification,
@@ -965,6 +987,7 @@ describe("service worker sound handoff", () => {
       expect(sw.windows[1]!.postMessage).toHaveBeenCalledWith({
         type: SW_SOUND_INTERRUPT,
         action: "attention",
+        at: expect.any(Number),
       });
       expect(
         sw.windows[1]!.postMessage.mock.calls.filter(
@@ -1003,6 +1026,7 @@ describe("service worker sound handoff", () => {
       expect(sw.windows[1]!.postMessage).toHaveBeenCalledWith({
         type: SW_SOUND_INTERRUPT,
         action: "attention",
+        at: expect.any(Number),
       });
       expect(sw.windows[0]!.postMessage).not.toHaveBeenCalled();
 
@@ -1098,7 +1122,7 @@ describe("service worker sound handoff", () => {
       await sw.postFromTab("tab-2", {
         type: SW_SOUND_INTERRUPT,
         action: "mute",
-        at: Date.now(),
+        at: nextNotificationActionTime(),
       });
       const deliveredMute = sw.windows[0]!.postMessage.mock.calls.at(-1)![0];
       expect(eventOsc.stopCalls).toBe(2);
@@ -1122,7 +1146,7 @@ describe("service worker sound handoff", () => {
       await sw.postFromTab("tab-2", {
         type: SW_SOUND_INTERRUPT,
         action: "enable",
-        at: Date.now(),
+        at: nextNotificationActionTime(),
       });
       expect(snapshots).toEqual([true]);
       expect(readNotificationSoundsPreference()).toBe(true);
@@ -1192,7 +1216,7 @@ describe("service worker sound handoff", () => {
       await sw.postFromTab("tab-2", {
         type: SW_SOUND_INTERRUPT,
         action: "enable",
-        at: Date.now(),
+        at: nextNotificationActionTime(),
       });
       expect(readNotificationSoundsPreference()).toBe(false);
     } finally {
@@ -1208,7 +1232,8 @@ describe("service worker sound handoff", () => {
     async (storageFirst) => {
       const sw = installRealServiceWorkerBridge(["tab-1"]);
       const audio = installFakeAudio();
-      const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+      let clock = 1000;
+      setNotificationActionClockForTests(() => clock);
       const unsub = subscribeNotificationSoundsState(() => {});
       const signal = (action: "mute" | "enable", at: number) =>
         sw.postFromTab("tab-2", { type: SW_SOUND_INTERRUPT, action, at });
@@ -1223,7 +1248,7 @@ describe("service worker sound handoff", () => {
       try {
         await enableNotifications();
         setNotificationSounds(true);
-        now.mockReturnValue(3000);
+        clock = 3000;
         if (storageFirst) storage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
         await signal("mute", 2000);
         if (!storageFirst) storage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
@@ -1241,7 +1266,7 @@ describe("service worker sound handoff", () => {
         );
         expect(audio.oscillators).toHaveLength(0);
 
-        now.mockReturnValue(4000);
+        clock = 4000;
         await signal("enable", 4000);
         expect(readNotificationSoundsPreference()).toBe(true);
         expect(audio.oscillators).toHaveLength(0);
@@ -1250,7 +1275,7 @@ describe("service worker sound handoff", () => {
         ).toBe(true);
         await vi.waitFor(() => expect(audio.oscillators).toHaveLength(2));
       } finally {
-        now.mockRestore();
+        setNotificationActionClockForTests(null);
         unsub();
         sw.cleanup();
       }
@@ -1624,7 +1649,8 @@ describe("service worker sound handoff", () => {
   test("a waking worker orders queued enable and failed mute by the setters' action times", async () => {
     const sw = installRealServiceWorkerBridge(["tab-1", "tab-2"]);
     const audio = installFakeAudio();
-    const now = vi.spyOn(Date, "now").mockReturnValue(5000);
+    let clock = 5000;
+    setNotificationActionClockForTests(() => clock);
     const deliver = sw.worker.postMessage.getMockImplementation()!;
     const queued: unknown[] = [];
     try {
@@ -1633,7 +1659,7 @@ describe("service worker sound handoff", () => {
         queued.push(data);
       });
       setNotificationSounds(true);
-      now.mockReturnValue(6000);
+      clock = 6000;
       const deny = () => {
         throw new DOMException("Quota exceeded", "QuotaExceededError");
       };
@@ -1655,7 +1681,7 @@ describe("service worker sound handoff", () => {
       ]);
       await sw.flushWorker();
       sw.restartWorker();
-      now.mockReturnValue(8000);
+      clock = 8000;
       sw.worker.postMessage.mockImplementation(deliver);
       for (const message of queued) deliver(message);
       for (const key of ["queued-1", "queued-2"]) {
@@ -1675,7 +1701,7 @@ describe("service worker sound handoff", () => {
         expect.objectContaining({ type: SW_PLAY_SOUND }),
       );
 
-      now.mockReturnValue(9000);
+      clock = 9000;
       setNotificationSounds(true);
       expect(notifyAttention({ ...notice, key: "after-queued-mute" })).toBe(
         true,
@@ -1686,7 +1712,7 @@ describe("service worker sound handoff", () => {
         expect.objectContaining({ silent: true }),
       );
     } finally {
-      now.mockRestore();
+      setNotificationActionClockForTests(null);
       sw.cleanup();
     }
   });
@@ -1694,14 +1720,15 @@ describe("service worker sound handoff", () => {
   test("a read-denied peer acknowledges recovery after enable and eligible tabs keep their next sound", async () => {
     const sw = installRealServiceWorkerBridge(["denied", "valid", "joining"]);
     const audio = installFakeAudio();
-    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    let clock = 1000;
+    setNotificationActionClockForTests(() => clock);
     const peerAction = (action: "enable" | "mute", at: number) =>
       sw.postFromTab("valid", { type: SW_SOUND_INTERRUPT, action, at });
     try {
       await enableNotifications();
       setNotificationSounds(true);
       await sw.flushWorker();
-      now.mockReturnValue(2000);
+      clock = 2000;
       await peerAction("mute", 2000);
 
       const denyRead = vi
@@ -1710,7 +1737,7 @@ describe("service worker sound handoff", () => {
           throw new DOMException("Denied", "SecurityError");
         });
       try {
-        now.mockReturnValue(3000);
+        clock = 3000;
         await peerAction("enable", 3000);
         expect(readNotificationSoundsPreference()).toBe(false);
         sw.restartWorker();
@@ -1772,7 +1799,7 @@ describe("service worker sound handoff", () => {
         true,
       );
     } finally {
-      now.mockRestore();
+      setNotificationActionClockForTests(null);
       sw.cleanup();
     }
   });
@@ -1793,7 +1820,7 @@ describe("service worker sound handoff", () => {
       await sw.postFromTab("tab-2", {
         type: SW_SOUND_INTERRUPT,
         action: "mute",
-        at: Date.now(),
+        at: nextNotificationActionTime(),
       });
       await sw.flushWorker();
       expect(localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY)).toBe(
@@ -1976,6 +2003,7 @@ describe("service worker sound handoff", () => {
       expect(nextController.postMessage).toHaveBeenNthCalledWith(1, {
         type: SW_SOUND_INTERRUPT,
         action: "attention",
+        at: expect.any(Number),
       });
       expect(nextController.postMessage).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1988,6 +2016,416 @@ describe("service worker sound handoff", () => {
       setItemSpy?.mockRestore();
       removeItemSpy?.mockRestore();
       unsub?.();
+      sw.cleanup();
+    }
+  });
+
+  test("gates stale stored consent while registration is pending, forwards pre-adoption enable in order, and releases on unavailable registration", async () => {
+    const audio = installFakeAudio();
+    const sw = installRealServiceWorkerBridge(["tab-a", "tab-b"], {
+      controller: false,
+    });
+    let clock = 100;
+    setNotificationActionClockForTests(() => clock);
+    let setItemSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let removeItemSpy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      await enableNotifications();
+      await vi.waitFor(() =>
+        expect(sw.worker.postMessage).toHaveBeenCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "sync",
+        }),
+      );
+      setNotificationSounds(true);
+      await sw.flushWorker();
+
+      // Tab A fails to persist off at t=200 while localStorage stays "on".
+      clock = 200;
+      const denyWrite = () => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      };
+      setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(denyWrite);
+      removeItemSpy = vi
+        .spyOn(Storage.prototype, "removeItem")
+        .mockImplementation(denyWrite);
+      setNotificationSounds(false);
+      await sw.flushWorker();
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+      setItemSpy = undefined;
+      removeItemSpy = undefined;
+
+      // 1. Joining tab B with controller===null and pending register() hides stale stored "on".
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      sw.useTab("tab-b");
+      const pendingReg1 = deferred<ServiceWorkerRegistration>();
+      sw.register.mockImplementationOnce(() => pendingReg1.promise);
+      registerServiceWorker();
+
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(notificationSoundsActive()).toBe(false);
+      expect(await previewNotificationSound("question")).toBe(false);
+      expect(notifyAttention({ ...notice, key: "during-discovery" })).toBe(
+        true,
+      );
+      expect(Fake.instances).toHaveLength(1);
+      expect(Fake.instances[0]!.options.silent).toBeUndefined();
+      expect(audio.oscillators).toHaveLength(0);
+
+      // Adoption transfers discovery gate to worker sync; worker replies mute@200.
+      pendingReg1.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(sw.windows[1]!.postMessage).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            at: 200,
+          }),
+        ),
+      );
+      expect(readNotificationSoundsPreference()).toBe(false);
+
+      // 2. Explicit opt-in before adoption at t=300 is forwarded on adoption so older mute@200 cannot strand or re-mute.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      const pendingReg2 = deferred<ServiceWorkerRegistration>();
+      sw.register.mockImplementationOnce(() => pendingReg2.promise);
+      registerServiceWorker();
+      expect(readNotificationSoundsPreference()).toBe(false);
+
+      clock = 300;
+      setNotificationSounds(true);
+      expect(readNotificationSoundsPreference()).toBe(true);
+      sw.worker.postMessage.mockClear();
+      pendingReg2.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(sw.worker.postMessage).toHaveBeenCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "enable",
+          at: 300,
+        }),
+      );
+      await sw.flushWorker();
+      expect(readNotificationSoundsPreference()).toBe(true);
+      clock = 310;
+      expect(
+        notifyAttention({ ...notice, key: "after-pre-adoption-enable" }),
+      ).toBe(true);
+      await vi.waitFor(() => expect(audio.oscillators).toHaveLength(2));
+
+      // 3. Pre-adoption enable at t=350 is superseded when worker already received a newer mute at t=400.
+      await sw.postFromTab("tab-a", {
+        type: SW_SOUND_INTERRUPT,
+        action: "mute",
+        at: 400,
+      });
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      const pendingReg3 = deferred<ServiceWorkerRegistration>();
+      sw.register.mockImplementationOnce(() => pendingReg3.promise);
+      registerServiceWorker();
+      clock = 350;
+      setNotificationSounds(true);
+      expect(readNotificationSoundsPreference()).toBe(true);
+      pendingReg3.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(readNotificationSoundsPreference()).toBe(false),
+      );
+
+      // 4. Denied read before adoption stays local-only and never sends a shared mute on adoption.
+      await sw.postFromTab("tab-a", {
+        type: SW_SOUND_INTERRUPT,
+        action: "enable",
+        at: 450,
+      });
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      const pendingReg4 = deferred<ServiceWorkerRegistration>();
+      sw.register.mockImplementationOnce(() => pendingReg4.promise);
+      registerServiceWorker();
+      clock = 460;
+      setNotificationSounds(true);
+      const denyRead = vi
+        .spyOn(Storage.prototype, "getItem")
+        .mockImplementation(() => {
+          throw new DOMException("Read denied", "SecurityError");
+        });
+      try {
+        clock = 470;
+        expect(readNotificationSoundsPreference()).toBe(false);
+      } finally {
+        denyRead.mockRestore();
+      }
+      sw.worker.postMessage.mockClear();
+      pendingReg4.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(sw.worker.postMessage).toHaveBeenCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "enable",
+          at: 460,
+        }),
+      );
+      expect(sw.worker.postMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ action: "mute" }),
+      );
+      expect(readNotificationSoundsPreference()).toBe(false);
+      await sw.postFromTab("tab-a", {
+        type: SW_SOUND_INTERRUPT,
+        action: "enable",
+        at: 480,
+      });
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      // 5. Rejected, null, or synchronously throwing registration releases discovery gate for local no-SW sound.
+      for (const mode of ["reject", "null", "throw"] as const) {
+        resetServiceWorkerForTests();
+        resetNotificationSoundsForTests();
+        localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+        const pendingFail = deferred<ServiceWorkerRegistration | null>();
+        if (mode === "throw") {
+          sw.register.mockImplementationOnce(() => {
+            throw new DOMException("Blocked", "SecurityError");
+          });
+        } else {
+          sw.register.mockImplementationOnce(() => pendingFail.promise);
+        }
+        registerServiceWorker();
+        if (mode === "reject") {
+          expect(readNotificationSoundsPreference()).toBe(false);
+          pendingFail.reject(new Error("registration refused"));
+        } else if (mode === "null") {
+          expect(readNotificationSoundsPreference()).toBe(false);
+          pendingFail.resolve(null);
+        }
+        await vi.waitFor(() =>
+          expect(readNotificationSoundsPreference()).toBe(true),
+        );
+        const oscBefore = audio.oscillators.length;
+        expect(notifyAttention({ ...notice, key: `local-after-${mode}` })).toBe(
+          true,
+        );
+        await vi.waitFor(() =>
+          expect(audio.oscillators.length).toBeGreaterThan(oscBefore),
+        );
+      }
+    } finally {
+      setItemSpy?.mockRestore();
+      removeItemSpy?.mockRestore();
+      setNotificationActionClockForTests(null);
+      sw.cleanup();
+    }
+  });
+
+  test("preserves consent order when Date.now steps backward and on same-sender action ties", async () => {
+    const audio = installFakeAudio();
+    const sw = installRealServiceWorkerBridge(["tab-1", "tab-2"]);
+    const wallClock = vi.spyOn(Date, "now").mockReturnValue(9000);
+    let setItemSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let removeItemSpy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      await enableNotifications();
+      await sw.flushWorker();
+
+      // 1. Opted in at wallclock 9000 -> first event grants 1 sound + visual 1.
+      setNotificationSounds(true);
+      await sw.flushWorker();
+      expect(notifyAttention({ ...notice, key: "wall-1" })).toBe(true);
+      await vi.waitFor(() => expect(audio.oscillators).toHaveLength(2));
+      expect(sw.showNotification).toHaveBeenCalledTimes(1);
+      expect(sw.showNotification.mock.calls[0]![1]).toHaveProperty(
+        "silent",
+        true,
+      );
+
+      // 2. Wallclock jumps backward to 4000; failed storage off must keep mute (0 sound grants + visual 2).
+      wallClock.mockReturnValue(4000);
+      const deny = () => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      };
+      setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(deny);
+      removeItemSpy = vi
+        .spyOn(Storage.prototype, "removeItem")
+        .mockImplementation(deny);
+      setNotificationSounds(false);
+      await sw.flushWorker();
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+      setItemSpy = undefined;
+      removeItemSpy = undefined;
+
+      expect(readNotificationSoundsPreference()).toBe(false);
+      const playCallsBeforeMuted = sw.windows[0]!.postMessage.mock.calls.filter(
+        ([m]) => (m as { type?: string }).type === SW_PLAY_SOUND,
+      ).length;
+      expect(playCallsBeforeMuted).toBe(1);
+      expect(notifyAttention({ ...notice, key: "wall-2" })).toBe(true);
+      await sw.flushWorker();
+      expect(sw.showNotification).toHaveBeenCalledTimes(2);
+      expect(sw.showNotification.mock.calls[1]![1]).not.toHaveProperty(
+        "silent",
+      );
+      expect(
+        sw.windows[0]!.postMessage.mock.calls.filter(
+          ([m]) => (m as { type?: string }).type === SW_PLAY_SOUND,
+        ),
+      ).toHaveLength(1);
+      expect(audio.oscillators).toHaveLength(2);
+
+      // 3. Wallclock jumps backward again to 3000; explicit re-enable restores sound (1 grant + visual 3).
+      wallClock.mockReturnValue(3000);
+      setNotificationSounds(true);
+      await sw.flushWorker();
+      expect(readNotificationSoundsPreference()).toBe(true);
+      expect(notifyAttention({ ...notice, key: "wall-3" })).toBe(true);
+      await vi.waitFor(() => expect(audio.oscillators).toHaveLength(4));
+      expect(
+        sw.windows[0]!.postMessage.mock.calls.filter(
+          ([m]) => (m as { type?: string }).type === SW_PLAY_SOUND,
+        ),
+      ).toHaveLength(2);
+      expect(sw.showNotification).toHaveBeenCalledTimes(3);
+      expect(sw.showNotification.mock.calls[2]![1]).toHaveProperty(
+        "silent",
+        true,
+      );
+
+      // 4. Same-sender constant monotonic clock ties still strictly order enable -> failed mute -> enable.
+      setNotificationActionClockForTests(() => 5000);
+      setNotificationSounds(true);
+      setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(deny);
+      removeItemSpy = vi
+        .spyOn(Storage.prototype, "removeItem")
+        .mockImplementation(deny);
+      setNotificationSounds(false);
+      await sw.flushWorker();
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+      setItemSpy = undefined;
+      removeItemSpy = undefined;
+      expect(readNotificationSoundsPreference()).toBe(false);
+      setNotificationSounds(true);
+      await sw.flushWorker();
+      expect(readNotificationSoundsPreference()).toBe(true);
+    } finally {
+      setItemSpy?.mockRestore();
+      removeItemSpy?.mockRestore();
+      setNotificationActionClockForTests(null);
+      wallClock.mockRestore();
+      sw.cleanup();
+    }
+  });
+
+  test("delayed older focus relay silences earlier events without cancelling newer events issued after blur", async () => {
+    installFakeIndexedDb();
+    const pendingDecodes: Array<ReturnType<typeof deferred<AudioBuffer>>> = [];
+    let holdDecodes = false;
+    const makeBuffer = () =>
+      ({
+        duration: 0.37,
+        length: 16384,
+        sampleRate: 44100,
+        numberOfChannels: 1,
+      }) as unknown as AudioBuffer;
+    const audio = installFakeAudio({
+      decode: async () => {
+        if (!holdDecodes) return makeBuffer();
+        const gate = deferred<AudioBuffer>();
+        pendingDecodes.push(gate);
+        return await gate.promise;
+      },
+    });
+    const sw = installRealServiceWorkerBridge(["tab-1", "tab-2"]);
+    let clock = 100;
+    setNotificationActionClockForTests(() => clock);
+    try {
+      setNotificationSounds(true);
+      await sw.flushWorker();
+      await replaceCustomSound(
+        "turn_finished",
+        makeAudioFile("done.wav", new Uint8Array([1, 2, 3, 4])),
+      );
+
+      // 1. Event 1 issued at t=100 while both tabs are hidden; decode is held.
+      holdDecodes = true;
+      clock = 100;
+      expect(notifyAttention({ ...notice, key: "before-visit" })).toBe(true);
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(1));
+
+      // 2. Visiting tab-2 focuses at t=200; hold its relayed attention message to tab-1.
+      const heldRelays: unknown[] = [];
+      const deliverToTab1 = sw.windows[0]!.postMessage.getMockImplementation()!;
+      sw.windows[0]!.postMessage.mockImplementation((data: unknown) => {
+        if ((data as { action?: string }).action === "attention") {
+          heldRelays.push(data);
+        } else {
+          deliverToTab1(data);
+        }
+      });
+      sw.windows[1]!.focused = true;
+      await sw.postFromTab("tab-2", {
+        type: SW_SOUND_INTERRUPT,
+        action: "attention",
+        at: 200,
+      });
+      expect(heldRelays).toEqual([
+        { type: SW_SOUND_INTERRUPT, action: "attention", at: 200 },
+      ]);
+
+      // 3. Visiting tab-2 blurs at t=250; new event 2 issued at t=300 starts decoding.
+      sw.windows[1]!.focused = false;
+      clock = 300;
+      expect(notifyAttention({ ...notice, key: "after-blur" })).toBe(true);
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
+
+      // 4. Releasing event 1 (t=100) BEFORE the relay arrives is still silenced by SW's final focus probe;
+      // then the held old focus relay from t=200 arrives while event 2 (t=300) is decoding and must not cancel it.
+      pendingDecodes[0]!.resolve(makeBuffer());
+      await sw.flushWorker();
+      await Promise.resolve();
+      expect(audio.bufferSources).toHaveLength(0);
+
+      sw.windows[0]!.postMessage.mockImplementation(deliverToTab1);
+      deliverToTab1(heldRelays[0]);
+
+      pendingDecodes[1]!.resolve(makeBuffer());
+      await vi.waitFor(() => expect(audio.bufferSources).toHaveLength(1));
+      await sw.flushWorker();
+      expect(audio.bufferSources).toHaveLength(1);
+      expect(audio.bufferSources[0]!.started).toBe(true);
+      expect(audio.bufferSources[0]!.stopped).toBe(false);
+
+      // 5. Next normal event at t=500 also plays.
+      holdDecodes = false;
+      clock = 500;
+      expect(notifyAttention({ ...notice, key: "next-normal" })).toBe(true);
+      await vi.waitFor(() => expect(audio.bufferSources).toHaveLength(2));
+      expect(audio.bufferSources[1]!.started).toBe(true);
+    } finally {
+      setNotificationActionClockForTests(null);
       sw.cleanup();
     }
   });

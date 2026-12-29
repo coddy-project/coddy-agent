@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { AttentionTracker, TURN_END_SETTLE_MS } from "./attentionTracker";
-import type { AttentionNotice } from "./notifications";
+import { adoptServiceWorker, type AttentionNotice } from "./notifications";
 import {
   resetNotificationSoundsForTests,
   setNotificationSounds,
 } from "./notificationSounds";
+import { setTabBlink } from "./tabBlink";
 import {
   installFakeAudio,
   restorePageAttention,
@@ -45,6 +46,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  adoptServiceWorker(null);
+  setTabBlink(false);
   resetNotificationSoundsForTests();
   restorePageAttention();
   vi.unstubAllGlobals();
@@ -264,5 +267,32 @@ describe("what waits for an answer", () => {
 
     expect(signatures).toHaveLength(5);
     expect(new Set(signatures).size).toBe(5);
+  });
+
+  test("a throwing worker sound handoff still lets tracker show tab status", () => {
+    setPageAttention(false);
+    setTabBlink(true);
+    setNotificationSounds(true);
+    const postMessage = vi.fn(() => {
+      throw new DOMException("Worker unavailable", "InvalidStateError");
+    });
+    adoptServiceWorker({
+      active: { postMessage },
+    } as unknown as ServiceWorkerRegistration);
+    viewed = "sess_a";
+    const liveTracker = new AttentionTracker({
+      viewedSessionId: () => viewed,
+      sessionTitle: () => "Fix the build",
+      setTimer: (fn, ms) => timers.push({ fn, ms }),
+    });
+
+    expect(() => {
+      liveTracker.turnEnded("sess_a", "t-throw");
+      settle();
+    }).not.toThrow();
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(
+      document.head.querySelector('link[rel="icon"][type="image/svg+xml"]'),
+    ).not.toBeNull();
   });
 });
