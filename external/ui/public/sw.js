@@ -46,8 +46,11 @@ const WORKER_INSTANCE_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}
 let soundStateSeq = 0;
 let soundMuteAt = 0;
 let lastSoundEnableAt = 0;
+let enabledSinceAt = 0;
 let lastMuteInterruptAt = 0;
-let lastSoundInterruptAt = 0;
+let lastPersistedMuteAt = 0;
+let soundConsentCutoffAt = 0;
+let lastFocusInterruptAt = 0;
 let focusInterruptEpoch = 0;
 let soundInquiryState = "idle";
 let inquiryEnumerated = false;
@@ -78,15 +81,29 @@ function isValidActionTime(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-function recordMuteCutoff(at) {
-  if (at > lastSoundInterruptAt) {
-    lastSoundInterruptAt = at;
-  }
+function recordMuteCutoff(at, persisted = false) {
+  let advanced = false;
   if (at > lastMuteInterruptAt) {
     lastMuteInterruptAt = at;
-    return true;
   }
-  return false;
+  if (persisted && at > lastPersistedMuteAt) {
+    lastPersistedMuteAt = at;
+    advanced = true;
+  }
+  if (at > soundConsentCutoffAt) {
+    if (!soundMuteAt && lastSoundEnableAt >= at) {
+      if (enabledSinceAt >= at) {
+        soundConsentCutoffAt = enabledSinceAt;
+      } else {
+        enabledSinceAt = lastSoundEnableAt;
+        soundConsentCutoffAt = lastSoundEnableAt;
+      }
+    } else {
+      soundConsentCutoffAt = at;
+    }
+    advanced = true;
+  }
+  return advanced;
 }
 
 /**
@@ -180,7 +197,9 @@ self.addEventListener("message", (event) => {
         return;
       }
       const cutoffAdvanced =
-        msg.muteAt !== undefined ? recordMuteCutoff(msg.muteAt) : false;
+        msg.muteAt !== undefined
+          ? recordMuteCutoff(msg.muteAt, msg.persisted === true)
+          : false;
       event.waitUntil(handleSoundSync(source, event.source, cutoffAdvanced));
       return;
     }
@@ -190,8 +209,8 @@ self.addEventListener("message", (event) => {
         if (!isValidActionTime(msg.at)) {
           return;
         }
-        if (msg.at > lastSoundInterruptAt) {
-          lastSoundInterruptAt = msg.at;
+        if (msg.at > lastFocusInterruptAt) {
+          lastFocusInterruptAt = msg.at;
         }
         payload.at = msg.at;
       } else {
@@ -231,8 +250,9 @@ self.addEventListener("message", (event) => {
       return;
     }
     const at = msg.at;
+    let replySenderWithState = false;
     if (action === "mute") {
-      const cutoffAdvanced = recordMuteCutoff(at);
+      const cutoffAdvanced = recordMuteCutoff(at, msg.persisted === true);
       if (at < lastSoundEnableAt || (isReply && at === lastSoundEnableAt)) {
         if (!soundMuteAt) {
           const state = soundStateMessage();
@@ -251,6 +271,7 @@ self.addEventListener("message", (event) => {
         return;
       }
       soundMuteAt = at;
+      enabledSinceAt = 0;
     } else {
       if (
         msg.muteAt !== undefined &&
@@ -259,8 +280,15 @@ self.addEventListener("message", (event) => {
         return;
       }
       const incomingMuteAt = msg.muteAt ?? 0;
+      const coveredMute =
+        Boolean(soundMuteAt) ||
+        lastMuteInterruptAt > soundConsentCutoffAt ||
+        (incomingMuteAt > 0 && incomingMuteAt > soundConsentCutoffAt) ||
+        (lastMuteInterruptAt > 0 && lastSoundEnableAt < lastMuteInterruptAt);
       const cutoffAdvanced =
-        msg.muteAt !== undefined ? recordMuteCutoff(msg.muteAt) : false;
+        msg.muteAt !== undefined
+          ? recordMuteCutoff(msg.muteAt, msg.persisted === true)
+          : false;
       if (
         at < Math.max(soundMuteAt, lastSoundEnableAt) ||
         (!soundMuteAt && at === lastSoundEnableAt)
@@ -278,15 +306,31 @@ self.addEventListener("message", (event) => {
         }
         return;
       }
+      replySenderWithState =
+        coveredMute && lastMuteInterruptAt > incomingMuteAt;
       soundMuteAt = 0;
       lastSoundEnableAt = at;
+      if (coveredMute) {
+        enabledSinceAt = at;
+        if (at > soundConsentCutoffAt) {
+          soundConsentCutoffAt = at;
+        }
+      } else if (!enabledSinceAt) {
+        enabledSinceAt = at;
+      }
     }
     ++soundStateSeq;
     soundInquiryState = "resolved";
     const waitingClients = snapshotWaitingSyncClients();
     clearSoundInquiryState();
+    const state = soundStateMessage();
     event.waitUntil(
-      relaySoundInterrupt(source, soundStateMessage(), waitingClients),
+      replySenderWithState
+        ? Promise.all([
+            replySoundState(source, event.source, state),
+            relaySoundInterrupt(source, state, waitingClients),
+          ])
+        : relaySoundInterrupt(source, state, waitingClients),
     );
     return;
   }
@@ -312,7 +356,7 @@ function isSoundPlaybackBlocked(msg) {
   if (msg && msg.issuedAt !== undefined) {
     if (
       !isValidActionTime(msg.issuedAt) ||
-      msg.issuedAt <= lastSoundInterruptAt
+      msg.issuedAt <= Math.max(lastFocusInterruptAt, soundConsentCutoffAt)
     ) {
       return true;
     }
@@ -350,7 +394,7 @@ async function replyWindowFocus(port, msg) {
 }
 
 function soundStateMessage() {
-  return {
+  const payload = {
     type: SOUND_INTERRUPT,
     action: soundMuteAt ? "mute" : lastSoundEnableAt ? "enable" : "settled",
     seq: soundStateSeq,
@@ -360,6 +404,14 @@ function soundStateMessage() {
       ? { muteAt: lastMuteInterruptAt }
       : {}),
   };
+  if (
+    soundMuteAt
+      ? lastPersistedMuteAt >= soundMuteAt
+      : lastMuteInterruptAt > 0 && lastPersistedMuteAt >= lastMuteInterruptAt
+  ) {
+    payload.persisted = true;
+  }
+  return payload;
 }
 
 function postSoundInterrupt(client, payload) {
@@ -622,7 +674,9 @@ async function handleAttention(msg, sourceId, wantsVisual, wantsSound) {
   const hasIssuedAt = msg.issuedAt !== undefined;
   const issuedAt = isValidActionTime(msg.issuedAt) ? msg.issuedAt : 0;
   const staleByInterrupt =
-    hasIssuedAt && (!issuedAt || issuedAt <= lastSoundInterruptAt);
+    hasIssuedAt &&
+    (!issuedAt ||
+      issuedAt <= Math.max(lastFocusInterruptAt, soundConsentCutoffAt));
   if (
     wantsSound &&
     !soundMuteAt &&

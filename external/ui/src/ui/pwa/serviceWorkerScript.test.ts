@@ -1495,11 +1495,15 @@ describe("the service worker", () => {
     expect(await checkFocus({ issuedAt: 250, interruptEpoch: 1 })).toEqual({
       focused: true,
     });
+    // A delayed occurrence issued while muted cannot play after re-enabling.
+    expect(await checkFocus({ issuedAt: 350, interruptEpoch: 1 })).toEqual({
+      focused: true,
+    });
     expect(await checkFocus({ issuedAt: 450, interruptEpoch: 1 })).toEqual({
       focused: false,
     });
 
-    // Grant path enforces the same monotone mute cutoff before issuing PLAY_SOUND.
+    // Grant path enforces the same monotone interval cutoff (including during mute) before issuing PLAY_SOUND.
     tab1.postMessage.mockClear();
     await dispatch("message", {
       data: {
@@ -1508,6 +1512,16 @@ describe("the service worker", () => {
         tag: "coddy:local:sess_a:turn_finished:pre-mute-grant",
         env: "local",
         issuedAt: 250,
+      },
+      source: tab1,
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: "coddy:local:sess_a:turn_finished:during-mute-grant",
+        env: "local",
+        issuedAt: 350,
       },
       source: tab1,
     });
@@ -1549,6 +1563,18 @@ describe("the service worker", () => {
       muteAt: 300,
       workerId: expect.any(String),
     });
+    // Redundant enable@600 without a distinct mute and stale historical mute@350 preserve live 450.
+    expect(await checkFocus({ issuedAt: 450, interruptEpoch: 1 })).toEqual({
+      focused: false,
+    });
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "mute", at: 350 },
+      source: tab2,
+    });
+    expect(tab1.postMessage).toHaveBeenCalledTimes(1);
+    expect(await checkFocus({ issuedAt: 450, interruptEpoch: 1 })).toEqual({
+      focused: false,
+    });
     await dispatch("message", {
       data: { type: "coddy-sound-interrupt", action: "mute", at: 500 },
       source: tab2,
@@ -1579,6 +1605,9 @@ describe("the service worker", () => {
     expect(await checkFocus({ issuedAt: 480, interruptEpoch: 1 })).toEqual({
       focused: true,
     });
+    expect(await checkFocus({ issuedAt: 550, interruptEpoch: 1 })).toEqual({
+      focused: true,
+    });
     expect(await checkFocus({ issuedAt: 650, interruptEpoch: 1 })).toEqual({
       focused: false,
     });
@@ -1590,6 +1619,16 @@ describe("the service worker", () => {
         tag: "coddy:local:sess_a:turn_finished:ooo-pre-mute",
         env: "local",
         issuedAt: 480,
+      },
+      source: tab1,
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: "coddy:local:sess_a:turn_finished:ooo-during-mute",
+        env: "local",
+        issuedAt: 550,
       },
       source: tab1,
     });

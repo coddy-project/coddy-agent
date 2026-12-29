@@ -25,6 +25,7 @@ import {
   beginNotificationSoundWorkerDiscovery,
   finishNotificationSoundWorkerDiscovery,
   handleNotificationSoundInterrupt,
+  isNotificationSoundWorkerDiscoveryActive,
   syncNotificationSoundsWithWorker,
   usableServiceWorker,
 } from "./notificationSounds";
@@ -33,6 +34,37 @@ let started = false;
 let registrationSeq = 0;
 let syncedWorker: FocusCheckWorker | null = null;
 let cleanupListeners: (() => void) | null = null;
+
+function isAuthenticDiscoveryWorker(
+  source: MessageEventSource | null,
+): ServiceWorker | null {
+  if (!source || source === window) {
+    return null;
+  }
+  if (typeof MessagePort === "function" && source instanceof MessagePort) {
+    return null;
+  }
+  if (typeof ServiceWorker === "function") {
+    return source instanceof ServiceWorker ? source : null;
+  }
+  return usableServiceWorker(source);
+}
+
+function pendingRegistrationWorker(
+  reg: ServiceWorkerRegistration | null | undefined,
+): ServiceWorker | null {
+  try {
+    for (const candidate of [reg?.waiting, reg?.installing]) {
+      const worker = usableServiceWorker(candidate);
+      if (worker && worker.state !== "redundant") {
+        return worker;
+      }
+    }
+  } catch {
+    /* ignore restricted registration getters */
+  }
+  return null;
+}
 
 /** registerServiceWorker runs once per page, after the app has mounted. */
 export function registerServiceWorker(): void {
@@ -54,13 +86,82 @@ export function registerServiceWorker(): void {
     return;
   }
   let registrationSettled = false;
+  let pendingWorkerCleanup: (() => void) | null = null;
+  const clearPendingWorkerWatch = () => {
+    pendingWorkerCleanup?.();
+    pendingWorkerCleanup = null;
+  };
   const syncWithWorker = (worker: FocusCheckWorker | null | undefined) => {
     const target = usableServiceWorker(worker);
     if (seq !== registrationSeq || !target || target === syncedWorker) {
       return;
     }
+    clearPendingWorkerWatch();
     if (syncNotificationSoundsWithWorker(target)) {
       syncedWorker = target;
+    }
+  };
+  const watchPendingRegistration = (
+    reg: ServiceWorkerRegistration | null | undefined,
+  ) => {
+    clearPendingWorkerWatch();
+    const pending = pendingRegistrationWorker(reg);
+    if (!pending) {
+      syncedWorker = null;
+      finishNotificationSoundWorkerDiscovery();
+      return;
+    }
+    if (pending.state === "activated") {
+      adoptServiceWorker({ active: pending } as ServiceWorkerRegistration);
+      syncWithWorker(activeServiceWorker() ?? pending);
+      return;
+    }
+    const isWaiting = pending === reg?.waiting || pending.state === "installed";
+    if (typeof pending.addEventListener !== "function") {
+      syncedWorker = null;
+      finishNotificationSoundWorkerDiscovery(true);
+      return;
+    }
+    if (isWaiting) {
+      finishNotificationSoundWorkerDiscovery(true);
+    }
+    const onStateChange = () => {
+      if (seq !== registrationSeq) {
+        clearPendingWorkerWatch();
+        return;
+      }
+      const active =
+        activeServiceWorker() ??
+        (pending.state === "activated" ? pending : null);
+      if (active) {
+        clearPendingWorkerWatch();
+        if (!activeServiceWorker()) {
+          adoptServiceWorker({ active } as ServiceWorkerRegistration);
+        }
+        syncWithWorker(active);
+        return;
+      }
+      if (pending.state === "installed") {
+        finishNotificationSoundWorkerDiscovery(true);
+        return;
+      }
+      if (pending.state === "redundant") {
+        clearPendingWorkerWatch();
+        watchPendingRegistration(reg);
+      }
+    };
+    try {
+      pending.addEventListener("statechange", onStateChange);
+      pendingWorkerCleanup = () => {
+        try {
+          pending.removeEventListener?.("statechange", onStateChange);
+        } catch {
+          /* ignore */
+        }
+      };
+    } catch {
+      syncedWorker = null;
+      finishNotificationSoundWorkerDiscovery(true);
     }
   };
   const onMessage = (event: Event) => {
@@ -99,8 +200,17 @@ export function registerServiceWorker(): void {
     }
     if (data.type === SW_SOUND_INTERRUPT) {
       const worker = activeServiceWorker();
-      if (worker && msgEvent.source === worker) {
-        handleNotificationSoundInterrupt(data, worker);
+      if (worker) {
+        if (msgEvent.source === worker) {
+          handleNotificationSoundInterrupt(data, worker);
+        }
+        return;
+      }
+      if (isNotificationSoundWorkerDiscoveryActive()) {
+        const source = isAuthenticDiscoveryWorker(msgEvent.source);
+        if (source) {
+          handleNotificationSoundInterrupt(data, source);
+        }
       }
     }
   };
@@ -114,6 +224,7 @@ export function registerServiceWorker(): void {
     return;
   }
   cleanupListeners = () => {
+    clearPendingWorkerWatch();
     try {
       container.removeEventListener?.("message", onMessage);
       container.removeEventListener?.("controllerchange", onControllerChange);
@@ -170,8 +281,7 @@ export function registerServiceWorker(): void {
       if (target) {
         syncWithWorker(target);
       } else {
-        syncedWorker = null;
-        finishNotificationSoundWorkerDiscovery();
+        watchPendingRegistration(reg);
       }
     })
     .catch(() => {

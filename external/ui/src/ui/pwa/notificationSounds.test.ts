@@ -10,6 +10,7 @@ import {
   handleNotificationSoundInterrupt,
   installNotificationAudioActivation,
   loadCustomSounds,
+  nextNotificationActionTime,
   notificationSoundsActive,
   playNotificationSound,
   previewNotificationSound,
@@ -781,7 +782,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       const newPreview = previewNotificationSound("turn_finished");
       await vi.waitFor(() => expect(pendingDecodes).toHaveLength(6));
 
-      // Out-of-order mute@300 and delayed storage removal from off@300 arrive after enable@400.
+      // Out-of-order persisted mute@300 and delayed storage removal from off@300 arrive after enable@400.
       expect(
         handleNotificationSoundInterrupt(
           {
@@ -789,6 +790,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
             action: "mute",
             seq: 1,
             at: clockBase + 300,
+            persisted: true,
             workerId: "w-ooo",
           },
           worker,
@@ -807,8 +809,8 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       expect(await newPreview).toBe(true);
       expect(audio.bufferSources).toHaveLength(4);
 
-      // Same-seq enable carrying an advanced muteAt stops active pre-cutoff audio
-      // without demoting ON or stopping newer audio, while invalid muteAt is ignored.
+      // Same-seq enable@560 carrying an advanced muteAt@520 retires pre-mute AND during-mute audio
+      // without demoting ON or stopping post-560 audio, while invalid muteAt is ignored.
       holdDecodes = false;
       clock = clockBase + 500;
       expect(await playNotificationSound("turn_finished")).toBe(true);
@@ -816,6 +818,9 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       expect(await previewNotificationSound("turn_finished")).toBe(true);
       const preCutoffPreviewNode = audio.bufferSources.at(-1)!;
       clock = clockBase + 550;
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      const duringMuteEventNode = audio.bufferSources.at(-1)!;
+      clock = clockBase + 570;
       expect(await playNotificationSound("turn_finished")).toBe(true);
       const postCutoffEventNode = audio.bufferSources.at(-1)!;
       expect(
@@ -833,6 +838,8 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       ).toBe(false);
       expect(preCutoffEventNode.stopped).toBe(false);
       expect(preCutoffPreviewNode.stopped).toBe(false);
+      expect(duringMuteEventNode.stopped).toBe(false);
+      expect(postCutoffEventNode.stopped).toBe(false);
       expect(
         handleNotificationSoundInterrupt(
           {
@@ -848,15 +855,230 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       ).toBe(false);
       expect(preCutoffEventNode.stopped).toBe(true);
       expect(preCutoffPreviewNode.stopped).toBe(true);
+      expect(duringMuteEventNode.stopped).toBe(true);
       expect(postCutoffEventNode.stopped).toBe(false);
       expect(readNotificationSoundsPreference()).toBe(true);
+
+      // Accepted active mute stops an active preview started while the mute relay was in flight.
+      clock = clockBase + 610;
+      expect(await previewNotificationSound("turn_finished")).toBe(true);
+      const inFlightPreviewNode = audio.bufferSources.at(-1)!;
+      expect(
+        handleNotificationSoundInterrupt(
+          {
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            seq: 3,
+            at: clockBase + 600,
+            workerId: "w-ooo",
+          },
+          worker,
+        ),
+      ).toBe(true);
+      expect(readNotificationSoundsPreference()).toBe(false);
+      expect(inFlightPreviewNode.stopped).toBe(true);
+
+      // Failed-write mute@600 -> enable@620 produces no storage removal, so an unmatched removal stops audio,
+      // and an older unmatched removal never breaks a subsequent persisted cycle; full clear is never covered.
+      clock = clockBase + 620;
+      expect(
+        handleNotificationSoundInterrupt(
+          {
+            type: SW_SOUND_INTERRUPT,
+            action: "enable",
+            seq: 4,
+            at: clockBase + 620,
+            muteAt: clockBase + 600,
+            workerId: "w-ooo",
+          },
+          worker,
+        ),
+      ).toBe(true);
+      clock = clockBase + 630;
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      const afterFailedCycleNode = audio.bufferSources.at(-1)!;
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(afterFailedCycleNode.stopped).toBe(true);
+
+      // Subsequent persisted cycle@650->660 is unaffected by the older unmatched removal@630.
+      clock = clockBase + 650;
+      expect(
+        handleNotificationSoundInterrupt(
+          {
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            seq: 5,
+            at: clockBase + 650,
+            persisted: true,
+            workerId: "w-ooo",
+          },
+          worker,
+        ),
+      ).toBe(true);
+      clock = clockBase + 660;
+      expect(
+        handleNotificationSoundInterrupt(
+          {
+            type: SW_SOUND_INTERRUPT,
+            action: "enable",
+            seq: 6,
+            at: clockBase + 660,
+            muteAt: clockBase + 650,
+            persisted: true,
+            workerId: "w-ooo",
+          },
+          worker,
+        ),
+      ).toBe(true);
+      clock = clockBase + 670;
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      const afterPersistedCycleNode = audio.bufferSources.at(-1)!;
+      // Full clear (key === null) is never covered even when a key removal is expected.
+      dispatchRemoteStorage(null, null, null);
+      expect(afterPersistedCycleNode.stopped).toBe(true);
+      clock = clockBase + 680;
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      const survivedMatchedRemovalNode = audio.bufferSources.at(-1)!;
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(survivedMatchedRemovalNode.stopped).toBe(false);
 
       // A real subsequent off (storage actually removed) still halts active audio immediately.
       localStorage.removeItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
       dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
       expect(audio.bufferSources[2]!.stopped).toBe(true);
       expect(audio.bufferSources[3]!.stopped).toBe(true);
-      expect(postCutoffEventNode.stopped).toBe(true);
+      expect(survivedMatchedRemovalNode.stopped).toBe(true);
+
+      // This page won't receive a storage event for its own persisted off.
+      clock = clockBase + 700;
+      setNotificationSounds(true);
+      clock = clockBase + 710;
+      setNotificationSounds(false);
+      clock = clockBase + 720;
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      handleNotificationSoundInterrupt(
+        {
+          type: SW_SOUND_INTERRUPT,
+          action: "enable",
+          at: clock,
+          muteAt: clockBase + 710,
+          persisted: true,
+          seq: 20,
+          workerId: "w-ooo",
+        },
+        worker,
+      );
+      clock = clockBase + 730;
+      expect(await previewNotificationSound("turn_finished")).toBe(true);
+      const nextPreview = audio.bufferSources.at(-1)!;
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(nextPreview.stopped).toBe(true);
+
+      // Local persisted off keeps a genuinely owed earlier remote removal, and a no-op off creates no credit.
+      clock = clockBase + 740;
+      handleNotificationSoundInterrupt(
+        {
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          at: clock,
+          persisted: true,
+          seq: 21,
+          workerId: "w-ooo",
+        },
+        worker,
+      );
+      clock = clockBase + 750;
+      handleNotificationSoundInterrupt(
+        {
+          type: SW_SOUND_INTERRUPT,
+          action: "enable",
+          at: clock,
+          muteAt: clockBase + 740,
+          persisted: true,
+          seq: 22,
+          workerId: "w-ooo",
+        },
+        worker,
+      );
+      clock = clockBase + 760;
+      setNotificationSounds(false);
+      worker.postMessage.mockClear();
+      clock = clockBase + 765;
+      setNotificationSounds(false);
+      expect(worker.postMessage).not.toHaveBeenCalled();
+      clock = clockBase + 770;
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      handleNotificationSoundInterrupt(
+        {
+          type: SW_SOUND_INTERRUPT,
+          action: "enable",
+          at: clock,
+          muteAt: clockBase + 760,
+          persisted: true,
+          seq: 23,
+          workerId: "w-ooo",
+        },
+        worker,
+      );
+      clock = clockBase + 780;
+      expect(await previewNotificationSound("turn_finished")).toBe(true);
+      const owedPreview = audio.bufferSources.at(-1)!;
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(owedPreview.stopped).toBe(false);
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(owedPreview.stopped).toBe(true);
+
+      // Same transitions, but the peer signals are delivered AFTER this page wrote off.
+      clock = clockBase + 860;
+      setNotificationSounds(false);
+      const peer = {
+        type: SW_SOUND_INTERRUPT,
+        persisted: true,
+        workerId: "w-ooo",
+      };
+      handleNotificationSoundInterrupt(
+        { ...peer, action: "mute", at: clockBase + 840, seq: 24 },
+        worker,
+      );
+      handleNotificationSoundInterrupt(
+        {
+          ...peer,
+          action: "enable",
+          at: clockBase + 850,
+          muteAt: clockBase + 840,
+          seq: 25,
+        },
+        worker,
+      );
+      clock = clockBase + 870;
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      handleNotificationSoundInterrupt(
+        {
+          ...peer,
+          action: "enable",
+          at: clock,
+          muteAt: clockBase + 860,
+          seq: 26,
+        },
+        worker,
+      );
+      clock = clockBase + 880;
+      expect(await previewNotificationSound("turn_finished")).toBe(true);
+      const afterLatePeer = audio.bufferSources.at(-1)!;
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(afterLatePeer.stopped).toBe(false);
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(afterLatePeer.stopped).toBe(true);
+
+      holdDecodes = true;
+      const decodesBeforePending = pendingDecodes.length;
+      const pendingPreview = previewNotificationSound("turn_finished");
+      await vi.waitFor(() =>
+        expect(pendingDecodes).toHaveLength(decodesBeforePending + 1),
+      );
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      pendingDecodes[decodesBeforePending]!.resolve(makeBuffer());
+      expect(await pendingPreview).toBe(false);
     } finally {
       setNotificationActionClockForTests(null);
       adoptServiceWorker(null);
@@ -1440,7 +1662,21 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
         type: SW_SOUND_INTERRUPT,
         action: "enable",
         at: clock,
+        muteAt: clockBase + 12,
       });
+      // Redundant enable without a distinct mute omits muteAt and preserves live audio.
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      const liveOsc = audio.oscillators.at(-1)!;
+      const stopCallsBeforeRedundant = liveOsc.stopCalls;
+      postMessage.mockClear();
+      clock = clockBase + 15;
+      setNotificationSounds(true);
+      expect(postMessage).toHaveBeenCalledWith({
+        type: SW_SOUND_INTERRUPT,
+        action: "enable",
+        at: clock,
+      });
+      expect(liveOsc.stopCalls).toBe(stopCallsBeforeRedundant);
       postMessage.mockClear();
       expect(
         handleNotificationSoundInterrupt({
@@ -1664,6 +1900,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
         localStorage.getItem(CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY),
       ).toBeNull();
       const capturedAttentionToken = recordedWrites[0]![1];
+      expect(capturedAttentionToken.startsWith("at:")).toBe(true);
 
       // Local focus -> blur while decode is pending cancels stale playback permanently.
       setPageAttention(false);
@@ -1679,28 +1916,33 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       expect(await localPending).toBe(false);
       expect(audio.bufferSources).toHaveLength(2);
 
-      // Cross-tab attention via real storage event cancels pending event even when
-      // BroadcastChannel is undefined and both tabs are hidden at release,
-      // without disturbing a pending foreground preview or issuing a duplicate cancel
-      // on the matching cleanup removal.
+      // Cross-tab attention via timestamped storage event selectively cancels earlier pending event
+      // even when BroadcastChannel is undefined and both tabs are hidden at release,
+      // without disturbing a pending preview or a newer event (even on cleanup removal or older replay).
       const crossTabPending = playNotificationSound("turn_finished");
       await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
       const previewPending = previewNotificationSound("question");
       await vi.waitFor(() => expect(pendingDecodes).toHaveLength(3));
+      const freshAttentionToken = `at:${nextNotificationActionTime()}:99`;
       dispatchRemoteStorage(
         CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
         null,
-        capturedAttentionToken,
+        freshAttentionToken,
       );
 
       // A fresh event started right after the cross-tab focus signal must not be
-      // swallowed when the peer's cleanup removeItem storage event arrives.
+      // swallowed by the cleanup removeItem storage event or an older attention replay.
       const freshAfterAttention = playNotificationSound("turn_finished");
       await vi.waitFor(() => expect(pendingDecodes).toHaveLength(4));
       dispatchRemoteStorage(
         CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
-        capturedAttentionToken,
+        freshAttentionToken,
         null,
+      );
+      dispatchRemoteStorage(
+        CODDY_UI_NOTIFY_SOUNDS_ATTENTION_KEY,
+        null,
+        capturedAttentionToken,
       );
 
       pendingDecodes[1]!.resolve(makeBuffer());
