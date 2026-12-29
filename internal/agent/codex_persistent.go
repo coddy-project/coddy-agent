@@ -32,6 +32,22 @@ func (a *Agent) firstTokenTimeout(provider, effort string) time.Duration {
 	return a.cfg.Agent.EffectiveLLMFirstTokenTimeout()
 }
 
+// Slow Codex reasoning needs a longer wait for output, not a larger
+// allowance for sleeping through rate limits (ProviderInput.CallBudget).
+func (a *Agent) firstTokenStepTimeout(in llm.ProviderInput) time.Duration {
+	effort := in.ReasoningEffort
+	if in.Type == "codex" && effort == "ultra" {
+		effort = in.CodexUltraEffort
+	}
+	if in.Type == "codex" && a.cfg.Agent.LLMFirstTokenTimeoutMS == nil {
+		switch effort {
+		case config.ReasoningHigh, "xhigh", "max":
+			return 5 * time.Minute
+		}
+	}
+	return a.firstTokenTimeout(in.Type, effort)
+}
+
 type persistentClock struct {
 	start  time.Time
 	model  string

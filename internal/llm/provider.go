@@ -352,6 +352,8 @@ type StreamChunk struct {
 
 	TextDelta      string
 	ReasoningDelta string
+	// PrivateReasoningStarted signals model output without carrying its text.
+	PrivateReasoningStarted bool
 	// AgentTool is the state of a tool call the agent behind the provider
 	// runs on its own side, sent whenever it changes (acp provider).
 	AgentTool *AgentToolCall

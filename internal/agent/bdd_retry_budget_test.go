@@ -16,6 +16,10 @@ func TestReActRetryBudgetFeature(t *testing.T) {
 		Name: "react-retry-budget",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			var f *retryBudgetFixture
+			var slow *slowCodexStep
+			sc.Step(`^a Codex agent using xhigh with no first-token override$`, func() { slow = newSlowCodexStep(t) })
+			sc.Step(`^the first answer delta arrives after two minutes$`, func() { slow.run(t) })
+			sc.Step(`^the agent accepts the answer without retrying$`, func() error { return slow.check() })
 			sc.Step(`^a ReAct agent with retries disabled$`, func() { zero := 0; f = newRetryBudgetFixture(t, &zero, 3, "reasoning") })
 			sc.Step(`^a ReAct agent with two retries available$`, func() { two := 2; f = newRetryBudgetFixture(t, &two, 10, "reasoning", "reasoning", "answer") })
 			sc.Step(`^the model returns signed reasoning with no answer$`, func() { f.run() })

@@ -15,3 +15,8 @@ Feature: ReAct respects the configured retry allowance
     Then exactly three upstream requests were sent
     And the recovery requests contain no empty assistant text
     And the turn finishes with the answer
+
+  Scenario: Codex can take two minutes to start an xhigh answer
+    Given a Codex agent using xhigh with no first-token override
+    When the first answer delta arrives after two minutes
+    Then the agent accepts the answer without retrying
