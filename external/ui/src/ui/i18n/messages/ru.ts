@@ -874,7 +874,7 @@ export const messagesRu: Record<string, string> = {
     "Включайте, только если согласны отправлять скриншоты рабочего стола провайдеру модели. По умолчанию модель также может управлять мышью и клавиатурой.",
   "settings.schema.computer_use.backend.label": "Драйвер",
   "settings.schema.computer_use.backend.desc":
-    "Оставьте auto, чтобы Coddy сам выбрал драйвер, или укажите тип сеанса вручную.",
+    "Оставьте auto, чтобы Coddy сам определил тип графической сессии, или укажите его вручную.",
   "settings.computerUse.backendUnavailable":
     "Этот драйвер недоступен на сервере. Выберите auto, чтобы Coddy подобрал подходящий драйвер.",
   "settings.computerUse.nativeBackendDesc":
