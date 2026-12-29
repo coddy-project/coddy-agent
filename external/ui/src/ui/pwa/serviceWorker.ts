@@ -21,10 +21,12 @@ import {
 } from "./notifications";
 import {
   SW_SOUND_INTERRUPT,
+  activeRegistrationWorker,
   beginNotificationSoundWorkerDiscovery,
   finishNotificationSoundWorkerDiscovery,
   handleNotificationSoundInterrupt,
   syncNotificationSoundsWithWorker,
+  usableServiceWorker,
 } from "./notificationSounds";
 
 let started = false;
@@ -51,17 +53,14 @@ export function registerServiceWorker(): void {
   if (!container || typeof container.register !== "function") {
     return;
   }
+  let registrationSettled = false;
   const syncWithWorker = (worker: FocusCheckWorker | null | undefined) => {
-    if (
-      seq !== registrationSeq ||
-      !worker ||
-      typeof worker.postMessage !== "function" ||
-      worker === syncedWorker
-    ) {
+    const target = usableServiceWorker(worker);
+    if (seq !== registrationSeq || !target || target === syncedWorker) {
       return;
     }
-    if (syncNotificationSoundsWithWorker(worker)) {
-      syncedWorker = worker;
+    if (syncNotificationSoundsWithWorker(target)) {
+      syncedWorker = target;
     }
   };
   const onMessage = (event: Event) => {
@@ -133,19 +132,45 @@ export function registerServiceWorker(): void {
   try {
     registration = container.register("/sw.js", { scope: "/" });
   } catch {
+    registrationSettled = true;
     finishNotificationSoundWorkerDiscovery();
     return;
+  }
+  if (!current && typeof container.getRegistration === "function") {
+    try {
+      Promise.resolve(container.getRegistration("/"))
+        .then((reg) => {
+          if (
+            seq !== registrationSeq ||
+            registrationSettled ||
+            activeServiceWorker() ||
+            !activeRegistrationWorker(reg)
+          ) {
+            return;
+          }
+          adoptServiceWorker(reg ?? null);
+          const target = activeServiceWorker();
+          if (target) {
+            syncWithWorker(target);
+          }
+        })
+        .catch(() => {});
+    } catch {
+      /* ignore restricted getRegistration implementations */
+    }
   }
   Promise.resolve(registration)
     .then((reg) => {
       if (seq !== registrationSeq) {
         return;
       }
+      registrationSettled = true;
       adoptServiceWorker(reg ?? null);
       const target = activeServiceWorker();
       if (target) {
         syncWithWorker(target);
       } else {
+        syncedWorker = null;
         finishNotificationSoundWorkerDiscovery();
       }
     })
@@ -153,7 +178,10 @@ export function registerServiceWorker(): void {
       if (seq !== registrationSeq) {
         return;
       }
-      finishNotificationSoundWorkerDiscovery();
+      registrationSettled = true;
+      if (!activeServiceWorker()) {
+        finishNotificationSoundWorkerDiscovery();
+      }
     });
 }
 

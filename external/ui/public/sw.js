@@ -46,7 +46,8 @@ const WORKER_INSTANCE_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}
 let soundStateSeq = 0;
 let soundMuteAt = 0;
 let lastSoundEnableAt = 0;
-let lastFocusInterruptAt = 0;
+let lastMuteInterruptAt = 0;
+let lastSoundInterruptAt = 0;
 let focusInterruptEpoch = 0;
 let soundInquiryState = "idle";
 let inquiryEnumerated = false;
@@ -75,6 +76,17 @@ function isValidEventGeneration(value) {
 
 function isValidActionTime(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+function recordMuteCutoff(at) {
+  if (at > lastSoundInterruptAt) {
+    lastSoundInterruptAt = at;
+  }
+  if (at > lastMuteInterruptAt) {
+    lastMuteInterruptAt = at;
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -164,7 +176,12 @@ self.addEventListener("message", (event) => {
       return;
     }
     if (action === "sync") {
-      event.waitUntil(handleSoundSync(source, event.source));
+      if (msg.muteAt !== undefined && !isValidActionTime(msg.muteAt)) {
+        return;
+      }
+      const cutoffAdvanced =
+        msg.muteAt !== undefined ? recordMuteCutoff(msg.muteAt) : false;
+      event.waitUntil(handleSoundSync(source, event.source, cutoffAdvanced));
       return;
     }
     if (action === "attention") {
@@ -173,8 +190,8 @@ self.addEventListener("message", (event) => {
         if (!isValidActionTime(msg.at)) {
           return;
         }
-        if (msg.at > lastFocusInterruptAt) {
-          lastFocusInterruptAt = msg.at;
+        if (msg.at > lastSoundInterruptAt) {
+          lastSoundInterruptAt = msg.at;
         }
         payload.at = msg.at;
       } else {
@@ -215,9 +232,18 @@ self.addEventListener("message", (event) => {
     }
     const at = msg.at;
     if (action === "mute") {
+      const cutoffAdvanced = recordMuteCutoff(at);
       if (at < lastSoundEnableAt || (isReply && at === lastSoundEnableAt)) {
         if (!soundMuteAt) {
-          event.waitUntil(replySoundState(source, event.source));
+          const state = soundStateMessage();
+          event.waitUntil(
+            cutoffAdvanced
+              ? Promise.all([
+                  replySoundState(source, event.source, state),
+                  relaySoundInterrupt(source, state),
+                ])
+              : replySoundState(source, event.source, state),
+          );
         }
         return;
       }
@@ -226,13 +252,30 @@ self.addEventListener("message", (event) => {
       }
       soundMuteAt = at;
     } else {
-      if (at < Math.max(soundMuteAt, lastSoundEnableAt)) {
-        if (soundMuteAt) {
-          event.waitUntil(replySoundState(source, event.source));
-        }
+      if (
+        msg.muteAt !== undefined &&
+        (!isValidActionTime(msg.muteAt) || msg.muteAt > at)
+      ) {
         return;
       }
-      if (!soundMuteAt && at <= lastSoundEnableAt) {
+      const incomingMuteAt = msg.muteAt ?? 0;
+      const cutoffAdvanced =
+        msg.muteAt !== undefined ? recordMuteCutoff(msg.muteAt) : false;
+      if (
+        at < Math.max(soundMuteAt, lastSoundEnableAt) ||
+        (!soundMuteAt && at === lastSoundEnableAt)
+      ) {
+        const state = soundStateMessage();
+        const tasks = [];
+        if (soundMuteAt || lastMuteInterruptAt > incomingMuteAt) {
+          tasks.push(replySoundState(source, event.source, state));
+        }
+        if (cutoffAdvanced) {
+          tasks.push(relaySoundInterrupt(source, state));
+        }
+        if (tasks.length) {
+          event.waitUntil(Promise.all(tasks));
+        }
         return;
       }
       soundMuteAt = 0;
@@ -269,7 +312,7 @@ function isSoundPlaybackBlocked(msg) {
   if (msg && msg.issuedAt !== undefined) {
     if (
       !isValidActionTime(msg.issuedAt) ||
-      msg.issuedAt <= lastFocusInterruptAt
+      msg.issuedAt <= lastSoundInterruptAt
     ) {
       return true;
     }
@@ -313,6 +356,9 @@ function soundStateMessage() {
     seq: soundStateSeq,
     workerId: WORKER_INSTANCE_ID,
     ...(soundStateSeq ? { at: soundMuteAt || lastSoundEnableAt } : {}),
+    ...(lastMuteInterruptAt > soundMuteAt
+      ? { muteAt: lastMuteInterruptAt }
+      : {}),
   };
 }
 
@@ -329,13 +375,17 @@ function soundWindows() {
   return self.clients.matchAll({ type: "window", includeUncontrolled: true });
 }
 
-async function replySoundState(sourceId, source) {
+async function replySoundState(
+  sourceId,
+  source,
+  payload = soundStateMessage(),
+) {
   try {
     const client =
       typeof source?.postMessage === "function"
         ? source
         : (await soundWindows()).find((client) => client.id === sourceId);
-    postSoundInterrupt(client, soundStateMessage());
+    postSoundInterrupt(client, payload);
   } catch {
     /* clients are unavailable */
   }
@@ -345,7 +395,10 @@ function releasePendingInquiry() {
   if (!pendingInquiry) return;
   const inquiry = pendingInquiry;
   pendingInquiry = null;
-  clearTimeout(inquiry.timer);
+  if (inquiry.timer !== null) {
+    clearTimeout(inquiry.timer);
+    inquiry.timer = null;
+  }
   inquiry.resolve();
 }
 
@@ -473,15 +526,27 @@ async function querySoundPeers(sourceId, inquiry) {
     }
     if (!sentNewQuery && pendingInquiry === inquiry) {
       releasePendingInquiry();
+      return;
+    }
+    if (pendingInquiry === inquiry) {
+      inquiry.timer = setTimeout(() => {
+        if (pendingInquiry === inquiry) {
+          releasePendingInquiry();
+        }
+      }, STARTUP_INQUIRY_TIMEOUT_MS);
     }
   } catch {
     if (pendingInquiry === inquiry) releasePendingInquiry();
   }
 }
 
-async function handleSoundSync(sourceId, source) {
+async function handleSoundSync(sourceId, source, cutoffAdvanced = false) {
   if (soundInquiryState === "resolved") {
-    if (sourceId) await replySoundState(sourceId, source);
+    const state = soundStateMessage();
+    const tasks = [];
+    if (sourceId) tasks.push(replySoundState(sourceId, source, state));
+    if (cutoffAdvanced) tasks.push(relaySoundInterrupt(sourceId, state));
+    if (tasks.length) await Promise.all(tasks);
     return;
   }
   if (sourceId) {
@@ -504,7 +569,7 @@ async function handleSoundSync(sourceId, source) {
   const inquiry = {
     promise,
     resolve,
-    timer: setTimeout(releasePendingInquiry, STARTUP_INQUIRY_TIMEOUT_MS),
+    timer: null,
   };
   pendingInquiry = inquiry;
   await querySoundPeers(sourceId, inquiry);
@@ -557,7 +622,7 @@ async function handleAttention(msg, sourceId, wantsVisual, wantsSound) {
   const hasIssuedAt = msg.issuedAt !== undefined;
   const issuedAt = isValidActionTime(msg.issuedAt) ? msg.issuedAt : 0;
   const staleByInterrupt =
-    hasIssuedAt && (!issuedAt || issuedAt <= lastFocusInterruptAt);
+    hasIssuedAt && (!issuedAt || issuedAt <= lastSoundInterruptAt);
   if (
     wantsSound &&
     !soundMuteAt &&

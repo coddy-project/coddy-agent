@@ -745,6 +745,122 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
     expect(await inflight).toBe(false);
     expect(await freshAfterMute).toBe(true);
     expect(audio.bufferSources).toHaveLength(2);
+
+    // Out-of-order mute@300 after enable@400 cancels pre-300 event & preview without killing post-400 work,
+    // and a delayed storage removal after enable@400 does not kill newer work while a real off still stops audio.
+    const clockBase = Date.now() + 10_000;
+    let clock = clockBase + 100;
+    setNotificationActionClockForTests(() => clock);
+    const worker = { postMessage: vi.fn() };
+    adoptServiceWorker({
+      active: worker,
+    } as unknown as ServiceWorkerRegistration);
+    try {
+      clock = clockBase + 200;
+      const oldEvent = playNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(3));
+      const oldPreview = previewNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(4));
+
+      clock = clockBase + 400;
+      expect(
+        handleNotificationSoundInterrupt(
+          {
+            type: SW_SOUND_INTERRUPT,
+            action: "enable",
+            seq: 2,
+            at: clockBase + 400,
+            workerId: "w-ooo",
+          },
+          worker,
+        ),
+      ).toBe(true);
+      clock = clockBase + 450;
+      const newEvent = playNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(5));
+      const newPreview = previewNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(6));
+
+      // Out-of-order mute@300 and delayed storage removal from off@300 arrive after enable@400.
+      expect(
+        handleNotificationSoundInterrupt(
+          {
+            type: SW_SOUND_INTERRUPT,
+            action: "mute",
+            seq: 1,
+            at: clockBase + 300,
+            workerId: "w-ooo",
+          },
+          worker,
+        ),
+      ).toBe(false);
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      pendingDecodes[2]!.resolve(makeBuffer());
+      pendingDecodes[3]!.resolve(makeBuffer());
+      pendingDecodes[4]!.resolve(makeBuffer());
+      pendingDecodes[5]!.resolve(makeBuffer());
+      expect(await oldEvent).toBe(false);
+      expect(await oldPreview).toBe(false);
+      expect(await newEvent).toBe(true);
+      expect(await newPreview).toBe(true);
+      expect(audio.bufferSources).toHaveLength(4);
+
+      // Same-seq enable carrying an advanced muteAt stops active pre-cutoff audio
+      // without demoting ON or stopping newer audio, while invalid muteAt is ignored.
+      holdDecodes = false;
+      clock = clockBase + 500;
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      const preCutoffEventNode = audio.bufferSources.at(-1)!;
+      expect(await previewNotificationSound("turn_finished")).toBe(true);
+      const preCutoffPreviewNode = audio.bufferSources.at(-1)!;
+      clock = clockBase + 550;
+      expect(await playNotificationSound("turn_finished")).toBe(true);
+      const postCutoffEventNode = audio.bufferSources.at(-1)!;
+      expect(
+        handleNotificationSoundInterrupt(
+          {
+            type: SW_SOUND_INTERRUPT,
+            action: "enable",
+            seq: 2,
+            at: clockBase + 560,
+            muteAt: clockBase + 570,
+            workerId: "w-ooo",
+          },
+          worker,
+        ),
+      ).toBe(false);
+      expect(preCutoffEventNode.stopped).toBe(false);
+      expect(preCutoffPreviewNode.stopped).toBe(false);
+      expect(
+        handleNotificationSoundInterrupt(
+          {
+            type: SW_SOUND_INTERRUPT,
+            action: "enable",
+            seq: 2,
+            at: clockBase + 560,
+            muteAt: clockBase + 520,
+            workerId: "w-ooo",
+          },
+          worker,
+        ),
+      ).toBe(false);
+      expect(preCutoffEventNode.stopped).toBe(true);
+      expect(preCutoffPreviewNode.stopped).toBe(true);
+      expect(postCutoffEventNode.stopped).toBe(false);
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      // A real subsequent off (storage actually removed) still halts active audio immediately.
+      localStorage.removeItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
+      dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on", null);
+      expect(audio.bufferSources[2]!.stopped).toBe(true);
+      expect(audio.bufferSources[3]!.stopped).toBe(true);
+      expect(postCutoffEventNode.stopped).toBe(true);
+    } finally {
+      setNotificationActionClockForTests(null);
+      adoptServiceWorker(null);
+    }
     uninstall();
   });
 
@@ -1650,15 +1766,42 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
     expect(await previewNotificationSound("question")).toBe(false);
     expect(audio.oscillators).toHaveLength(0);
 
-    // Switching to workerB rejects stale settled from workerA and settles on workerB.
+    // Switching to workerB rejects stale settled from workerA, keeps pending sync closed
+    // when query carries muteAt, and settles on workerB.
     adoptServiceWorker({
       active: workerB,
     } as unknown as ServiceWorkerRegistration);
     expect(syncNotificationSoundsWithWorker()).toBe(true);
     expect(
       handleNotificationSoundInterrupt(
+        {
+          type: SW_SOUND_INTERRUPT,
+          action: "query",
+          seq: 0,
+          muteAt: 100,
+          workerId: "wB",
+        },
+        workerB,
+      ),
+    ).toBe(true);
+    expect(readNotificationSoundsPreference()).toBe(false);
+    expect(
+      handleNotificationSoundInterrupt(
         { type: SW_SOUND_INTERRUPT, action: "settled", seq: 0, workerId: "wA" },
         workerA,
+      ),
+    ).toBe(false);
+    expect(readNotificationSoundsPreference()).toBe(false);
+    expect(
+      handleNotificationSoundInterrupt(
+        {
+          type: SW_SOUND_INTERRUPT,
+          action: "settled",
+          seq: 0,
+          muteAt: Number.NaN,
+          workerId: "wB",
+        },
+        workerB,
       ),
     ).toBe(false);
     expect(readNotificationSoundsPreference()).toBe(false);

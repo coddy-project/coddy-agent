@@ -585,6 +585,7 @@ describe("the service worker", () => {
       action: "enable",
       seq: 2,
       at: expect.any(Number),
+      muteAt: mutePayload.at,
       workerId: mutePayload.workerId,
     });
 
@@ -1099,24 +1100,48 @@ describe("the service worker", () => {
       seq: number;
       workerId: string;
     };
+    const enableAt = Date.now();
     await dispatch("message", {
-      data: { type: "coddy-sound-interrupt", action: "enable", at: Date.now() },
+      data: { type: "coddy-sound-interrupt", action: "enable", at: enableAt },
       source: { id: "tab-2" },
     });
     await secondRecovery;
     const tab2CallsBeforeStaleReply = windows[1]!.postMessage.mock.calls.length;
+    const staleMuteAt = enableAt - 500;
     await dispatch("message", {
       data: {
         type: "coddy-sound-interrupt",
         action: "mute",
-        at: Date.now() - 500,
+        at: staleMuteAt,
         replyToSeq: query2.seq,
         workerId: query2.workerId,
       },
       source: { id: "tab-1" },
     });
     expect(windows[1]!.postMessage).toHaveBeenCalledTimes(
-      tab2CallsBeforeStaleReply,
+      tab2CallsBeforeStaleReply + 1,
+    );
+    expect(windows[1]!.postMessage).toHaveBeenLastCalledWith({
+      type: "coddy-sound-interrupt",
+      action: "enable",
+      seq: 1,
+      at: enableAt,
+      muteAt: staleMuteAt,
+      workerId: query2.workerId,
+    });
+    // Duplicate or older stale mute reply does not re-relay once cutoff is recorded.
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "mute",
+        at: staleMuteAt,
+        replyToSeq: query2.seq,
+        workerId: query2.workerId,
+      },
+      source: { id: "tab-1" },
+    });
+    expect(windows[1]!.postMessage).toHaveBeenCalledTimes(
+      tab2CallsBeforeStaleReply + 1,
     );
     await dispatch("message", {
       data: {
@@ -1273,6 +1298,116 @@ describe("the service worker", () => {
         expect.objectContaining({ action: "settled", seq: 0 }),
       );
       expect(goneB.postMessage).not.toHaveBeenCalled();
+
+      // 5. Slow clients.matchAll() (>1s) must not invalidate ready syncs, even if B is missing from snapshot.
+      const slowA = client("slow-a");
+      const slowB = client("slow-b");
+      windows = [slowA];
+      boot();
+      let resolveSlowScan!: (list: FakeClient[]) => void;
+      matchAll.mockImplementationOnce(
+        () =>
+          new Promise<FakeClient[]>((resolve) => {
+            resolveSlowScan = resolve;
+          }),
+      );
+      const slowSyncA = sync(slowA);
+      const slowSyncB = sync(slowB);
+      await vi.advanceTimersByTimeAsync(1250);
+      resolveSlowScan([slowA]); // stale snapshot lacking slowB after 1.25s enumeration
+      await Promise.all([slowSyncA, slowSyncB]);
+      expect(slowA.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      expect(slowB.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      windows = [slowA, slowB];
+      await dispatch("message", {
+        data: {
+          type: "coddy-notify-sound",
+          kind: "turn_finished",
+          tag: "coddy:local:sess_a:turn_finished:after-slow-enum",
+          env: "local",
+        },
+        source: slowB,
+      });
+      expect(slowB.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "coddy-play-sound" }),
+      );
+
+      // 6. Slow clients.matchAll() with an unresponsive peer bounds only the peer response lease after enumeration.
+      const waitSlow = client("wait-slow");
+      const silentSlow = client("silent-slow");
+      windows = [waitSlow, silentSlow];
+      boot();
+      let resolveSlowPeerScan!: (list: FakeClient[]) => void;
+      matchAll.mockImplementationOnce(
+        () =>
+          new Promise<FakeClient[]>((resolve) => {
+            resolveSlowPeerScan = resolve;
+          }),
+      );
+      const pendingSlowPeer = sync(waitSlow);
+      await vi.advanceTimersByTimeAsync(1250);
+      resolveSlowPeerScan([waitSlow, silentSlow]);
+      await Promise.resolve();
+      const slowQuery = silentSlow.postMessage.mock.lastCall![0] as {
+        workerId: string;
+        seq: number;
+      };
+      expect(slowQuery).toMatchObject({ action: "query", seq: 0 });
+      expect(waitSlow.postMessage).not.toHaveBeenCalled();
+
+      // Visual lane still delivers without silent while sound stays blocked during and after the response lease.
+      await vi.advanceTimersByTimeAsync(500);
+      await notify(
+        {
+          tag: "coddy:local:sess_a:turn_finished:slow-peer-visual",
+          kind: "turn_finished",
+          sound: true,
+        },
+        waitSlow.id,
+      );
+      expect(showNotification).toHaveBeenCalledTimes(1);
+      expect(showNotification.mock.calls[0]![1]).not.toHaveProperty("silent");
+      expect(waitSlow.postMessage).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(600);
+      await pendingSlowPeer;
+      expect(waitSlow.postMessage).not.toHaveBeenCalled();
+
+      // Delayed client mute after the lease still denies audio, and explicit later enable restores it.
+      await dispatch("message", {
+        data: {
+          type: "coddy-sound-interrupt",
+          action: "mute",
+          at: 500,
+          workerId: slowQuery.workerId,
+          replyToSeq: slowQuery.seq,
+        },
+        source: silentSlow,
+      });
+      expect(waitSlow.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "mute", seq: 1, at: 500 }),
+      );
+      await dispatch("message", {
+        data: { type: "coddy-sound-interrupt", action: "enable", at: 600 },
+        source: waitSlow,
+      });
+      await dispatch("message", {
+        data: {
+          type: "coddy-notify-sound",
+          kind: "turn_finished",
+          tag: "coddy:local:sess_a:turn_finished:after-slow-peer-enable",
+          env: "local",
+          issuedAt: 650,
+        },
+        source: waitSlow,
+      });
+      expect(waitSlow.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "coddy-play-sound", issuedAt: 650 }),
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -1356,8 +1491,163 @@ describe("the service worker", () => {
       data: { type: "coddy-sound-interrupt", action: "enable", at: 400 },
       source: tab2,
     });
+    // A renewed opt-in cannot revive a grant issued before the opt-out.
+    expect(await checkFocus({ issuedAt: 250, interruptEpoch: 1 })).toEqual({
+      focused: true,
+    });
     expect(await checkFocus({ issuedAt: 450, interruptEpoch: 1 })).toEqual({
       focused: false,
+    });
+
+    // Grant path enforces the same monotone mute cutoff before issuing PLAY_SOUND.
+    tab1.postMessage.mockClear();
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: "coddy:local:sess_a:turn_finished:pre-mute-grant",
+        env: "local",
+        issuedAt: 250,
+      },
+      source: tab1,
+    });
+    expect(tab1.postMessage).not.toHaveBeenCalled();
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: "coddy:local:sess_a:turn_finished:post-enable-grant",
+        env: "local",
+        issuedAt: 450,
+      },
+      source: tab1,
+    });
+    expect(tab1.postMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "coddy-play-sound",
+        issuedAt: 450,
+        interruptEpoch: 1,
+      }),
+    );
+
+    // Out-of-order enable@600 followed by mute@500 keeps state enabled, relays cutoff@500
+    // at the existing seq without demoting ON, and ignores duplicate/older cutoffs or invalid muteAt.
+    tab1.postMessage.mockClear();
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "enable", at: 600 },
+      source: tab2,
+    });
+    const enableAfter300 = tab1.postMessage.mock.lastCall![0] as {
+      seq: number;
+      workerId: string;
+    };
+    expect(enableAfter300).toEqual({
+      type: "coddy-sound-interrupt",
+      action: "enable",
+      seq: 3,
+      at: 600,
+      muteAt: 300,
+      workerId: expect.any(String),
+    });
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "mute", at: 500 },
+      source: tab2,
+    });
+    expect(tab1.postMessage).toHaveBeenCalledTimes(2);
+    expect(tab1.postMessage).toHaveBeenLastCalledWith({
+      type: "coddy-sound-interrupt",
+      action: "enable",
+      seq: 3,
+      at: 600,
+      muteAt: 500,
+      workerId: enableAfter300.workerId,
+    });
+    await dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "mute", at: 490 },
+      source: tab2,
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "enable",
+        at: 620,
+        muteAt: 700,
+      },
+      source: tab2,
+    });
+    expect(tab1.postMessage).toHaveBeenCalledTimes(2);
+    expect(await checkFocus({ issuedAt: 480, interruptEpoch: 1 })).toEqual({
+      focused: true,
+    });
+    expect(await checkFocus({ issuedAt: 650, interruptEpoch: 1 })).toEqual({
+      focused: false,
+    });
+    tab1.postMessage.mockClear();
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: "coddy:local:sess_a:turn_finished:ooo-pre-mute",
+        env: "local",
+        issuedAt: 480,
+      },
+      source: tab1,
+    });
+    expect(tab1.postMessage).not.toHaveBeenCalled();
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: "coddy:local:sess_a:turn_finished:ooo-post-enable",
+        env: "local",
+        issuedAt: 650,
+      },
+      source: tab1,
+    });
+    expect(tab1.postMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: "coddy-play-sound", issuedAt: 650 }),
+    );
+
+    // Sync with muteAt preserves unresolved inquiry admission and propagates cutoff on settle.
+    const tabA = client("tab-a");
+    const tabB = client("tab-b");
+    windows = [tabA, tabB];
+    boot();
+    const pendingCutoffSync = dispatch("message", {
+      data: { type: "coddy-sound-interrupt", action: "sync", muteAt: 420 },
+      source: tabA,
+    });
+    await Promise.resolve();
+    expect(tabA.postMessage).not.toHaveBeenCalled();
+    const cutoffQuery = tabB.postMessage.mock.lastCall![0] as {
+      action: string;
+      seq: number;
+      muteAt: number;
+      workerId: string;
+    };
+    expect(cutoffQuery).toEqual({
+      type: "coddy-sound-interrupt",
+      action: "query",
+      seq: 0,
+      muteAt: 420,
+      workerId: expect.any(String),
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-sound-interrupt",
+        action: "ack",
+        replyToSeq: 0,
+        workerId: cutoffQuery.workerId,
+      },
+      source: tabB,
+    });
+    await pendingCutoffSync;
+    expect(tabA.postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: "coddy-sound-interrupt",
+      action: "settled",
+      seq: 0,
+      muteAt: 420,
+      workerId: cutoffQuery.workerId,
     });
   });
 });

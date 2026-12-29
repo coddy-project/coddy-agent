@@ -2228,6 +2228,91 @@ describe("service worker sound handoff", () => {
           expect(audio.oscillators.length).toBeGreaterThan(oscBefore),
         );
       }
+
+      // 6. Early container.getRegistration resolves active worker while register() is pending,
+      // and out-of-date lookups after confirmed failure or newer worker adoption never steal ownership.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      const slowReg = deferred<ServiceWorkerRegistration>();
+      const fastLookup = deferred<ServiceWorkerRegistration | undefined>();
+      const getRegistration = vi.fn(() => fastLookup.promise);
+      Object.defineProperty(navigator.serviceWorker, "getRegistration", {
+        configurable: true,
+        value: getRegistration,
+      });
+      sw.register.mockImplementationOnce(() => slowReg.promise);
+      sw.worker.postMessage.mockClear();
+      registerServiceWorker();
+      expect(getRegistration).toHaveBeenCalledWith("/");
+      expect(readNotificationSoundsPreference()).toBe(false);
+
+      fastLookup.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(sw.worker.postMessage).toHaveBeenCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "sync",
+        }),
+      );
+      // Resolving register() with the same active worker does not double-sync.
+      const callsAfterEarlySync = sw.worker.postMessage.mock.calls.length;
+      slowReg.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(sw.worker.postMessage).toHaveBeenCalledTimes(callsAfterEarlySync);
+
+      // Out-of-date lookup resolving after confirmed registration failure never leaves a stuck sync override.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      const failReg = deferred<ServiceWorkerRegistration>();
+      const staleLookup = deferred<ServiceWorkerRegistration | undefined>();
+      getRegistration.mockImplementationOnce(() => staleLookup.promise);
+      sw.register.mockImplementationOnce(() => failReg.promise);
+      const staleWorker = { postMessage: vi.fn() };
+      registerServiceWorker();
+      failReg.reject(new Error("blocked"));
+      await vi.waitFor(() =>
+        expect(readNotificationSoundsPreference()).toBe(true),
+      );
+      staleLookup.resolve({
+        active: staleWorker,
+      } as unknown as ServiceWorkerRegistration);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(staleWorker.postMessage).not.toHaveBeenCalled();
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      // Out-of-date lookup resolving after register() adopted another worker does not make an unrelated worker owner.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      const fastReg = deferred<ServiceWorkerRegistration>();
+      const lateLookup = deferred<ServiceWorkerRegistration | undefined>();
+      getRegistration.mockImplementationOnce(() => lateLookup.promise);
+      sw.register.mockImplementationOnce(() => fastReg.promise);
+      const unrelatedWorker = { postMessage: vi.fn() };
+      sw.worker.postMessage.mockClear();
+      registerServiceWorker();
+      fastReg.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(sw.worker.postMessage).toHaveBeenCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "sync",
+        }),
+      );
+      lateLookup.resolve({
+        active: unrelatedWorker,
+      } as unknown as ServiceWorkerRegistration);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(unrelatedWorker.postMessage).not.toHaveBeenCalled();
     } finally {
       setItemSpy?.mockRestore();
       removeItemSpy?.mockRestore();
@@ -2424,7 +2509,420 @@ describe("service worker sound handoff", () => {
       expect(notifyAttention({ ...notice, key: "next-normal" })).toBe(true);
       await vi.waitFor(() => expect(audio.bufferSources).toHaveLength(2));
       expect(audio.bufferSources[1]!.started).toBe(true);
+
+      // 6. Successful persistent off at t=600 -> re-enable at t=700 never revives pre-off event/preview,
+      // and delayed storage removal after enable@700 preserves newer event/preview at t=750.
+      holdDecodes = true;
+      clock = 550;
+      expect(notifyAttention({ ...notice, key: "pre-persistent-off" })).toBe(
+        true,
+      );
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(3));
+      const preOffPreview = previewNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(4));
+
+      // Verify local successful persistent off sends mute@at to SW (tested on peer tab-2 flow below).
+      clock = 600;
+      localStorage.removeItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY);
+      await sw.postFromTab("tab-2", {
+        type: SW_SOUND_INTERRUPT,
+        action: "mute",
+        at: 600,
+      });
+      clock = 700;
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      await sw.postFromTab("tab-2", {
+        type: SW_SOUND_INTERRUPT,
+        action: "enable",
+        at: 700,
+      });
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      clock = 750;
+      expect(notifyAttention({ ...notice, key: "post-persistent-on" })).toBe(
+        true,
+      );
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(5));
+      const postOnPreview = previewNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(6));
+
+      // Delayed StorageEvent removal from off@600 arrives after enable@700 and post-on starts.
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY,
+          oldValue: "on",
+          newValue: null,
+          storageArea: window.localStorage,
+        }),
+      );
+
+      pendingDecodes[2]!.resolve(makeBuffer());
+      pendingDecodes[3]!.resolve(makeBuffer());
+      pendingDecodes[4]!.resolve(makeBuffer());
+      pendingDecodes[5]!.resolve(makeBuffer());
+      await sw.flushWorker();
+      expect(await preOffPreview).toBe(false);
+      expect(await postOnPreview).toBe(true);
+      await vi.waitFor(() => expect(audio.bufferSources).toHaveLength(4));
+
+      // A failed storage write produces no removal. Even if enable is delivered
+      // first, the worker must tell a peer to retire the old preview and event only.
+      clock = 755;
+      const delayedPreview = previewNotificationSound("turn_finished");
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(7));
+      expect(notifyAttention({ ...notice, key: "pre-delayed-mute" })).toBe(
+        true,
+      );
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(8));
+      clock = 775;
+      for (const [action, at] of [
+        ["enable", 770],
+        ["mute", 760],
+      ] as const) {
+        await sw.postFromTab("tab-2", { type: SW_SOUND_INTERRUPT, action, at });
+      }
+      pendingDecodes[6]!.resolve(makeBuffer());
+      pendingDecodes[7]!.resolve(makeBuffer());
+      await sw.flushWorker();
+      expect(await delayedPreview).toBe(false);
+      expect(audio.bufferSources).toHaveLength(4);
+      holdDecodes = false;
+      expect(await previewNotificationSound("turn_finished")).toBe(true);
+      expect(notifyAttention({ ...notice, key: "post-delayed-mute" })).toBe(
+        true,
+      );
+      await vi.waitFor(() => expect(audio.bufferSources).toHaveLength(6));
+
+      // Successful local persistent off also sends mute@at to the active worker.
+      sw.worker.postMessage.mockClear();
+      clock = 780;
+      setNotificationSounds(false);
+      await sw.flushWorker();
+      expect(sw.worker.postMessage).toHaveBeenCalledWith({
+        type: SW_SOUND_INTERRUPT,
+        action: "mute",
+        at: 780,
+      });
     } finally {
+      setNotificationActionClockForTests(null);
+      sw.cleanup();
+    }
+  });
+
+  test("uncontrolled visiting window captures focus before discovery, posts original timestamp once on adoption even after blur, silences pre-visit decode, and preserves failed-write off and post-blur events", async () => {
+    installFakeIndexedDb();
+    const pendingDecodes: Array<ReturnType<typeof deferred<AudioBuffer>>> = [];
+    let holdDecodes = false;
+    const makeBuffer = () =>
+      ({
+        duration: 0.37,
+        length: 16384,
+        sampleRate: 44100,
+        numberOfChannels: 1,
+      }) as unknown as AudioBuffer;
+    const audio = installFakeAudio({
+      decode: async () => {
+        if (!holdDecodes) return makeBuffer();
+        const gate = deferred<AudioBuffer>();
+        pendingDecodes.push(gate);
+        return await gate.promise;
+      },
+    });
+    const sw = installRealServiceWorkerBridge(["tab-a", "tab-b"], {
+      controller: false,
+    });
+    let clock = 100;
+    setNotificationActionClockForTests(() => clock);
+    let getItemSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let setItemSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let removeItemSpy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      // 1. Uncontrolled B opens focused at t=200 while controller=null and register() is pending,
+      // even with localStorage reads denied; B blurs at t=250 before register() resolves at t=300.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      sw.useTab("tab-b");
+      const pendingRegB = deferred<ServiceWorkerRegistration>();
+      sw.register.mockImplementationOnce(() => pendingRegB.promise);
+      getItemSpy = vi
+        .spyOn(Storage.prototype, "getItem")
+        .mockImplementation(() => {
+          throw new DOMException("Denied", "SecurityError");
+        });
+      clock = 200;
+      setPageAttention(true);
+      registerServiceWorker();
+      expect(getItemSpy).not.toHaveBeenCalled();
+
+      clock = 250;
+      setPageAttention(false);
+      window.dispatchEvent(new Event("blur"));
+      expect(getItemSpy).not.toHaveBeenCalled();
+
+      // Adoption at t=300 posts original focus timestamp 200 (not 300) exactly once.
+      sw.worker.postMessage.mockClear();
+      clock = 300;
+      pendingRegB.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(sw.worker.postMessage).toHaveBeenCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "attention",
+          at: 200,
+        }),
+      );
+      await sw.flushWorker();
+      expect(
+        sw.worker.postMessage.mock.calls.filter(
+          ([m]) => (m as { action?: string }).action === "attention",
+        ),
+      ).toHaveLength(1);
+      expect(getItemSpy).not.toHaveBeenCalled();
+
+      // Normal focus/blur reaction on B after adoption still posts fresh attention timestamp.
+      clock = 400;
+      setPageAttention(true);
+      window.dispatchEvent(new Event("focus"));
+      expect(sw.worker.postMessage).toHaveBeenLastCalledWith({
+        type: SW_SOUND_INTERRUPT,
+        action: "attention",
+        at: 400,
+      });
+      await sw.flushWorker();
+      clock = 450;
+      setPageAttention(false);
+      window.dispatchEvent(new Event("blur"));
+      getItemSpy.mockRestore();
+      getItemSpy = undefined;
+
+      // 2. End-to-end with controlled A awaiting real WAV decode from t=100 while B's adopted
+      // attention@200 reaches SW before A's decode resolves, and a post-blur event at t=260 plays.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      sw.restartWorker();
+      sw.useTab("tab-a");
+      Object.defineProperty(navigator.serviceWorker, "controller", {
+        configurable: true,
+        value: sw.worker,
+      });
+      registerServiceWorker();
+      clock = 50;
+      setNotificationSounds(true);
+      await sw.flushWorker();
+      await replaceCustomSound(
+        "turn_finished",
+        makeAudioFile("done.wav", new Uint8Array([1, 2, 3, 4])),
+      );
+
+      holdDecodes = true;
+      clock = 100;
+      expect(notifyAttention({ ...notice, key: "before-b-visit" })).toBe(true);
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(1));
+
+      // Post-blur event issued at t=260 (after B blurred at 250, before B's adoption at 300).
+      clock = 260;
+      expect(notifyAttention({ ...notice, key: "after-b-blur" })).toBe(true);
+      await vi.waitFor(() => expect(pendingDecodes).toHaveLength(2));
+
+      // B's adoption at t=300 delivers original attention@200 to the real SW.
+      await sw.postFromTab("tab-b", {
+        type: SW_SOUND_INTERRUPT,
+        action: "attention",
+        at: 200,
+      });
+      await sw.flushWorker();
+      expect(sw.windows[0]!.postMessage).toHaveBeenLastCalledWith({
+        type: SW_SOUND_INTERRUPT,
+        action: "attention",
+        at: 200,
+      });
+
+      // Releasing both decodes silences t=100 and plays post-blur t=260.
+      pendingDecodes[0]!.resolve(makeBuffer());
+      pendingDecodes[1]!.resolve(makeBuffer());
+      await vi.waitFor(() => expect(audio.bufferSources).toHaveLength(1));
+      await sw.flushWorker();
+      expect(audio.bufferSources).toHaveLength(1);
+      expect(audio.bufferSources[0]!.started).toBe(true);
+
+      // 3. Failed-write off in the same discovery interval as focus/blur is never lost on adoption.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      sw.useTab("tab-b");
+      Object.defineProperty(navigator.serviceWorker, "controller", {
+        configurable: true,
+        value: null,
+      });
+      const pendingRegMute = deferred<ServiceWorkerRegistration>();
+      sw.register.mockImplementationOnce(() => pendingRegMute.promise);
+      clock = 500;
+      setPageAttention(true);
+      registerServiceWorker();
+
+      const denyWrite = () => {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      };
+      setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(denyWrite);
+      removeItemSpy = vi
+        .spyOn(Storage.prototype, "removeItem")
+        .mockImplementation(denyWrite);
+      clock = 520;
+      setNotificationSounds(false);
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+      setItemSpy = undefined;
+      removeItemSpy = undefined;
+
+      clock = 550;
+      setPageAttention(false);
+      window.dispatchEvent(new Event("blur"));
+
+      sw.worker.postMessage.mockClear();
+      clock = 600;
+      pendingRegMute.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(sw.worker.postMessage).toHaveBeenCalledWith({
+          type: SW_SOUND_INTERRUPT,
+          action: "mute",
+          at: 520,
+        }),
+      );
+      expect(sw.worker.postMessage).toHaveBeenCalledWith({
+        type: SW_SOUND_INTERRUPT,
+        action: "attention",
+        at: 500,
+      });
+      expect(
+        sw.worker.postMessage.mock.calls.filter(
+          ([m]) => (m as { action?: string }).action === "attention",
+        ),
+      ).toHaveLength(1);
+
+      // 4. Pre-adoption failed-write off coalesced with explicit re-enable still carries
+      // its mute cutoff on adoption so a peer retires pre-mute preview/event while fresh
+      // preview, fresh event and independent visual delivery still work.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+      sw.restartWorker();
+      sw.useTab("tab-b");
+      Object.defineProperty(navigator.serviceWorker, "controller", {
+        configurable: true,
+        value: null,
+      });
+      const pendingRegCoalesced = deferred<ServiceWorkerRegistration>();
+      sw.register.mockImplementationOnce(() => pendingRegCoalesced.promise);
+      registerServiceWorker();
+      setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(denyWrite);
+      removeItemSpy = vi
+        .spyOn(Storage.prototype, "removeItem")
+        .mockImplementation(denyWrite);
+      clock = 720;
+      setNotificationSounds(false);
+      setItemSpy.mockRestore();
+      removeItemSpy.mockRestore();
+      setItemSpy = undefined;
+      removeItemSpy = undefined;
+      clock = 740;
+      setNotificationSounds(true);
+
+      const capturedPreAdoption: unknown[] = [];
+      const deliverCoalesced = sw.worker.postMessage.getMockImplementation()!;
+      sw.worker.postMessage.mockImplementation((data) => {
+        capturedPreAdoption.push(data);
+      });
+      pendingRegCoalesced.resolve({
+        active: sw.worker,
+      } as unknown as ServiceWorkerRegistration);
+      await vi.waitFor(() =>
+        expect(capturedPreAdoption).toContainEqual({
+          type: SW_SOUND_INTERRUPT,
+          action: "enable",
+          at: 740,
+          muteAt: 720,
+        }),
+      );
+      sw.worker.postMessage.mockImplementation(deliverCoalesced);
+
+      // Controlled peer tab-a holds a decoded WAV preview and granted event from t=700;
+      // delivering tab-b's adopted enable@740+muteAt@720 retires both without demoting ON
+      // or blocking fresh preview, fresh event and visual notification.
+      resetServiceWorkerForTests();
+      resetNotificationSoundsForTests();
+      setNotificationActionClockForTests(() => clock);
+      sw.restartWorker();
+      sw.useTab("tab-a");
+      Object.defineProperty(navigator.serviceWorker, "controller", {
+        configurable: true,
+        value: sw.worker,
+      });
+      registerServiceWorker();
+      await enableNotifications();
+      clock = 650;
+      setNotificationSounds(true);
+      await sw.flushWorker();
+      holdDecodes = false;
+      await replaceCustomSound(
+        "turn_finished",
+        makeAudioFile("done.wav", new Uint8Array([1, 2, 3, 4])),
+      );
+
+      holdDecodes = true;
+      const decodesBefore = pendingDecodes.length;
+      const sourcesBefore = audio.bufferSources.length;
+      const visualsBefore = sw.showNotification.mock.calls.length;
+      clock = 700;
+      const preCoalescedPreview = previewNotificationSound("turn_finished");
+      await vi.waitFor(() =>
+        expect(pendingDecodes).toHaveLength(decodesBefore + 1),
+      );
+      expect(notifyAttention({ ...notice, key: "pre-coalesced-mute" })).toBe(
+        true,
+      );
+      await vi.waitFor(() =>
+        expect(pendingDecodes).toHaveLength(decodesBefore + 2),
+      );
+
+      for (const msg of capturedPreAdoption) {
+        await sw.postFromTab("tab-b", msg);
+      }
+      pendingDecodes[decodesBefore]!.resolve(makeBuffer());
+      pendingDecodes[decodesBefore + 1]!.resolve(makeBuffer());
+      await sw.flushWorker();
+      expect(await preCoalescedPreview).toBe(false);
+      expect(audio.bufferSources).toHaveLength(sourcesBefore);
+      expect(readNotificationSoundsPreference()).toBe(true);
+
+      holdDecodes = false;
+      clock = 760;
+      expect(await previewNotificationSound("turn_finished")).toBe(true);
+      expect(notifyAttention({ ...notice, key: "post-coalesced-enable" })).toBe(
+        true,
+      );
+      await vi.waitFor(() =>
+        expect(audio.bufferSources).toHaveLength(sourcesBefore + 2),
+      );
+      expect(sw.showNotification.mock.calls.length).toBe(visualsBefore + 2);
+      expect(sw.showNotification.mock.calls.at(-1)![1]).toHaveProperty(
+        "silent",
+        true,
+      );
+    } finally {
+      getItemSpy?.mockRestore();
+      setItemSpy?.mockRestore();
+      removeItemSpy?.mockRestore();
       setNotificationActionClockForTests(null);
       sw.cleanup();
     }
