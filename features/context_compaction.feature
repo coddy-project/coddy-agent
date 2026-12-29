@@ -100,13 +100,13 @@ Feature: Context compaction
     And the second summarization request shows the first summary as earlier context
     And the next LLM request carries both summaries in order, then the last 2 exchanges verbatim
 
-  Scenario: A chain of summaries that outgrew its share of the window is merged from its earliest rows
+  Scenario: A chain of summaries that outgrew its share of the window keeps its first summary when earlier rows merge
     Given a session with 4 completed exchanges
     And standing guidance is configured for compaction
     And the model's context window is 30000 tokens
     And the summarizer writes summaries of 2000 tokens
     When the session is compacted 6 times, with 2 exchanges added before each compaction after the first
-    Then a compaction merged the earliest summaries into one row that starts the chain
+    Then a compaction preserved the first summary and merged the following summaries
     And every fold and merge request carries the standing guidance once
     And the client sees the merge start and finish on the same compaction row
     And the transcript still contains every summary row that was written

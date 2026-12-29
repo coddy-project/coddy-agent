@@ -1,7 +1,10 @@
 package session
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +124,15 @@ func blockMsg(text string) llm.Message {
 	return m
 }
 
+// mergedMsg builds the row a chain merge inserts after the last block it
+// retold: a summary that is not a block itself but keeps the first row of
+// the chain in front of it (llm.Message.CompactionKeepFirst).
+func mergedMsg(text string) llm.Message {
+	m := NewCompactionSummaryMessage(text, "m")
+	m.CompactionKeepFirst = true
+	return m
+}
+
 // TestLLMWindowReadsTheChain holds which summary rows the model reads: the
 // last row that starts a chain and every block after it, never a row before
 // that start, and the tail after the last row.
@@ -176,6 +188,154 @@ func TestLLMWindowReadsTheChain(t *testing.T) {
 				t.Fatalf("LLMWindow = %v, %d; want %v, %d", blocks, tail, tc.wantBlocks, tc.wantTail)
 			}
 		})
+	}
+}
+
+// TestLLMWindowAnchoredMerge holds what a merge row (CompactionKeepFirst,
+// no block mark) keeps: the first row of the chain in front of it stays, every
+// summary row between that first row and the merge is retold by it - blocks
+// and earlier merges alike - and the blocks written after the merge keep
+// growing the chain.
+func TestLLMWindowAnchoredMerge(t *testing.T) {
+	root := NewCompactionSummaryMessage("root", "m")
+	u, a := userMsg("q"), assistantMsg("a")
+	both := blockMsg("b3")
+	both.CompactionKeepFirst = true // the merge mark on a block row is inert
+	cases := []struct {
+		name       string
+		msgs       []llm.Message
+		wantBlocks []int
+		wantTail   int
+	}{
+		{
+			// B1 u B2 u B3 M B4 u -> the model reads B1, M, B4, u.
+			name:       "a merge keeps the first row and retells the rest",
+			msgs:       []llm.Message{root, u, blockMsg("b2"), u, blockMsg("b3"), mergedMsg("m"), blockMsg("b4"), u},
+			wantBlocks: []int{0, 5, 6}, wantTail: 7,
+		},
+		{
+			name:       "a merge at the end of the transcript",
+			msgs:       []llm.Message{root, u, blockMsg("b2"), mergedMsg("m")},
+			wantBlocks: []int{0, 3}, wantTail: 4,
+		},
+		{
+			name:       "a merge alone is the whole chain",
+			msgs:       []llm.Message{u, a, mergedMsg("m"), u},
+			wantBlocks: []int{2}, wantTail: 3,
+		},
+		{
+			// B1 B2 M1 B3 B4 M2 B5: M2 retold M1 and the blocks after it, so
+			// the window opens with the same B1 and the newest merge.
+			name:       "repeated merges keep the same first row",
+			msgs:       []llm.Message{root, blockMsg("b2"), mergedMsg("m1"), blockMsg("b3"), blockMsg("b4"), mergedMsg("m2"), blockMsg("b5"), u},
+			wantBlocks: []int{0, 5, 6}, wantTail: 7,
+		},
+		{
+			name:       "an unmarked row after merges still resets",
+			msgs:       []llm.Message{root, blockMsg("b2"), mergedMsg("m1"), root, blockMsg("b3"), u},
+			wantBlocks: []int{3, 4}, wantTail: 5,
+		},
+		{
+			name:       "a merge after an unmarked root keeps it",
+			msgs:       []llm.Message{root, blockMsg("b2"), mergedMsg("m"), u},
+			wantBlocks: []int{0, 2}, wantTail: 3,
+		},
+		{
+			// The root of this chain was archived away; the merge still keeps
+			// the oldest row left, itself a block.
+			name:       "the first surviving row may itself be a block",
+			msgs:       []llm.Message{blockMsg("b1"), blockMsg("b2"), mergedMsg("m"), blockMsg("b3"), u},
+			wantBlocks: []int{0, 2, 3}, wantTail: 4,
+		},
+		{
+			// A projected snapshot - what MessagesForLLM returned before the
+			// merge, anchor, merge and tail, the covered rows never present -
+			// answers the same window.
+			name:       "a projected window gives the same answer",
+			msgs:       []llm.Message{root, mergedMsg("m"), blockMsg("b3"), u},
+			wantBlocks: []int{0, 1, 2}, wantTail: 3,
+		},
+		{
+			name:       "a merge anchors on the oldest merge when that is all that survives",
+			msgs:       []llm.Message{mergedMsg("m1"), blockMsg("b2"), mergedMsg("m2"), u},
+			wantBlocks: []int{0, 2}, wantTail: 3,
+		},
+		{
+			name:       "covered non-summary rows are skipped",
+			msgs:       []llm.Message{root, u, a, blockMsg("b2"), u, a, mergedMsg("m"), u},
+			wantBlocks: []int{0, 6}, wantTail: 7,
+		},
+		{
+			name:       "the mark on a block row is inert",
+			msgs:       []llm.Message{root, blockMsg("b2"), both, u},
+			wantBlocks: []int{0, 1, 2}, wantTail: 3,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks, tail := LLMWindow(tc.msgs)
+			if !reflect.DeepEqual(blocks, tc.wantBlocks) || tail != tc.wantTail {
+				t.Fatalf("LLMWindow = %v, %d; want %v, %d", blocks, tail, tc.wantBlocks, tc.wantTail)
+			}
+		})
+	}
+}
+
+// TestMessagesForLLMReadsAnAnchoredMerge checks the model sees the anchor, the
+// merge and the blocks after it in transcript order, then the tail.
+func TestMessagesForLLMReadsAnAnchoredMerge(t *testing.T) {
+	msgs := []llm.Message{
+		userMsg("open"), NewCompactionSummaryMessage("b1", "m"),
+		blockMsg("b2"), blockMsg("b3"), mergedMsg("m23"),
+		blockMsg("b4"), userMsg("tail"),
+	}
+	var got []string
+	for _, m := range MessagesForLLM(msgs) {
+		got = append(got, m.Content)
+	}
+	want := []string{msgs[1].Content, msgs[4].Content, msgs[5].Content, "tail"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("MessagesForLLM = %q, want %q", got, want)
+	}
+}
+
+// TestCompactionKeepFirstRoundTripsThroughTheBundle checks the merge mark is
+// written to messages.json and read back, and that a row without it does not
+// carry the key.
+func TestCompactionKeepFirstRoundTripsThroughTheBundle(t *testing.T) {
+	data, err := json.MarshalIndent(messagesFileData{Version: messagesLayout, Messages: []llm.Message{
+		NewCompactionSummaryMessage("root", "m"), mergedMsg("merged"),
+	}}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"compaction_keep_first": true`)) {
+		t.Fatalf("the merge mark is not persisted:\n%s", data)
+	}
+	if bytes.Count(data, []byte("compaction_keep_first")) != 1 {
+		t.Fatalf("an unmarked row must not carry the key:\n%s", data)
+	}
+	var back messagesFileData
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Messages) != 2 || !back.Messages[1].CompactionKeepFirst || back.Messages[1].CompactionBlock || !back.Messages[1].CompactionSummary {
+		t.Fatalf("read back %+v", back.Messages)
+	}
+}
+
+// TestPrefixDigestSplitsTheMergeMark checks a merge row fingerprints apart
+// from the root and block rows its content could match, so a rewritten prefix
+// still ends a rewind undo.
+func TestPrefixDigestSplitsTheMergeMark(t *testing.T) {
+	plain := NewCompactionSummaryMessage("s", "m")
+	merged, block := plain, plain
+	merged.CompactionKeepFirst = true
+	block.CompactionBlock = true
+	if prefixDigest([]llm.Message{plain}) == prefixDigest([]llm.Message{merged}) ||
+		prefixDigest([]llm.Message{merged}) == prefixDigest([]llm.Message{block}) ||
+		prefixDigest([]llm.Message{plain}) == prefixDigest([]llm.Message{block}) {
+		t.Fatal("prefix digest must tell root, merge and block rows apart")
 	}
 }
 

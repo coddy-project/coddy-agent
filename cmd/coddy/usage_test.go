@@ -19,7 +19,7 @@ import (
 // Adding a command means adding it below, which then fails until the usage
 // text, the man page and the completions carry it too.
 var topLevelCommands = []string{
-	"acp", "cli", "serve", "desktop", "sessions", "skills", "product", "plugin",
+	"acp", "cli", "serve", "desktop", "sessions", "skills", "product", "plugin", "extensions",
 	"mcp", "providers", "rules", "agents", "hooks", "docs", "update", "help", "workspace",
 }
 

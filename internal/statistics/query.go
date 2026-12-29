@@ -104,7 +104,7 @@ func applyPrice(e *Event, prices, listed map[string]Price, usdToRub float64) {
 		p, ok = listed[e.Provider+"/"+e.Model]
 	}
 	if !ok {
-		catalog, found := models.LookupPrice(e.Model)
+		catalog, found := models.LookupPriceForInput(e.Model, *e.Input)
 		if !found {
 			return
 		}

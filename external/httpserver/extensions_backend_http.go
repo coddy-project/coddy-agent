@@ -59,7 +59,7 @@ func (s *Server) extensionMethodCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	entry, ok := extensionBackendEntry(s.activeCfg().Paths.Home, r.PathValue("id"), req.SHA256)
-	if !ok || entry.API != 4 {
+	if !ok || entry.API < 4 {
 		http.Error(w, errorJSON("extension backend is unavailable or its digest changed"), http.StatusConflict)
 		return
 	}

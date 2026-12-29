@@ -21,6 +21,7 @@ type ProcessTerminal struct {
 	oldState *term.State
 
 	cols, rows int
+	sizeEpoch  uint64
 	onInput    func([]byte)
 	onResize   func()
 	stopCh     chan struct{}
@@ -131,6 +132,9 @@ func (t *ProcessTerminal) refreshSize() {
 	t.mu.Lock()
 	changed := cols != t.cols || rows != t.rows
 	t.cols, t.rows = cols, rows
+	if changed {
+		t.sizeEpoch++
+	}
 	cb := t.onResize
 	t.mu.Unlock()
 	if changed && cb != nil {
@@ -159,6 +163,14 @@ func (t *ProcessTerminal) Rows() int {
 		return 24
 	}
 	return t.rows
+}
+
+// panelSize reports paired dimensions and detects resizes back to the same
+// dimensions between the last render and mouse input.
+func (t *ProcessTerminal) panelSize() (cols, rows int, epoch uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cols, t.rows, t.sizeEpoch
 }
 
 // HideCursor hides the hardware cursor.

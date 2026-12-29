@@ -93,6 +93,22 @@ func (c *Container) Clear() {
 // Children returns the current child list.
 func (c *Container) Children() []Component { return c.children }
 
+// ChildOffset reports a direct child's start row and height in the last
+// valid render. It does not render or allocate.
+func (c *Container) ChildOffset(child Component) (start, height int, ok bool) {
+	if !c.cacheValid {
+		return 0, 0, false
+	}
+	for i, ch := range c.children {
+		height = len(c.childLines[i])
+		if ch == child {
+			return start, height, true
+		}
+		start += height
+	}
+	return 0, 0, false
+}
+
 // sameLines reports whether a and b share a backing array and length, which is
 // how a component says "my render is unchanged": the cached slice comes back
 // by identity, so the comparison stays O(1) however long the lines are.
@@ -181,6 +197,21 @@ type MainScreen struct {
 	terminal Terminal
 	focused  Component
 
+	screenRenderState
+	inlineState        *screenRenderState // non-nil while the alternate screen is active
+	panelResize        uint64
+	panelStale         bool
+	resumingInline     bool
+	panelMouse         bool
+	clearOnShrink      bool
+	showHardwareCursor bool
+	stopped            bool
+
+	lastRender time.Time
+	renderCh   chan struct{}
+}
+
+type screenRenderState struct {
 	previousLines       []string
 	previousRaw         []string
 	frameBufs           [2][]string
@@ -192,13 +223,7 @@ type MainScreen struct {
 	hardwareCursorRow   int
 	maxLinesRendered    int
 	previousViewportTop int
-
-	clearOnShrink      bool
-	showHardwareCursor bool
-	stopped            bool
-
-	lastRender time.Time
-	renderCh   chan struct{}
+	cursorVisible       bool
 }
 
 // NewMainScreen creates a renderer over t.
@@ -235,6 +260,9 @@ func (m *MainScreen) Focused() Component {
 // HandleInput dispatches raw input to the focused component and re-renders
 // immediately (keyboard latency must not wait for the throttle).
 func (m *MainScreen) HandleInput(data []byte) {
+	if isMouseReport(data) {
+		return
+	}
 	m.mu.Lock()
 	focused := m.focused
 	m.mu.Unlock()
@@ -279,15 +307,21 @@ func (m *MainScreen) SetShowHardwareCursor(v bool) {
 	m.mu.Unlock()
 }
 
-// Stop marks the screen stopped; subsequent renders are no-ops. The caller
-// moves the terminal cursor below the content first via FinishInline.
-func (m *MainScreen) Stop() { m.mu.Lock(); m.stopped = true; m.mu.Unlock() }
+// Stop restores the main display if needed and prevents subsequent renders.
+// The caller moves the cursor below inline content first via FinishInline.
+func (m *MainScreen) Stop() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.leavePanel()
+	m.stopped = true
+}
 
 // FinishInline moves the hardware cursor to the last rendered row and emits a
 // newline so the shell prompt continues below the TUI content.
 func (m *MainScreen) FinishInline() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.leavePanel()
 	if len(m.previousLines) == 0 {
 		return
 	}
@@ -303,7 +337,11 @@ func (m *MainScreen) FinishInline() {
 }
 
 // Invalidate clears cached renders across the tree (theme changes).
-func (m *MainScreen) Invalidate() { m.Root.Invalidate() }
+func (m *MainScreen) Invalidate() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Root.Invalidate()
+}
 
 type cursorPos struct{ row, col int }
 
@@ -315,10 +353,16 @@ func (m *MainScreen) RenderNow() {
 		return
 	}
 	m.lastRender = time.Now()
+	if m.inlineState != nil {
+		m.renderPanel()
+		return
+	}
 	m.doRender()
 }
 
 func (m *MainScreen) doRender() {
+	resumingInline := m.resumingInline
+	m.resumingInline = false
 	width := m.terminal.Columns()
 	height := m.terminal.Rows()
 	widthChanged := m.previousWidth != 0 && m.previousWidth != width
@@ -345,11 +389,19 @@ func (m *MainScreen) doRender() {
 
 	fullRender := func(clear bool) {
 		var b strings.Builder
+		visibleLines := newLines
 		b.WriteString("\x1b[?2026h")
 		if clear {
-			b.WriteString("\x1b[2J\x1b[H\x1b[3J")
+			b.WriteString("\x1b[2J\x1b[H")
+			if resumingInline {
+				// The restored primary buffer already owns its scrollback.
+				// Repaint the viewport without scrolling those rows in again.
+				visibleLines = newLines[max(0, len(newLines)-height):]
+			} else {
+				b.WriteString("\x1b[3J")
+			}
 		}
-		for i, line := range newLines {
+		for i, line := range visibleLines {
 			if i > 0 {
 				b.WriteString("\r\n")
 			}
@@ -574,6 +626,7 @@ func (m *MainScreen) doRender() {
 
 func (m *MainScreen) positionHardwareCursor(pos *cursorPos, totalLines int) {
 	if pos == nil || totalLines <= 0 {
+		m.cursorVisible = false
 		m.terminal.HideCursor()
 		return
 	}
@@ -589,6 +642,7 @@ func (m *MainScreen) positionHardwareCursor(pos *cursorPos, totalLines int) {
 	fmt.Fprintf(&b, "\x1b[%dG", targetCol+1)
 	m.terminal.Write(b.String())
 	m.hardwareCursorRow = targetRow
+	m.cursorVisible = m.showHardwareCursor
 	if m.showHardwareCursor {
 		m.terminal.ShowCursor()
 	} else {

@@ -2,6 +2,7 @@ package statistics
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -14,6 +15,19 @@ func TestStatisticsFeatures(t *testing.T) {
 	var events []Event
 	var report Report
 	setup := func(sc *godog.ScenarioContext) {
+		sc.Step(`^a Claude Haiku 5\.5 call with (\d+) input tokens including (\d+) cache reads and (\d+) output tokens$`, func(input, cached, output int64) error {
+			s = New(t.TempDir())
+			return s.Append(Event{ID: "long", Kind: "call", At: time.Now(), Model: "claude-haiku-5-5", Input: Int(input), Cached: Int(cached), Output: Int(output)})
+		})
+		sc.Step(`^the estimated cost is ([0-9.]+) USD$`, func(want float64) error {
+			if report.Totals.CostUSD == nil {
+				return fmt.Errorf("missing cost estimate")
+			}
+			if got := *report.Totals.CostUSD; math.Abs(got-want) > 1e-9 {
+				return fmt.Errorf("estimated %g USD, want %g", got, want)
+			}
+			return nil
+		})
 		sc.Step(`^a statistics store with calls on two days$`, func() error {
 			s = New(t.TempDir())
 			old = Event{ID: "old", Dataset: "one", Session: "chat", Kind: "call", At: time.Now().Add(-48 * time.Hour), Input: Int(100), Output: Int(20), Cached: Int(50)}

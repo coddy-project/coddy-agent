@@ -30,6 +30,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -165,10 +166,11 @@ type cachedFoldSpec struct {
 	// EarlierSummaries says the window opens with the summary rows of earlier
 	// compactions, which the new summary continues rather than retells.
 	EarlierSummaries bool
-	// Merge marks the call that retells the earliest rows of the chain as one.
+	// Merge retells only the last MergeCount rows before Cut.
 	// What it reads is a run of summaries and nothing else, and Instructions
 	// already says what to make of them.
-	Merge bool
+	Merge      bool
+	MergeCount int
 	// Reasoning is the level this compaction was asked to run at, empty for
 	// the model's own. A level the operator named is a level the summary has
 	// to be written at, and it is also something a provider keys its cache on,
@@ -186,7 +188,7 @@ func cachedCompactionInstruction(spec cachedFoldSpec) string {
 	b.WriteString(cachedCompactionMarker)
 	switch {
 	case spec.Merge:
-		b.WriteString(" The messages above are the summaries of earlier compactions of this session, oldest first, and nothing else.\n")
+		fmt.Fprintf(&b, " Replace only the last %d summaries above. Earlier messages stay unchanged as context. The replaced rows disappear; copy their facts here.\n", spec.MergeCount)
 	default:
 		b.WriteString(" The session is running out of context window, and your summary replaces the conversation above so the work can continue in a smaller one.\n\n")
 		if spec.EarlierSummaries {
@@ -320,6 +322,9 @@ func (a *Agent) cachedFold(ctx context.Context, chain []compactionCandidate, spe
 	if len(chain) == 0 || ctx.Err() != nil {
 		return "", "", false
 	}
+	if feedback := a.chainMergeFeedback(false); feedback != nil && feedback.awaitingMain.Load() {
+		return "", "", false
+	}
 	send, held := a.turnSend()
 	// Only the session's own model reads the conversation out of a cache it
 	// wrote: a summarizer named by /compact or by compaction.model has none of
@@ -381,24 +386,65 @@ func (a *Agent) cachedFold(ctx context.Context, chain []compactionCandidate, spe
 	// Resolve the provider before checking whether it may receive extra output.
 	a.appendCommandSupplement(req, send, spec)
 	resp, err := provider.Complete(ctx, req, send.Tools)
-	if chain[0].merge.record(ctx, resp) != nil {
+	if llm.IsResponsesAuxiliaryPreflightError(err) && ctx.Err() == nil && compatible() {
+		if retry := a.foldBeforeLastStep(send, spec); retry != nil && !reflect.DeepEqual(retry, req) {
+			resp, err = provider.Complete(ctx, retry, send.Tools)
+		}
+	}
+	run := chain[0].merge
+	if run.record(ctx, resp, err) != nil {
 		return "", "", false
 	}
 	if err != nil {
-		if errors.Is(err, llm.ErrResponsesAuxiliaryIncompatible) {
+		if llm.IsResponsesAuxiliaryPreflightError(err) {
+			return "", "", false
+		}
+		// Do not replay an expensive optional merge as a cold request.
+		if run != nil {
+			run.err = err
 			return "", "", false
 		}
 		a.log.Warn("the summary over the turn's own context failed; folding the transcript instead",
 			"session", a.state.GetID(), "model", send.Model, "error", err)
 		return "", "", false
 	}
+	if resp == nil {
+		if run != nil {
+			run.err = errors.New("the cached merge returned no response")
+		}
+		return "", "", false
+	}
 	out := strings.TrimSpace(resp.Content)
 	if out == "" || len(resp.ToolCalls) > 0 {
+		if run != nil {
+			run.err = errors.New("the cached merge returned no usable summary")
+			return "", "", false
+		}
 		a.log.Info("the summarizer answered the conversation with no summary; folding the transcript instead",
 			"session", a.state.GetID(), "model", send.Model, "toolCalls", len(resp.ToolCalls), "empty", out == "")
 		return "", "", false
 	}
 	return out, send.Model, true
+}
+
+// A tool result persisted after the last accepted request can change which
+// older results are evicted. Project without that step only if it lies outside
+// the fold. The adapter still checks the exact prefix, policy and input limit.
+func (a *Agent) foldBeforeLastStep(send session.TurnSend, spec cachedFoldSpec) []llm.Message {
+	if spec.Merge || !send.ResponsesProjection.CanReuse() {
+		return nil
+	}
+	step := lastToolCallMessageIndex(spec.Window)
+	if step < spec.Cut {
+		return nil
+	}
+	before := spec
+	before.Window = spec.Window[:step]
+	req := a.cachedCompactionRequest(send, before)
+	if req != nil {
+		a.appendCommandSupplement(req, send, spec)
+	}
+	return req
 }
 
 // cachedFoldFits reports whether the request still fits the window with room

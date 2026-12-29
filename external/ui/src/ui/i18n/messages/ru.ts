@@ -224,6 +224,15 @@ export const messagesRu: Record<string, string> = {
     "Установите ZIP с интерфейсом на JavaScript, backend-модулем WASM или обеими частями. Пакеты хранятся на этом сервере. После установки расширение выключено.",
   "extensions.risk":
     "Включайте только расширения, которым доверяете. JavaScript-интерфейс работает без изоляции и получает доступ к чатам, учётным данным и API сервера. WASM-модуль работает на сервере Coddy и использует только возможности, объявленные в пакете.",
+  "extensions.viewReset": "Сбросить",
+  "extensions.viewSave": "Сохранить видео",
+  "extensions.viewDiscard": "Удалить запись",
+  "extensions.viewStop": "Остановить запись",
+  "extensions.viewInstall": "Установите {name} в расширениях",
+  "extensions.viewRetry": "Повторить",
+  "extensions.viewUnsent":
+    "Панель изменилась или ответ не подтверждён. Скопируйте текст перед закрытием.",
+  "extensions.viewDismiss": "Скрыть",
   "extensions.install": "Установить ZIP",
   "extensions.refresh": "Обновить список",
   "extensions.unsupportedApi":
@@ -3489,6 +3498,13 @@ export const messagesRu: Record<string, string> = {
   "messages.toolDetailsAriaLabel": "Детали вызова инструмента",
   "messages.toolResultAriaLabel": "Результат инструмента",
   "messages.toolFailedMarker": "(ошибка)",
+  "messages.toolCutoff.limit":
+    "Инструмент не запущен: модель достигла лимита max_tokens ({maxTokens}), не завершив аргументы вызова. Рассуждение тоже расходует бюджет вывода.",
+  "messages.toolCutoff.unknownLimit":
+    "Инструмент не запущен: модель не завершила аргументы вызова до достижения лимита вывода.",
+  "messages.toolCutoff.unchanged": "Этот вызов ничего не изменил.",
+  "messages.toolCutoff.guidance":
+    "Увеличьте models[].max_tokens в настройках или снизьте уровень рассуждений, затем повторите попытку. Для большого файла попросите модель записать его частями.",
   "messages.webSearchEngineBlocked": "заблокирован",
   "messages.webSearchEngineError": "ошибка",
   "messages.toolLoading": "Загрузка…",

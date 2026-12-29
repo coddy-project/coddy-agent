@@ -211,6 +211,15 @@ export const messagesEn: Record<string, string> = {
     "Install a ZIP containing JavaScript UI, a WASM backend, or both. Packages are stored on this server. Installation leaves them disabled.",
   "extensions.risk":
     "Enable extensions only when you trust them. JavaScript UI runs without sandboxing and can access chats, credentials and server APIs. A WASM backend runs on the Coddy server with the capabilities declared by the package.",
+  "extensions.viewReset": "Reset",
+  "extensions.viewSave": "Save video",
+  "extensions.viewDiscard": "Discard",
+  "extensions.viewStop": "Stop recording",
+  "extensions.viewInstall": "Install {name} in Extensions",
+  "extensions.viewRetry": "Retry",
+  "extensions.viewUnsent":
+    "Panel changed or reply unconfirmed. Copy your text before dismissing.",
+  "extensions.viewDismiss": "Dismiss",
   "extensions.install": "Install ZIP",
   "extensions.refresh": "Refresh",
   "extensions.unsupportedApi":
@@ -3369,6 +3378,13 @@ export const messagesEn: Record<string, string> = {
   "messages.toolDetailsAriaLabel": "Tool call details",
   "messages.toolResultAriaLabel": "Tool result",
   "messages.toolFailedMarker": "(failed)",
+  "messages.toolCutoff.limit":
+    "Tool not run: the model hit its max_tokens output limit ({maxTokens}) before it finished the tool arguments. Reasoning also uses this output budget.",
+  "messages.toolCutoff.unknownLimit":
+    "Tool not run: the model did not finish the tool arguments before its output limit.",
+  "messages.toolCutoff.unchanged": "No changes were made by this call.",
+  "messages.toolCutoff.guidance":
+    "Raise models[].max_tokens in Settings or lower the reasoning level, then retry. For a large file, ask the model to split the write into parts.",
   "messages.webSearchEngineBlocked": "blocked",
   "messages.webSearchEngineError": "error",
   "messages.toolLoading": "Loading…",

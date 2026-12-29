@@ -148,6 +148,8 @@ type Agent struct {
 	callRestoredCommandID string
 	// evictionTransport is the accepted transport of the live turn.
 	evictionTransport *llmTransport
+	// Non-session test and embedding states keep merge feedback on their agent.
+	localChainMergeFeedback chainMergeFeedback
 	// offer is what the tools of the request being worked on were offered
 	// for (toolsets.go): the model of the turn's transport and its row's
 	// lists, made again only when the loop builds a transport for another
@@ -650,8 +652,7 @@ func (a *Agent) turnCap() int {
 }
 
 // noteStopReason records, for the session manager, why a turn that ended
-// without error stopped before its answer (issue #255): the step limit, named
-// by the key that set it, or the model's output limit.
+// without error hit its step limit (issue #255), naming the key that set it.
 func (a *Agent) noteStopReason(stop string, err error, maxTurns int) {
 	if err != nil {
 		return
@@ -676,19 +677,21 @@ func (a *Agent) noteStopReason(stop string, err error, maxTurns int) {
 		a.state.SetTurnStopNotice(fmt.Sprintf(
 			"Stopped after %d steps, the step limit set by agent.max_turns. The task may be unfinished: send a message to let the agent continue, or raise the limit.",
 			maxTurns))
-	case string(acp.StopReasonMaxTokens):
-		a.state.SetTurnStopNotice(a.outputLimitNotice())
 	}
 }
 
 // outputLimitNotice words the stop notice of a turn the model's output limit
 // ended. A subagent's transcript takes no message, so its notice points at the
 // limit or a new run instead of "send a message".
-func (a *Agent) outputLimitNotice() string {
-	if a.subagent != nil {
-		return "The subagent's answer was cut off at the model's output limit (max_tokens). Its report may be incomplete: raise the model's max_tokens or run it again."
+func (a *Agent) outputLimitNotice(maxTokens int) string {
+	limit := "max_tokens"
+	if maxTokens > 0 {
+		limit += fmt.Sprintf(": %d", maxTokens)
 	}
-	return "The answer was cut off at the model's output limit (max_tokens). Send a message to let the agent continue, or raise the model's max_tokens."
+	if a.subagent != nil {
+		return "The subagent's answer was cut off at the model's output limit (" + limit + "). Its report may be incomplete: raise the model's max_tokens or run it again."
+	}
+	return "The answer was cut off at the model's output limit (" + limit + "). Send a message to let the agent continue, or raise the model's max_tokens."
 }
 
 // maxProviderRecoveries bounds how many consecutive calls of one turn a
@@ -1097,6 +1100,7 @@ func (a *Agent) runReActLoop(
 		if ctx.Err() != nil || a.state.IsUserCancelledTurn() {
 			return string(acp.StopReasonCancelled), nil
 		}
+		a.state.SetTurnStopNotice(a.outputLimitNotice(lastTransport.in.MaxTokens))
 		return string(acp.StopReasonMaxTokens), nil
 	}
 	// Tracks whether any visible answer text was streamed to the user during this
@@ -2208,6 +2212,9 @@ func (a *Agent) runReActLoop(
 		}
 
 		lastTransport, lastAuxiliary = attemptTransport, auxiliary
+		if response != nil {
+			a.noteAcceptedChainPrefix(sendMessages)
+		}
 		appendOnlyRuntimeTurn = llm.SupportsAppendOnlyResponses(attemptTransport.provider)
 		lastProjection = llm.ResponsesProjection{}
 		if response != nil && response.ResponsesProjection.Valid() {
@@ -2346,7 +2353,10 @@ func (a *Agent) runReActLoop(
 		var cutCall *llm.ToolCall
 		if tc, ok := cutOffToolCall(response); ok {
 			cutCall = &tc
-			a.dropCutOffToolCall(tc)
+			if tc.ID != "" {
+				discardedIDs[tc.ID] = true // The row exists even in sessions without a bundle.
+			}
+			a.dropCutOffToolCall(tc, attemptTransport.in.MaxTokens)
 		}
 
 		if len(generatedParts) > 0 {
@@ -2374,7 +2384,11 @@ func (a *Agent) runReActLoop(
 			CreatedAt:           time.Now().UTC().Format(time.RFC3339),
 			AgentTools:          agentTools.stored(),
 		}
+		if cutCall != nil && cutCall.ID != "" {
+			assistantMsg.CutOffTool = &llm.CutOffToolRef{ID: cutCall.ID, Name: cutCall.Name}
+		}
 		assistantMsg = a.addAssistantMessage(assistantMsg, callMessageID)
+		assistantMsg.CutOffTool = nil // The working history is what the provider reads.
 		if cacheCall != nil && response.ResponsesReplay != nil {
 			st := sessionStatePtr(a.state)
 			status := "not_retained"
@@ -3933,6 +3947,7 @@ func llmHistoryMessages(history []llm.Message) []llm.Message {
 	afterTruncated := false
 	for _, m := range history {
 		if isLLMHistoryMessage(m) {
+			m.CutOffTool = nil
 			if m.Role == llm.RoleAssistant {
 				m.Content = session.StripAssistantContent(m.Content, afterTruncated, m.Truncated)
 				// A step that came back empty stays in the transcript, where the

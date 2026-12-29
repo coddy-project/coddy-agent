@@ -39,6 +39,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			// own a turn and queue (or already have admitted another client).
 			if u.sessionID == a.sessionID {
 				if a.serviceBacked() {
+					a.remoteViewEvent("turn.ended", map[string]any{"error": u.err != nil, "stop_reason": u.stop})
 					a.refreshRemoteControls()
 				} else {
 					if a.mgr == nil {
@@ -264,6 +265,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 		if _, exists := a.toolBoxes[u.ToolCallID]; exists {
 			break
 		}
+		a.remoteViewEvent("tool.started", map[string]any{"name": u.Title, "call_id": u.ToolCallID})
 		tb := newToolBox(a.theme, u.ToolCallID, u.Title, u.Kind, a.loadToolResult)
 		a.toolBoxes[u.ToolCallID] = tb
 		a.lastToolID = u.ToolCallID
@@ -283,6 +285,9 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 			a.chat.AddChild(tb)
 		}
 		a.applyToolStatus(tb, u)
+		if u.Status == "completed" || u.Status == "failed" || u.Status == "cancelled" {
+			a.remoteViewEvent("tool.finished", map[string]any{"name": tb.name, "call_id": u.ToolCallID, "status": u.Status})
+		}
 		if toolTouchesTasks(tb.name) && (u.Status == "completed" || u.Status == "failed") {
 			a.refreshTasks()
 		}
@@ -301,6 +306,7 @@ func (a *App) applyLoopMessage(msg updateMsg) {
 	case acp.TurnProgressUpdate:
 		a.applyTurnProgress(u)
 	case acp.UsageUpdate:
+		a.remoteViewEvent("usage.changed", map[string]any{"used": u.Used, "size": u.Size})
 		percent := 0.0
 		if u.Size > 0 {
 			percent = float64(u.Used) / float64(u.Size) * 100

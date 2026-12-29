@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
@@ -741,6 +742,14 @@ func (s *Server) coddyToolCallsList(w http.ResponseWriter, r *http.Request) {
 						ArgsPreview: previewText(tc.InputJSON, 200),
 					},
 				})
+			}
+		}
+		if t := m.CutOffTool; t != nil && m.Role == llm.RoleAssistant && t.ID != "" {
+			if _, ok := idx[t.ID]; !ok {
+				idx[t.ID] = len(ordered)
+				ordered = append(ordered, ent{row: coddyToolCallRow{
+					ToolCallID: t.ID, Name: t.Name, Kind: toolKind(t.Name), Status: "failed",
+				}})
 			}
 		}
 		// The tools the agent behind an acp model ran: their files are the
@@ -1610,6 +1619,15 @@ func llmMsgsToCoddyOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm
 		if m.CompactionBlock {
 			item["compaction_block"] = true
 		}
+		if m.CompactionKeepFirst {
+			item["compaction_keep_first"] = true
+		}
+		if m.CompactionParents != 0 {
+			item["compaction_parents"] = m.CompactionParents
+		}
+		if m.CompactionDepth != 0 {
+			item["compaction_depth"] = m.CompactionDepth
+		}
 		if m.Role == llm.RoleAssistant && m.Truncated {
 			// The text stops partway and the assistant row after it goes on from
 			// its last character: a client draws the two as one text, as the
@@ -1625,10 +1643,17 @@ func llmMsgsToCoddyOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm
 			// goal turn with it.
 			item["goal_turn"] = m.GoalTurn
 		}
-		if m.Role == llm.RoleAssistant && len(m.AgentTools) > 0 {
-			// The tools the agent behind an acp model ran while it wrote
-			// this answer: rows of their own, never Coddy's tool calls.
-			item["agent_tools"] = m.AgentTools
+		if m.Role == llm.RoleAssistant {
+			rows := m.AgentTools
+			if t := m.CutOffTool; t != nil && t.ID != "" {
+				// Use the SPA's display-only tool rows, not executable tool_calls.
+				rows = append(append([]llm.AgentToolCall(nil), rows...), llm.AgentToolCall{
+					ID: t.ID, Title: t.Name, Status: "failed", TextOffset: utf8.RuneCountInString(m.Content),
+				})
+			}
+			if len(rows) > 0 {
+				item["agent_tools"] = rows
+			}
 		}
 		// A prompt's attachments, and the pictures a tool call returned (read
 		// on an image file, an MCP tool's image blocks), which stay on that

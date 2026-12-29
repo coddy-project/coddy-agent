@@ -184,6 +184,9 @@ test("a desktop draft replaces and clears its workspace handoff", () => {
       { channel: "coddy.desktop", type: "workspace", path: "" },
       window.location.origin,
     );
+    history.replaceState(null, "", "/?lang=en#/s/sess_active");
+    publishWorkspaceToDesktop("/srv/late");
+    expect(window.location.search).toBe("?lang=en");
   } finally {
     Reflect.deleteProperty(window, "frameElement");
     frames.remove();

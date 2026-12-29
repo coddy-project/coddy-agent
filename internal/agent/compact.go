@@ -102,8 +102,8 @@ type CompactionResult struct {
 	// KeptSteps is how many steps of the turn stayed verbatim after an in-turn
 	// cut.
 	KeptSteps int
-	// MergedSummaries is how many of the earliest summary rows were retold as
-	// one because the chain outgrew its share of the window (compact_merge.go).
+	// MergedSummaries counts adjacent rows replaced by one summary between
+	// the first and newest active blocks (compact_merge.go).
 	MergedSummaries int
 	// MergeError is why a merge that was due did not happen. The compaction
 	// itself is done: its block is in the transcript.
@@ -121,6 +121,17 @@ Write a dense summary of the transcript you are given. Preserve, in this order:
 5. Unresolved questions and concrete next steps.
 
 Output plain markdown, no preamble and no closing remarks. Do not invent facts that are not in the transcript.`
+
+// Keep absolute positions for writes without copying rows covered by summaries.
+// The tool guard also looks for calls outside the visible window.
+func (a *Agent) compactionSnapshot(fromTool bool) ([]llm.Message, []int, int) {
+	if st := sessionStatePtr(a.state); st != nil && !fromTool {
+		return st.CompactionSnapshot()
+	}
+	msgs := a.state.GetMessages()
+	blocks, _ := session.LLMWindow(msgs)
+	return msgs, blocks, 0
+}
 
 // CompactSession summarizes history older than the keep-recent boundary and
 // inserts the summary row at that boundary.
@@ -160,7 +171,7 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 	// compaction with nothing to fold must not tell a PreCompact hook one is
 	// about to start (an over-threshold step with nothing earlier to fold used
 	// to run them every time, only to find that out afterwards).
-	msgs := a.state.GetMessages()
+	msgs, _, archiveOffset := a.compactionSnapshot(opts.FromTool)
 	// The window is the chain of summary rows earlier compactions inserted, then
 	// the verbatim tail after the last of them. Only the tail is folded: the
 	// summaries stay as they were written and the new one goes after them
@@ -336,13 +347,13 @@ func (a *Agent) CompactSession(ctx context.Context, opts CompactOptions) (*Compa
 		summaryRow = session.NewInTurnCompactionSummaryMessage(prefix, summary, modelID)
 		summaryRow.CompactionBlock = true
 	}
-	a.state.InsertCompactionSummary(splitIdx, summaryRow)
+	a.state.InsertCompactionSummary(splitIdx+archiveOffset, summaryRow)
 	// The chain grows by a row per compaction; one that outgrew its share of the
-	// window has its earliest rows retold as one. A merge that fails leaves the
+	// window keeps its first row and merges the next ones. Failure leaves the
 	// chain as it was and the compaction done.
 	merged, mergeErr := a.mergeChain(ctx, chain, mergeInstructions, reasoning, row)
 	if mergeErr != nil {
-		a.log.Warn("compaction could not merge the earliest summaries; the chain stays as it is", "error", mergeErr)
+		a.log.Warn("compaction could not merge summaries after the first; the chain stays as it is", "error", mergeErr)
 	}
 	// The history the provider had cached changes from the new block on, which
 	// makes this the moment to read the standing rules again: an AGENTS.md or
@@ -392,10 +403,10 @@ func compactionOutcomeText(res *CompactionResult) string {
 		text += fmt.Sprintf(" The history did not fit one summarization request, so it was folded in %d passes.", res.Steps)
 	}
 	if res.MergedSummaries > 0 {
-		text += fmt.Sprintf(" The %d earliest summaries were merged into one.", res.MergedSummaries)
+		text += fmt.Sprintf(" %d adjacent summaries were merged into one.", res.MergedSummaries)
 	}
 	if res.MergeError != "" {
-		text += " The earliest summaries could not be merged and stay as they are: " + res.MergeError
+		text += " The selected summaries remain separate because the merge failed: " + res.MergeError
 	}
 	return text
 }

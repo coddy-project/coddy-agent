@@ -11,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
@@ -49,6 +51,8 @@ type turnDone struct {
 // App is the interactive console application: one UI goroutine over a
 // session manager, rendering ACP updates into a component tree.
 type App struct {
+	panels      consolePanels
+	panelCancel context.CancelFunc
 	// cfgAt is the live process configuration. config_commit and
 	// config_rollback swap it from a turn worker (see replaceConfig) while
 	// the UI goroutine and other workers keep reading it, hence the atomic.
@@ -214,8 +218,7 @@ type App struct {
 	updatesCh chan updateMsg
 	permCh    chan permRequest
 	questCh   chan questRequest
-	inputCh   chan []byte
-	pasteCh   chan []byte
+	inputCh   chan terminalEvent
 	resizeCh  chan struct{}
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -276,8 +279,7 @@ func newApp(cfg *config.Config, mgr backend, log *slog.Logger, term appTerminal,
 		updatesCh:              make(chan updateMsg, 1024),
 		permCh:                 make(chan permRequest),
 		questCh:                make(chan questRequest),
-		inputCh:                make(chan []byte, 64),
-		pasteCh:                make(chan []byte, 8),
+		inputCh:                make(chan terminalEvent, 64),
 		resizeCh:               make(chan struct{}, 1),
 		closed:                 make(chan struct{}),
 		doneCh:                 make(chan struct{}),
@@ -353,14 +355,7 @@ func (a *App) buildTree() {
 	a.editorWrap.AddChild(a.editor)
 	a.foot = newFooter(a.theme, a.config().Paths.CWD)
 
-	root := a.screen.Root
-	root.AddChild(a.header)
-	root.AddChild(a.chat)
-	root.AddChild(a.status)
-	root.AddChild(a.plan)
-	root.AddChild(a.queue)
-	root.AddChild(a.editorWrap)
-	root.AddChild(a.foot)
+	a.buildPanelDesktop()
 	a.screen.SetFocus(a.editor)
 
 	a.editor.SetAutocomplete(a.newCompletion(), selectListTheme(a.theme), tui.SelectListLayout{MinPrimaryColumnWidth: 12, MaxPrimaryColumnWidth: 40}, a.screen.RequestRender)
@@ -487,6 +482,7 @@ func (a *App) ApplyStartupOptions(ctx context.Context, model, mode, permMode str
 func (a *App) adoptSession(id string, modes *acp.ModeState, opts []acp.ConfigOption) {
 	switched := id != a.sessionID
 	if switched {
+		a.panels.reset()
 		a.remoteTurnActive, a.remoteActivityRevision = false, 0
 		a.queue.Reset()
 		a.resetGoal()
@@ -578,6 +574,9 @@ func (a *App) populateHeader() {
 		cwd = st.GetCWD()
 		group = st.WorkspaceGroup()
 	}
+	if cwd != a.headerCWD {
+		a.panels.reset()
+	}
 	a.headerCWD = cwd
 	contextFiles, unreadFiles := standingContextFiles(cfg, cwd, group)
 	if st != nil {
@@ -655,6 +654,12 @@ func (a *App) Run(ctx context.Context) error {
 	render.now()
 	// Release requests begin only once the operator can see and use the console.
 	a.startUpdateChecks()
+	a.startPanels(ctx)
+	if a.panelCancel != nil {
+		defer a.panelCancel()
+	}
+	poll := time.NewTicker(time.Second)
+	defer poll.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -663,21 +668,25 @@ func (a *App) Run(ctx context.Context) error {
 			// requestQuit closed the app: leave without waiting for the next
 			// event (double ctrl+c used to hang here until another key).
 			return a.quitErr
-		case data, ok := <-a.inputCh:
+		case <-poll.C:
+			a.pollPanels(nil, false)
+		case event, ok := <-a.inputCh:
 			if !ok {
 				return nil
 			}
-			if a.handleGlobalKey(data) {
+			if event.paste {
+				a.handlePaste(event.data)
+				render.now()
+				continue
+			}
+			if a.handleGlobalKey(event.data) {
 				if a.quitRequested() {
 					return a.quitErr
 				}
 				render.now()
 				continue
 			}
-			a.dispatchInput(data)
-			render.now()
-		case body := <-a.pasteCh:
-			a.handlePaste(body)
+			a.dispatchInput(event.data)
 			render.now()
 		case msg := <-a.updatesCh:
 			a.applyLoopMessage(msg)
@@ -689,6 +698,7 @@ func (a *App) Run(ctx context.Context) error {
 			a.openQuestionModal(req)
 			render.now()
 		case <-a.resizeCh:
+			a.pollPanels(nil, false)
 			a.fitModal(a.modal)
 			render.now()
 		case <-a.screen.RenderSignal():
@@ -783,11 +793,17 @@ func (a *App) quitRequested() bool {
 	}
 }
 
+// Keep paste bodies ordered with the keys that submit or dismiss a panel.
+type terminalEvent struct {
+	data  []byte
+	paste bool
+}
+
 // OnTerminalInput feeds raw terminal sequences (called from the read loop via
 // the stdin buffer).
 func (a *App) OnTerminalInput(seq []byte) {
 	select {
-	case a.inputCh <- seq:
+	case a.inputCh <- terminalEvent{data: seq}:
 	case <-a.closed:
 	}
 }
@@ -795,7 +811,7 @@ func (a *App) OnTerminalInput(seq []byte) {
 // OnTerminalPaste feeds a bracketed paste body.
 func (a *App) OnTerminalPaste(body []byte) {
 	select {
-	case a.pasteCh <- body:
+	case a.inputCh <- terminalEvent{data: body, paste: true}:
 	case <-a.closed:
 	}
 }
@@ -810,6 +826,16 @@ func (a *App) OnTerminalResize() {
 
 // handleGlobalKey processes app-level bindings before the focused component.
 func (a *App) handleGlobalKey(data []byte) bool {
+	if a.layoutKey(data) {
+		return true
+	}
+	// ParseKey normalizes ASCII and leaves multibyte text to the editor.
+	// A focused drawing can bind one literal printable character.
+	if a.modal == nil && a.panels.focus {
+		if r, size := utf8.DecodeRune(data); size == len(data) && r != utf8.RuneError && unicode.IsPrint(r) {
+			return a.panelKey(string(r))
+		}
+	}
 	key, ok := tui.ParseKey(data)
 	if !ok {
 		return false
@@ -817,6 +843,12 @@ func (a *App) handleGlobalKey(data []byte) bool {
 	// Modal open: esc handled by the modal itself; global keys suspended.
 	if a.modal != nil {
 		return false
+	}
+	if a.panels.focus && utf8.RuneCountInString(key.Text) == 1 {
+		return a.panelKey(key.Text)
+	}
+	if a.panels.focus && a.panelKey(key.String()) {
+		return true
 	}
 	if a.pendingQueueText != "" {
 		switch key.String() {
@@ -1072,6 +1104,7 @@ func (a *App) startTurnWorker(params acp.SessionPromptParams, opts *session.Prom
 	a.armTasksPoll()
 	sessionID := params.SessionID
 	a.turnSessionID = sessionID
+	a.remoteViewEvent("turn.started", nil)
 	woken := opts != nil && opts.BackgroundWake != nil
 	a.workers.Add(1)
 	go func() {
@@ -1467,8 +1500,12 @@ func (a *App) pickSessionBlocking(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case data := <-a.inputCh:
-			a.dispatchInput(data)
+		case event := <-a.inputCh:
+			if event.paste {
+				a.handlePaste(event.data)
+			} else {
+				a.dispatchInput(event.data)
+			}
 			a.screen.RenderNow()
 		case item := <-choice:
 			a.closeModal()
@@ -1492,6 +1529,7 @@ func (a *App) pickSessionBlocking(ctx context.Context) error {
 // the background because replay is synchronous).
 func (a *App) loadSession(ctx context.Context, id string) error {
 	a.resetTranscript()
+	a.panels.reset()
 	a.sessionID = id
 	type loadResult struct {
 		err  error
@@ -1642,6 +1680,7 @@ type sessionSwitched struct{ res *acp.SessionNewResult }
 func (a *App) slashCatalog() []tui.AutocompleteItem {
 	var items []tui.AutocompleteItem
 	items = append(items,
+		tui.AutocompleteItem{Value: "extensions", Label: "extensions", Description: "Manage extension panels"},
 		tui.AutocompleteItem{Value: "resume", Label: "resume", Description: "Resume another session"},
 		tui.AutocompleteItem{Value: "new", Label: "new", Description: "Start a new session"},
 		tui.AutocompleteItem{Value: "login", Label: "login", Description: "Pick a model provider and set it up; /login <name> goes straight to one"},
@@ -1679,6 +1718,16 @@ func (a *App) slashCatalog() []tui.AutocompleteItem {
 			seen[it.Value] = true
 		}
 	}
+	for _, f := range a.panels.frames {
+		if f.Command != "" {
+			name := f.Command
+			if seen[name] {
+				name = strings.Split(f.Key, "/")[0] + ":" + name
+			}
+			items = append(items, tui.AutocompleteItem{Value: name, Label: name, Description: f.Title})
+			seen[name] = true
+		}
+	}
 	return items
 }
 
@@ -1701,6 +1750,12 @@ type pasteTarget interface{ InsertPaste(string) }
 // open, the modal itself when it takes text, and nowhere otherwise.
 func (a *App) handlePaste(body []byte) {
 	if a.modal == nil {
+		if a.panels.focus {
+			if field := a.panelField(); field != nil {
+				field.InsertPaste(string(body))
+			}
+			return
+		}
 		a.editor.InsertPaste(string(body))
 		return
 	}

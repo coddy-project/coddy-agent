@@ -15,6 +15,8 @@ Keys are parsed into the `ctrl+x` / `shift+enter` / `alt+backspace` notation of 
 | escape | close the suggestion menu if open; otherwise stop a running `!!` command; otherwise stop a `/login` sign-in that waits for the browser; otherwise interrupt the running turn (`HandleSessionCancel`) |
 | ctrl+c | clear the editor; on an empty editor, twice within 2 s exits |
 | ctrl+d | exit when the editor is empty |
+| ctrl+g | restore the native console layout and turn off extension mouse reporting |
+| F6 | switch focus between the panel and prompt in `/extensions chat` mode |
 | ctrl+l | model selector |
 | F1 | the built-in documentation ([Built-in documentation](../features/built-in-docs.md#the-console-help)); `/docs` where the terminal keeps F1 for itself |
 | ctrl+p / ctrl+shift+p | cycle the configured models forward / backward |

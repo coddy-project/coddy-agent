@@ -78,5 +78,6 @@ func (a *Agent) useRouteResponsesEstimate(model string, projection llm.Responses
 }
 
 func (a *Agent) canonicalConversationEstimate() int {
-	return conversationTokens(a.prunedForLLM(session.MessagesForLLM(a.state.GetMessages())), a.modelReadsImages())
+	msgs, _, _ := a.compactionSnapshot(false)
+	return conversationTokens(a.prunedForLLM(session.MessagesForLLM(msgs)), a.modelReadsImages())
 }

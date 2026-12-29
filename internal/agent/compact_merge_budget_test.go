@@ -64,17 +64,16 @@ func TestPromptCacheMergeBudgetWithOversizedFirstRow(t *testing.T) {
 			ag.cfg.Models[0].MaxContextTokens = 258400
 			p.summary = strings.Repeat("n", 11102*3-len(session.NewCompactionBlockMessage("", "", true).Content))
 			preamble := len(session.NewCompactionSummaryMessage("", "").Content)
-			p.reply.Content = strings.Repeat("s", 66985*3-preamble)
+			p.reply.Content = strings.Repeat("s", 1000*3-preamble)
 			before := windowOf(st)
 			res, err := ag.CompactSession(t.Context(), CompactOptions{})
-			if err != nil || res.MergedSummaries != 5 || len(p.requests) != 2 || chainTokens(st) != 78087 {
+			if err != nil || res.MergedSummaries != 4 || len(p.requests) != 2 || chainTokens(st) != 76821 {
 				t.Fatalf("err=%v calls=%d size=%d", err, len(p.requests), chainTokens(st))
 			}
 			req := p.requests[1]
 			last := req[len(req)-1]
-			target := 42636 - 11102 - session.EstimateContextTokens(session.NewCompactionSummaryMessage("", "").Content)
-			if !strings.Contains(last.Content, fmt.Sprintf("%d estimated tokens", target)) {
-				t.Errorf("merge instruction lacks the %d-token body target", target)
+			if !strings.Contains(last.Content, "shortest useful") {
+				t.Error("merge instruction does not request the shortest useful summary")
 			}
 			if cached {
 				if len(req) != 7 || req[0].Content != pcTurnSystem || !last.Ephemeral {
@@ -105,7 +104,7 @@ func TestMergePreservesRowsOnInvalidResult(t *testing.T) {
 			{"cancel", "end_turn", "late answer", true},
 		} {
 			t.Run(fmt.Sprintf("%s/cached=%t", tc.name, cached), func(t *testing.T) {
-				ag, st, p := mergeBudgetSession(t, cached, 6000, 5000)
+				ag, st, p := mergeBudgetSession(t, cached, 6000, 5000, 6000)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				if tc.cancel {
@@ -121,7 +120,7 @@ func TestMergePreservesRowsOnInvalidResult(t *testing.T) {
 					t.Fatalf("merged=%d error=%q calls=%d", res.MergedSummaries, res.MergeError, len(p.requests))
 				}
 				after := windowOf(st)
-				if summaryRowsOf(st) != 3 || after[0].Content != before[0].Content || after[1].Content != before[1].Content || !strings.HasSuffix(after[2].Content, p.summary) {
+				if summaryRowsOf(st) != 4 || after[0].Content != before[0].Content || after[1].Content != before[1].Content || after[2].Content != before[2].Content || !strings.HasSuffix(after[3].Content, p.summary) {
 					t.Fatal("expected original rows plus the new block")
 				}
 			})
@@ -130,16 +129,16 @@ func TestMergePreservesRowsOnInvalidResult(t *testing.T) {
 }
 
 func TestMergeRejectsCutIntermediatePass(t *testing.T) {
-	ag, st, p := mergeBudgetSession(t, false, 11000, 10000)
+	ag, st, p := mergeBudgetSession(t, false, 11000, 10000, 10000)
 	p.reply = llm.Response{Content: "unfinished first pass", StopReason: "max_tokens"}
 	res, err := ag.CompactSession(t.Context(), CompactOptions{})
-	if err != nil || res.MergeError == "" || len(p.requests) != 2 || summaryRowsOf(st) != 3 {
+	if err != nil || res.MergeError == "" || len(p.requests) != 2 || summaryRowsOf(st) != 4 {
 		t.Fatalf("err=%v calls=%d rows=%d", err, len(p.requests), summaryRowsOf(st))
 	}
 }
 
 func TestMergeBudgetWithNoRoomForBody(t *testing.T) {
-	ag, st, p := mergeBudgetSession(t, false, 3000, 3000)
+	ag, st, p := mergeBudgetSession(t, false, 3000, 3000, 3000)
 	p.summary = strings.Repeat("n", 5000*3)
 	res, err := ag.CompactSession(t.Context(), CompactOptions{})
 	if err != nil || res.MergedSummaries != 2 || len(p.requests) != 2 || chainTokens(st) >= 9900 {
@@ -161,21 +160,20 @@ func TestPromptCacheMergeBriefFitsPreviousAllowance(t *testing.T) {
 	}
 }
 
-func TestMergeTargetExcludesCarriedPrompt(t *testing.T) {
+func TestMergeTargetChargesUntouchedPromptAnchor(t *testing.T) {
 	prompt := strings.Repeat("Запрос ", 200)
-	first := session.NewInTurnCompactionSummaryMessage(prompt, strings.Repeat("x", 18000), "m")
+	first := session.NewInTurnCompactionSummaryMessage(prompt, strings.Repeat("x", 3000), "m")
 	newest := chainBlock("latest", 500)
-	msgs := []llm.Message{userText(prompt), first, chainBlock("next", 4000), newest}
+	msgs := []llm.Message{userText(prompt), first, chainBlock("next", 5000), chainBlock("third", 5000), newest}
 	plan, ok := planChainMerge(msgs, 30000)
-	fixed := session.NewInTurnCompactionSummaryMessage(prompt, "", "m")
-	want := 4950 - session.EstimateContextTokens(newest.Content) - session.EstimateContextTokens(fixed.Content)
-	if !ok || plan.target != want || plan.prompt != prompt {
-		t.Fatalf("target=%d want %d, carried=%t", plan.target, want, plan.prompt == prompt)
+	want := max(0, 4950-session.EstimateContextTokens(first.Content)-session.EstimateContextTokens(newest.Content)-session.EstimateContextTokens(session.NewCompactionSummaryMessage("", "").Content))
+	if !ok || plan.target != want || plan.prompt != "" {
+		t.Fatalf("target=%d want %d, prompt=%q", plan.target, want, plan.prompt)
 	}
 }
 
 func TestCachedMergeProgressAndDiagnostics(t *testing.T) {
-	ag, st, p := mergeBudgetSession(t, true, 6000, 5000)
+	ag, st, p := mergeBudgetSession(t, true, 6000, 5000, 6000)
 	sender := &compactionUsageSender{}
 	ag.server = sender
 	var log strings.Builder
@@ -195,7 +193,7 @@ func TestCachedMergeProgressAndDiagnostics(t *testing.T) {
 		t.Fatalf("merge failed: %v", err)
 	}
 	tail := session.EstimateContextTokens(session.NewCompactionBlockMessage(p.summary, "", true).Content)
-	for _, field := range []string{`"rows":2`, `"calls":1`, `"elapsedMs":`, `"targetBodyTokens":`, fmt.Sprintf(`"beforeTokens":%d`, 11000+tail), fmt.Sprintf(`"afterTokens":%d`, chainTokens(st))} {
+	for _, field := range []string{`"rows":2`, `"calls":1`, `"elapsedMs":`, `"targetBodyTokens":`, fmt.Sprintf(`"beforeTokens":%d`, 17000+tail), fmt.Sprintf(`"afterTokens":%d`, chainTokens(st))} {
 		if !strings.Contains(log.String(), field) {
 			t.Errorf("missing diagnostic %s", field)
 		}

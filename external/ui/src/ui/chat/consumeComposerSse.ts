@@ -436,6 +436,8 @@ export async function consumeComposerSseReader(
           if (upd.todoPlan !== undefined) it.todoPlan = upd.todoPlan;
           if (upd.images !== undefined) it.images = upd.images;
           if (upd.artifacts !== undefined) it.artifacts = upd.artifacts;
+          if (upd.display !== undefined) it.display = upd.display;
+          if (upd.data !== undefined) it.data = upd.data;
           if (upd.agentTool) it.agentTool = true;
           if (upd.startedAtMs !== undefined) it.startedAtMs = upd.startedAtMs;
           if (upd.finishedAtMs !== undefined)
@@ -481,6 +483,8 @@ export async function consumeComposerSseReader(
         if (upd.todoPlan !== undefined) merged.todoPlan = upd.todoPlan;
         if (upd.images !== undefined) merged.images = upd.images;
         if (upd.artifacts !== undefined) merged.artifacts = upd.artifacts;
+        if (upd.display !== undefined) merged.display = upd.display;
+        if (upd.data !== undefined) merged.data = upd.data;
         if (upd.agentTool) merged.agentTool = true;
         arr[idx] = merged;
         next = arr;
