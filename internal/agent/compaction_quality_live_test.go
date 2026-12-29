@@ -4,10 +4,10 @@ package agent
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,7 +28,7 @@ func TestCompactionQualityLive(t *testing.T) {
 	if model == "" || path == "" {
 		t.Skip("set QUALITY_MODEL and QUALITY_CONFIG to allow real model calls")
 	}
-	rounds := qualityIntEnv(t, "QUALITY_ROUNDS", 50, 1, 100)
+	rounds := qualityIntEnv(t, "QUALITY_ROUNDS", 50, 1, len(qualityDeployments))
 	jobMinutes := qualityIntEnv(t, "QUALITY_JOB_MINUTES", 55, 1, 1440)
 	statePath := os.Getenv("QUALITY_STATE")
 	if statePath == "" {
@@ -314,7 +314,7 @@ func qualityLoadCheckpoint(t *testing.T, path string, meta qualityMetadata) qual
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return qualityCheckpoint{Version: 1, Settings: meta, SessionID: fmt.Sprintf("sess_quality_%016x", rand.Uint64())}
+		return qualityCheckpoint{Version: 1, Settings: meta, SessionID: session.NewSessionID()}
 	}
 	if err != nil {
 		t.Fatal("could not read quality checkpoint")
@@ -440,17 +440,15 @@ func (p *qualityProvider) Complete(ctx context.Context, req []llm.Message, tools
 }
 
 func qualityRound(round int) []qualityFact {
-	rng := rand.New(rand.NewPCG(361, uint64(round)))
-	var facts []qualityFact
-	for _, key := range []string{"port", "queue", "forbidden", "rollback", "owner"} {
-		v := fmt.Sprintf("%s-%05d", key, rng.IntN(90000)+10000)
-		old := ""
-		if key == "queue" {
-			old = fmt.Sprintf("queue-%05d", rng.IntN(10000))
-		}
-		facts = append(facts, qualityFact{fmt.Sprintf("d%d_%s", round, key), v, old, round})
+	d := qualityDeployments[round-1]
+	prefix := fmt.Sprintf("d%d_", round)
+	return []qualityFact{
+		{prefix + "port", "port-" + d.port, "", round},
+		{prefix + "queue", "queue-" + d.queue, "queue-" + d.oldQueue, round},
+		{prefix + "forbidden", "forbidden-" + d.forbidden, "", round},
+		{prefix + "rollback", "rollback-" + d.rollback, "", round},
+		{prefix + "owner", "owner-" + d.owner, "", round},
 	}
-	return facts
 }
 
 func (q *qualityRun) quiz(ctx context.Context, phase string, rows []llm.Message, facts []qualityFact) {
@@ -528,6 +526,12 @@ func TestCompactionQualityCheckpoint(t *testing.T) {
 	meta := qualityMetadata{Model: "fixture", Rounds: 50}
 	path := filepath.Join(t.TempDir(), "checkpoint.json")
 	c := qualityLoadCheckpoint(t, path, meta)
+	suffix, ok := strings.CutPrefix(c.SessionID, "sess_")
+	if _, err := hex.DecodeString(suffix); !ok || suffix == "" || err != nil {
+		t.Errorf("unexpected new session ID %q", c.SessionID)
+	}
+	// Checkpoints written before the switch to session.NewSessionID still resume.
+	c.SessionID = "sess_quality_0123456789abcdef"
 	feedback := &chainMergeFeedback{limit: 9, successes: 2, cooldown: 3, pairFailures: 1}
 	feedback.awaitingMain.Store(true)
 	c.Round, c.Folds, c.Merges, c.MergeCalls, c.MergedRows = 1, 1, 1, 2, 4
