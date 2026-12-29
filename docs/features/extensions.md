@@ -10,7 +10,7 @@ Start with [Your first JavaScript extension](../tutorials/first-extension.md) fo
 
 A package can provide a single view for the interactive console and Web UI. Use `views.surfaces` to allow `["web","cli"]` or one of them. A panel or recommendation can narrow that set and use `default_surfaces` to start on just one client. Operators can override the default per contribution in Settings or with `/extensions filetree/main web off`. Use `reset` to restore the manifest default. Coddy saves visibility preferences for the installed extension, not for individual chats.
 
-In the web UI, `left` and `right` go to the corresponding workspace docks; `chat.after` and `afterTurn` go after the chat; `belowPrompt` and `footer` go to the workspace footer. `abovePrompt`, `spinner` and `overlay` currently render inline before the composer. In the console, `left` and `right` use a side dock at 100 columns or wider and render above the prompt on narrower terminals; `footer` and `belowPrompt` render below it, and other placements render above it. The narrow console ignores the `overlay` fallback.
+In the web UI, `left` and `right` go to the corresponding workspace docks; `chat.after` and `afterTurn` go after the chat; `belowPrompt` and `footer` go to the workspace footer. `abovePrompt`, `spinner` and `overlay` currently render inline before the composer. In the console, `left` and `right` use a side dock at 100 columns or wider and render above the prompt on narrower terminals; `footer` and `belowPrompt` render below it, and other placements render above it unless the panel declares `overlay` with a command. The narrow console ignores the `overlay` fallback.
 
 ![FileTree panel on the left of the desktop workspace](../assets/extensions/filetree-panel-dark-1280.png)
 
@@ -41,6 +41,41 @@ For panels that accumulate events, subscribe to `history.gap`. On a gap, discard
 The host gives the entire guest refresh, including event processing, two seconds; a refresh mounting a new panel gets 30 seconds. QuickJS batches subscribed events in groups of up to 32 while preserving their order.
 
 For concurrent updates, send `versioned: true` with `kv.get`. Pass the returned `version` as `if_match` in `kv.put`. If another writer has changed the value, the host returns `{"ok":false,"conflict":true}` and leaves the stored value intact. Read it again before retrying.
+
+### Console layouts
+
+Use `/extensions` to find the ID of an enabled panel. Only the operator can replace the chat or editor. One panel at a time can take over these areas or open a window. The header, footer, permission requests and questions stay under Coddy's control.
+
+Try the Scratchpad example from the repository root. Replace `SHA256` with the digest printed by `install` after checking the permissions.
+
+```sh
+python3 -m zipfile -c scratchpad.zip examples/cli/extension-layout/manifest.json examples/cli/extension-layout/main.js
+coddy extensions validate scratchpad.zip
+coddy extensions install scratchpad.zip
+coddy extensions enable scratchpad SHA256
+```
+
+Run `/extensions full scratchpad/notes` to replace both the transcript and the prompt. With an `input` selected, Enter sends the field to the panel, not to the model or shell. Tab and Shift+Tab move between controls when the field is empty. Scratchpad keeps the last six notes in memory until the controller unloads.
+
+![Scratchpad with two notes and a third in the input field](../assets/extensions/scratchpad-full-dark-1280.png)
+
+*The panel has its own field. Coddy keeps the original draft separate.*
+
+Use `/extensions editor scratchpad/notes` to keep the transcript visible. To replace only the transcript, try `/extensions chat filetree/main` with FileTree enabled. F6 switches focus between that panel and the native prompt.
+
+![Scratchpad editor below the output of a local command](../assets/extensions/scratchpad-editor-dark-1280.png)
+
+*The command output stays visible while you edit a note.*
+
+`/scratchpad` opens a centered window because the manifest sets `placement` to `overlay` and declares a command. Use `/extensions popup scratchpad/notes 31 7 62 10` to choose the column, row, width and height in terminal cells. Coordinates start at zero. Omit all four numbers to center the window. The minimum size is 12 columns by 5 rows. Coddy fits the window to the terminal on resize.
+
+![Undo selected in the Scratchpad window over the transcript](../assets/extensions/scratchpad-popup-dark-1280.png)
+
+*Clicking Undo removed the last note.*
+
+`/extensions mouse on` enables left clicks on buttons, fields and drawing regions. The wheel pages through virtual lists. This requires a terminal with SGR mouse reporting. Mouse input is off by default. These layouts and mouse mode use the alternate screen.
+
+When the panel has focus, press Esc to leave the layout. Ctrl+G restores the native layout and turns off mouse reporting. If the panel field still contains text, Coddy opens a recovery dialog so you can copy it. The original draft stays in the chat input. Switching sessions, disabling the panel or replacing its package ends the takeover.
 
 ## Install and enable
 

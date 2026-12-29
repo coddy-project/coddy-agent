@@ -352,22 +352,14 @@ func (a *App) switchTheme(name string) {
 	a.editor.OnChange = a.onEditorChange
 	a.editor.SetAutocomplete(a.newCompletion(), selectListTheme(a.theme), tui.SelectListLayout{MinPrimaryColumnWidth: 12, MaxPrimaryColumnWidth: 40}, a.screen.RequestRender)
 
-	root := a.screen.Root
-	root.Clear()
-	root.AddChild(a.header)
-	root.AddChild(a.chat)
-	root.AddChild(a.status)
-	root.AddChild(a.plan)
 	// The queue is state like the usage line: the same widget goes back on the
 	// screen, repainted in the new palette. Leaving it out of the rebuilt tree
 	// hid every follow-up waiting for the running turn until the next restart.
 	a.queue.theme = a.theme
 	a.queue.SetRows(a.queue.rows)
-	root.AddChild(a.queue)
 	a.editorWrap = &tui.Container{}
 	a.editorWrap.AddChild(a.editor)
-	root.AddChild(a.editorWrap)
-	root.AddChild(a.foot)
+	a.buildPanelDesktop()
 	if pendingText != "" {
 		a.editor.SetText(pendingText)
 	}

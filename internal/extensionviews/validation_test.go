@@ -124,6 +124,25 @@ func TestRegionShortcut(t *testing.T) {
 	}
 }
 
+func TestCLIRegionCoordinatesAndShortcut(t *testing.T) {
+	c := control{target: &guest{}, rect: [4]int{4, 2, 3, 2}}
+	for _, tc := range []struct {
+		name string
+		in   Input
+		want bool
+	}{
+		{name: "inside", in: Input{X: 5, Y: 3}, want: true},
+		{name: "outside", in: Input{X: 7, Y: 3}},
+		{name: "zero shortcut", in: Input{}, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := c.accepts(&tc.in, "cli"); got != tc.want {
+				t.Errorf("accepts = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestConsoleListPhysicalHeight(t *testing.T) {
 	m := &mount{}
 	for _, tc := range []struct{ requested, prev, first, count int }{

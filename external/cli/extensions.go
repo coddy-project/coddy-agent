@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
@@ -20,6 +21,7 @@ type panelJob struct {
 	input         *views.Input
 	generation    uint64
 	lease         string
+	viewport      views.Viewport
 }
 
 type panelHost interface {
@@ -57,7 +59,10 @@ func (p *attachedPanels) Close() {
 }
 
 type consolePanels struct {
-	generation uint64
+	panelLayout
+	desktop    *panelDesktop
+	mouse      bool
+	generation atomic.Uint64
 	lease      string
 	unsent     map[string][]string
 	frames     []views.Frame
@@ -66,12 +71,17 @@ type consolePanels struct {
 	focus      bool
 	jobs       chan panelJob
 	hidden     map[string]bool
+	visibility uint64
 }
 
 // Revisions are local to a host. Never reuse frames or input across mounts,
 // even when a session is reopened before the previous poll reaches the UI.
 func (p *consolePanels) reset() {
-	p.generation++
+	p.generation.Add(1)
+	if p.field != nil && p.desktop != nil {
+		p.queueRecovery(p.desktop.app.sessionID, p.field.PendingText())
+	}
+	p.restore()
 	p.lease = ""
 	p.frames = nil
 	p.active = ""
@@ -110,6 +120,18 @@ func (a *App) startPanels(ctx context.Context) {
 			case <-a.closed:
 				return
 			case j := <-jobs:
+				if j.input != nil && j.generation != a.panels.generation.Load() {
+					if j.input.Value != "" {
+						select {
+						case <-ctx.Done():
+							return
+						case <-a.closed:
+							return
+						case a.updatesCh <- updateMsg{update: uiCall(func() { a.recoverPanelInput(j.session, j.input.Value) })}:
+						}
+					}
+					continue
+				}
 				if h == nil || j.session != prev.session || j.cwd != prev.cwd || j.generation != prev.generation {
 					if h != nil {
 						h.Close()
@@ -130,7 +152,11 @@ func (a *App) startPanels(ctx context.Context) {
 				if remote != nil && input != nil && (j.lease == "" || j.lease != remote.token) {
 					input = nil
 				}
-				frames, err := h.Step(ctx, j.width, j.height, input)
+				stepCtx := ctx
+				if j.viewport.Key != "" {
+					stepCtx = views.WithViewport(ctx, j.viewport)
+				}
+				frames, err := h.Step(stepCtx, j.width, j.height, input)
 				lease := ""
 				if remote != nil {
 					lease = remote.token
@@ -151,7 +177,7 @@ func (a *App) startPanels(ctx context.Context) {
 				case <-a.closed:
 					return
 				case a.updatesCh <- updateMsg{update: uiCall(func() {
-					currentMount := j.session == a.sessionID && j.generation == a.panels.generation
+					currentMount := j.session == a.sessionID && j.generation == a.panels.generation.Load()
 					if hasText {
 						if !currentMount || a.switching || input == nil || !input.Handled || err != nil || j.lease != lease {
 							a.recoverPanelInput(j.session, j.input.Value)
@@ -162,8 +188,7 @@ func (a *App) startPanels(ctx context.Context) {
 					if !currentMount {
 						return
 					}
-					a.panels.lease = lease
-					a.panels.frames = frames
+					a.updatePanelLayout(frames, lease)
 					if current := a.panels.current(); current != nil {
 						var available []viewControl
 						controls(current.View, "", &available)
@@ -195,11 +220,18 @@ func (a *App) remoteViewEvent(kind string, data map[string]any) {
 // Keep failed replies separate from the conversation. A form may have no
 // permission to put text in the composer, and its action may now mean something else.
 func (a *App) recoverPanelInput(session, text string) {
-	if a.panels.unsent == nil {
-		a.panels.unsent = make(map[string][]string)
-	}
-	a.panels.unsent[session] = append(a.panels.unsent[session], text)
+	a.panels.queueRecovery(session, text)
 	a.showPanelRecovery()
+}
+
+func (p *consolePanels) queueRecovery(session, text string) {
+	if text == "" {
+		return
+	}
+	if p.unsent == nil {
+		p.unsent = make(map[string][]string)
+	}
+	p.unsent[session] = append(p.unsent[session], text)
 }
 
 func (a *App) showPanelRecovery() {
@@ -234,7 +266,10 @@ func (a *App) pollPanels(input *views.Input, reload bool) {
 	if a.term.Columns() < 100 {
 		height = min(8, height)
 	}
-	job := panelJob{a.sessionID, cwd, a.term.Columns(), height, input, a.panels.generation, a.panels.lease}
+	job := panelJob{session: a.sessionID, cwd: cwd, width: a.term.Columns(), height: height, input: input, generation: a.panels.generation.Load(), lease: a.panels.lease}
+	if a.panels.mode != "" {
+		job.viewport = a.panels.viewport(job.width, a.term.Rows())
+	}
 	select {
 	case a.panels.jobs <- job:
 	default:
@@ -251,10 +286,13 @@ func (a *App) pollPanels(input *views.Input, reload bool) {
 func (a *App) panelCommand(fields []string) bool {
 	cmd := strings.TrimPrefix(fields[0], "/")
 	if cmd == "extensions" {
+		if a.layoutCommand(fields) {
+			return true
+		}
 		if len(fields) == 3 && fields[1] == "focus" {
 			for _, frame := range a.panels.frames {
 				if frame.Key == fields[2] && frame.Offer == nil {
-					a.panels.focusPanel(frame.Key, false)
+					a.focusView(frame, false)
 					return true
 				}
 			}
@@ -321,6 +359,7 @@ func (a *App) panelCommand(fields []string) bool {
 					return
 				}
 				a.appendStatus(roleDim, "/extensions <id/panel> cli|web on|off|reset · /extensions focus <id/panel> · /extensions reload")
+				a.appendStatus(roleDim, layoutUsage)
 				for _, line := range lines {
 					a.appendStatus(roleDim, line)
 				}
@@ -336,7 +375,7 @@ func (a *App) panelCommand(fields []string) bool {
 		if cmd == f.Command && slices.ContainsFunc(a.slashServer, func(s tui.AutocompleteItem) bool { return s.Value == cmd }) {
 			return false
 		}
-		a.panels.focusPanel(f.Key, len(fields) > 1 && fields[1] == "close")
+		a.focusView(f, len(fields) > 1 && fields[1] == "close")
 		return true
 	}
 	return false
@@ -348,6 +387,9 @@ func (p *consolePanels) focusPanel(key string, hide bool) {
 	p.focus = !hide
 	if p.hidden == nil {
 		p.hidden = map[string]bool{}
+	}
+	if p.hidden[key] != hide {
+		p.visibility++
 	}
 	p.hidden[key] = hide
 }
@@ -443,15 +485,15 @@ func (a *App) panelKey(key string) bool {
 		}
 		c := choices[p.selected]
 		if c.prompt != "" {
-			p.focus = false
-			session, generation, lease := a.sessionID, p.generation, p.lease
+			p.focus = p.mode != ""
+			session, generation, lease := a.sessionID, p.generation.Load(), p.lease
 			modal := newValuePromptModal(a.theme, f.Title, c.prompt, "", a.screen.RequestRender)
 			modal.OnDone = func(text string, ok bool) {
 				a.closeModal()
 				if !ok || strings.TrimSpace(text) == "" {
 					return
 				}
-				if frame := p.current(); a.switching || session != a.sessionID || generation != p.generation || lease != p.lease || frame == nil || frame.Revision != f.Revision || frame.Key != f.Key {
+				if frame := p.current(); a.switching || session != a.sessionID || generation != p.generation.Load() || lease != p.lease || frame == nil || frame.Revision != f.Revision || frame.Key != f.Key {
 					a.recoverPanelInput(session, text)
 					return
 				}
@@ -484,6 +526,9 @@ func (a *App) panelKey(key string) bool {
 }
 
 func nodeLines(n views.Node, selected int, index *int, line int, focus *int) []string {
+	return nodeLinesHits(n, selected, index, line, focus, nil)
+}
+func nodeLinesHits(n views.Node, selected int, index *int, line int, focus *int, hits *[]panelHit) []string {
 	mark := func() string {
 		yes := *index == selected
 		*index++
@@ -495,7 +540,12 @@ func nodeLines(n views.Node, selected int, index *int, line int, focus *int) []s
 	}
 	switch n.Type {
 	case "button", "input":
-		return []string{mark() + "[" + n.Label + "]"}
+		i := *index
+		text := mark() + "[" + n.Label + "]"
+		if hits != nil {
+			*hits = append(*hits, panelHit{x: 0, y: line, w: tui.VisibleWidth(text), h: 1, index: i})
+		}
+		return []string{text}
 	case "progress":
 		count := min(12, max(0, int(n.Value*12/100)))
 		return []string{fmt.Sprintf("%s%s %.0f%%", strings.Repeat("█", count), strings.Repeat("░", 12-count), n.Value)}
@@ -518,7 +568,19 @@ func nodeLines(n views.Node, selected int, index *int, line int, focus *int) []s
 			gap := max(0, width-end-tui.VisibleWidth(suffix))
 			lines[c.Y] = tui.TruncateToWidthPad(line, c.X, "") + c.Text + strings.Repeat(" ", gap) + suffix
 		}
+		firstRegion := *index
 		for _, r := range n.Regions {
+			i := *index
+			if hits != nil {
+				for y := r.Rect[1]; y < r.Rect[1]+r.Rect[3]; y++ {
+					shift := 0
+					selectedRegion := selected - firstRegion
+					if selectedRegion >= 0 && selectedRegion < len(n.Regions) && n.Regions[selectedRegion].Rect[1] == y {
+						shift = 2
+					}
+					*hits = append(*hits, panelHit{x: r.Rect[0] + shift, y: line + y, w: r.Rect[2], h: 1, index: i, draw: true, originX: shift, originY: line})
+				}
+			}
 			if m := mark(); m != "" {
 				*focus += r.Rect[1]
 				lines[r.Rect[1]] = m + lines[r.Rect[1]]
@@ -527,8 +589,37 @@ func nodeLines(n views.Node, selected int, index *int, line int, focus *int) []s
 		return lines
 	case "row", "column", "box", "list":
 		var out []string
+		offset := 0
 		for _, c := range n.Children {
-			out = append(out, nodeLines(c, selected, index, line+len(out), focus)...)
+			before := 0
+			if hits != nil {
+				before = len(*hits)
+			}
+			start := len(out)
+			part := nodeLinesHits(c, selected, index, line+start, focus, hits)
+			if n.Type == "row" && hits != nil {
+				positions := make([]int, len(part))
+				x := offset
+				for j, text := range part {
+					positions[j] = x
+					x += tui.VisibleWidth(text) + 2
+				}
+				for k := before; k < len(*hits); k++ {
+					h := &(*hits)[k]
+					j := h.y - line - start
+					if j < 0 || j >= len(positions) {
+						continue
+					}
+					h.x += positions[j]
+					h.originX += positions[j]
+					h.originY -= start + j
+					h.y = line
+				}
+				for _, text := range part {
+					offset += tui.VisibleWidth(text) + 2
+				}
+			}
+			out = append(out, part...)
 		}
 		if n.Type == "row" {
 			if *focus >= line {
@@ -541,10 +632,19 @@ func nodeLines(n views.Node, selected int, index *int, line int, focus *int) []s
 	return strings.Split(n.Text, "\n")
 }
 func (p *consolePanels) lines(f views.Frame, width, limit int) []string {
+	return p.renderPanel(f, width, limit, nil)
+}
+func (p *consolePanels) renderPanel(f views.Frame, width, limit int, hits *[]panelHit) []string {
 	if f.Error != "" {
+		if hits != nil && width > 0 {
+			*hits = append(*hits, panelHit{key: f.Key, revision: f.Revision, w: width, h: 1, index: -1})
+		}
 		return []string{tui.TruncateToWidth("Enter: retry · "+f.Title+" · "+f.Error, width, "…")}
 	}
 	if f.Offer != nil {
+		if hits != nil && width > 0 {
+			*hits = append(*hits, panelHit{key: f.Key, revision: f.Revision, w: width, h: 2, index: -1})
+		}
 		action := f.Offer.Action
 		hint := "Install " + action.Target + " in Extensions"
 		for _, target := range p.frames {
@@ -562,7 +662,7 @@ func (p *consolePanels) lines(f views.Frame, width, limit int) []string {
 		selected = p.selected
 	}
 	focus := -1
-	lines := nodeLines(*f.View, selected, &index, 0, &focus)
+	lines := nodeLinesHits(*f.View, selected, &index, 0, &focus, hits)
 	body := len(lines)
 	if f.Warning != "" {
 		lines = append([]string{f.Warning}, lines...)
@@ -576,6 +676,9 @@ func (p *consolePanels) lines(f views.Frame, width, limit int) []string {
 	}
 	if focus >= 0 {
 		focus += len(lines) - body
+	}
+	if hits != nil {
+		*hits = panelClipHits(*hits, f, lines, len(lines)-body, width, limit, focus)
 	}
 	lines = fitPanel(lines, limit, focus)
 	for i, line := range lines {
@@ -602,26 +705,64 @@ type panelArea struct {
 	p        *consolePanels
 	chat     *tui.Container
 	position string
+	hits     []panelHit
+	cache    areaCache
 }
 
+// Snapshots are immutable. Reuse the text and its hit map together; never
+// reuse geometry across a focus, visibility or terminal width change.
+type areaKey struct {
+	first                  *views.Frame
+	count, width, selected int
+	active, mode           string
+	focus, mouse           bool
+	visibility             uint64
+}
+
+type areaCache struct {
+	key         areaKey
+	lines, chat []string
+}
+
+func (c *panelArea) panelHits() []panelHit { return c.hits }
+
 func (c *panelArea) Invalidate() {
+	c.cache = areaCache{}
+	c.hits = nil
 	if c.chat != nil {
 		c.chat.Invalidate()
 	}
 }
 func (c *panelArea) Render(width int) []string {
-	var lines []string
-	var side *views.Frame
 	p := c.p
+	if len(p.frames) == 0 {
+		c.cache = areaCache{}
+		c.hits = nil
+		if c.chat != nil {
+			return c.chat.Render(width)
+		}
+		return nil
+	}
+	key := areaKey{&p.frames[0], len(p.frames), width, p.selected, p.active, p.mode, p.focus, p.mouse, p.visibility}
+	if key == c.cache.key && c.chat == nil {
+		return c.cache.lines
+	}
+	if c.chat == nil {
+		c.cache.key = key
+		c.hits = c.hits[:0]
+	}
+	var lines []string
+	var controls []panelHit
+	var side *views.Frame
 	// Keep room for the editor on narrow terminals with several extensions.
 	var activeSide string
 	for _, f := range p.frames {
-		if !p.hidden[f.Key] && (f.Placement == "left" || f.Placement == "right") && (activeSide == "" || p.active == f.Key) {
+		if !p.hidden[f.Key] && !p.detached(f.Key) && (f.Placement == "left" || f.Placement == "right") && (activeSide == "" || p.active == f.Key) {
 			activeSide = f.Key
 		}
 	}
 	for i, f := range p.frames {
-		if p.hidden[f.Key] {
+		if p.hidden[f.Key] || p.detached(f.Key) || f.Placement == "overlay" && f.Command != "" {
 			continue
 		}
 		pos := "above"
@@ -643,19 +784,61 @@ func (c *panelArea) Render(width int) []string {
 			side = &p.frames[i]
 			continue
 		}
-		lines = append(lines, p.lines(f, width, views.InlineLines)...)
+		if !p.mouse {
+			lines = append(lines, p.lines(f, width, views.InlineLines)...)
+		} else {
+			var hits []panelHit
+			part := p.renderPanel(f, width, views.InlineLines, &hits)
+			for _, h := range hits {
+				h.y += len(lines)
+				h.originY += len(lines)
+				if h.index < 0 {
+					c.hits = append(c.hits, h)
+				} else {
+					controls = append(controls, h)
+				}
+			}
+			lines = append(lines, part...)
+		}
 	}
 	if c.chat == nil {
+		c.hits = append(c.hits, controls...)
+		c.cache.lines = lines
 		return lines
 	}
 	if side == nil {
+		c.cache = areaCache{}
+		c.hits = nil
 		return c.chat.Render(width)
 	}
 	sw := min(width/3, 48)
 	cw := width - sw - 3
 	chat := c.chat.Render(cw)
-	sidebar := p.lines(*side, sw, views.SidebarLines)
+	if key == c.cache.key && len(chat) == len(c.cache.chat) && (len(chat) == 0 || &chat[0] == &c.cache.chat[0]) {
+		return c.cache.lines
+	}
+	c.hits = c.hits[:0]
+	var sidebar []string
+	var hits []panelHit
+	if p.mouse {
+		sidebar = p.renderPanel(*side, sw, views.SidebarLines, &hits)
+	} else {
+		sidebar = p.lines(*side, sw, views.SidebarLines)
+	}
 	count := max(len(chat), len(sidebar))
+	if p.mouse && len(sidebar) > 0 && sw > 0 {
+		x, y := 0, count-len(sidebar)
+		if side.Placement == "right" {
+			x = cw + 3
+		}
+		for _, h := range hits {
+			h.x += x
+			h.y += y
+			h.originX += x
+			h.originY += y
+			c.hits = append(c.hits, h)
+		}
+	}
 	out := make([]string, count)
 	for i := range count {
 		l, r := "", ""
@@ -671,5 +854,6 @@ func (c *panelArea) Render(width int) []string {
 			out[i] = tui.TruncateToWidthPad(l, cw, "") + " │ " + r
 		}
 	}
+	c.cache = areaCache{key: key, lines: out, chat: chat}
 	return out
 }

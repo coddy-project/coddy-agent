@@ -118,6 +118,23 @@ func TestSurfacesAndRevocation(t *testing.T) {
 	}
 }
 
+func TestFrameDigestOnlyOnCLI(t *testing.T) {
+	home := t.TempDir()
+	e := probe(t, home, "run", "probe")
+	cli := New(home, "cli", home, "cli")
+	web := New(home, "web", home, "web")
+	defer cli.Close()
+	defer web.Close()
+	cliFrame := frames(t, cli, nil)[0]
+	webFrame := frames(t, web, nil)[0]
+	if cliFrame.Digest != e.SHA256 {
+		t.Errorf("CLI digest = %q, want %q", cliFrame.Digest, e.SHA256)
+	}
+	if webFrame.Digest != "" {
+		t.Errorf("Web frame unexpectedly has digest %q", webFrame.Digest)
+	}
+}
+
 func TestPortableInstallSuggestion(t *testing.T) {
 	home := t.TempDir()
 	probe(t, home, "installAndRun", "absent")

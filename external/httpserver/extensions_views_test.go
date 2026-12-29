@@ -20,6 +20,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensionviews"
 	"github.com/EvilFreelancer/coddy-agent/internal/localipc"
+	"github.com/EvilFreelancer/coddy-agent/internal/remote"
 )
 
 func TestPortableViewLeaseAndPreferences(t *testing.T) {
@@ -28,11 +29,13 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cwd := mgr.SessionByID(res.SessionID).GetCWD()
+	consoleHeader := base64.RawURLEncoding.EncodeToString([]byte(cwd))
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	for name, src := range map[string]string{
 		"manifest.json": `{"api":5,"id":"test-view","name":"test","version":"1","permissions":["views.render","changes.read","workspace.read"],"views":{"entry":"test.js","panels":[{"id":"demo","title":"Demo","placement":"right","events":["file.editApplied"],"renderer":{"kind":"js","handler":"demo","uses":["changes.read","workspace.read"]}}]}}`,
-		"test.js":       `export function activate({views,ui}){views.register("demo",()=>{let text="OK";return {onEvent(e){text=e.data.patch},render(){return ui.Text(text)}}})}`,
+		"test.js":       `export function activate({views,ui}){views.register("demo",()=>{let text="";return {onEvent(e){text=e.data.patch},render({viewport:{width,height}}){return ui.Text(text||width+"x"+height)}}})}`,
 	} {
 		f, e := z.Create(name)
 		if e != nil {
@@ -68,6 +71,7 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 		data, _ := json.Marshal(body)
 		r := httptest.NewRequest(method, "/coddy/extensions/views"+path, bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(localipc.ConsoleCWDHeader, consoleHeader)
 		w := httptest.NewRecorder()
 		s.mux.ServeHTTP(w, r)
 		if w.Code != status {
@@ -79,12 +83,15 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 			}
 		}
 	}
-	body := map[string]any{"session": res.SessionID}
+	viewport := extensionviews.Viewport{Key: "test-view/demo", Width: 56, Height: 27}
+	body := map[string]any{"session": res.SessionID, "viewport": viewport}
 	request("POST", "", body, 200)
-	if result.Token == "" || len(result.Frames) != 1 || result.Frames[0].View == nil || result.Frames[0].View.Text != "OK" {
+	if result.Token == "" || len(result.Frames) != 1 || result.Frames[0].View == nil || result.Frames[0].View.Text != "10x1" || result.Frames[0].Digest != "" {
 		t.Fatal(result)
 	}
 	body["token"] = result.Token
+	body["viewport"] = "ignored on the public listener"
+	request("POST", "", body, 200)
 	request("PUT", "/preferences", map[string]any{"id": entry.ID, "sha256": entry.SHA256, "contribution": "demo", "surface": "web", "visible": false}, 204)
 	request("POST", "", body, 200)
 	if len(result.Frames) != 0 {
@@ -95,12 +102,36 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 	request("POST", "", body, 409)
 
 	// The local service runs the console's views against its own event feed.
-	cwd := mgr.SessionByID(res.SessionID).GetCWD()
 	ipc, cleanup, err := LocalHandler(t.Context(), Options{Cfg: s.activeCfg(), Mgr: mgr, Log: slog.Default(), DefaultCWD: cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanup()
+	ipcServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(localipc.ConsoleCWDHeader, consoleHeader)
+		ipc.ServeHTTP(w, r)
+	}))
+	defer ipcServer.Close()
+	attached, err := remote.NewHandler(remote.Options{BaseURL: ipcServer.URL, LocalCWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer attached.Close()
+	frames, token, err := attached.PortableViews(extensionviews.WithViewport(t.Context(), viewport), res.SessionID, "", 120, 35, nil, false)
+	if err != nil || len(frames) != 1 || frames[0].View == nil {
+		t.Fatalf("attached viewport: frames=%+v err=%v", frames, err)
+	}
+	if f := frames[0]; f.View.Text != "56x27" || f.Digest != entry.SHA256 {
+		t.Fatalf("attached viewport: got %q, digest %q", f.View.Text, f.Digest)
+	}
+	frames, token, err = attached.PortableViews(t.Context(), res.SessionID, token, 120, 35, nil, false)
+	if err != nil || len(frames) != 1 || frames[0].View == nil || frames[0].View.Text != "40x35" {
+		t.Fatalf("restoring attached viewport: frames=%+v err=%v", frames, err)
+	}
+	if _, _, err := attached.PortableViews(t.Context(), res.SessionID, token, 0, 0, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	delete(body, "viewport")
 	delete(body, "token")
 	delete(body, "close")
 	poll := func() {
@@ -111,7 +142,7 @@ func TestPortableViewLeaseAndPreferences(t *testing.T) {
 		}
 		req := httptest.NewRequest("POST", "/coddy/extensions/views", bytes.NewReader(data))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(localipc.ConsoleCWDHeader, base64.RawURLEncoding.EncodeToString([]byte(cwd)))
+		req.Header.Set(localipc.ConsoleCWDHeader, consoleHeader)
 		w := httptest.NewRecorder()
 		ipc.ServeHTTP(w, req)
 		if w.Code == 204 && body["close"] == true {
@@ -169,7 +200,7 @@ func TestViewLeaseIgnoresPreferenceCookiesButBindsCredentials(t *testing.T) {
 			r.Header.Set("Cookie", preferences)
 		}
 		if session != "" {
-			r.AddCookie(&http.Cookie{Name: sessionCookieName(r), Value: session})
+			r.AddCookie(sessionCookie(r, session, 0))
 		}
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)

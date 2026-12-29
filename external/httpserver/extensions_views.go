@@ -59,21 +59,32 @@ func (s *Server) registerViewRoutes() {
 	s.mux.HandleFunc("POST /coddy/extensions/views", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		var req struct {
-			Session string                `json:"session"`
-			Token   string                `json:"token"`
-			Input   *extensionviews.Input `json:"input"`
-			Width   int                   `json:"width"`
-			Height  int                   `json:"height"`
-			Browser bool                  `json:"browser"`
-			Close   bool                  `json:"close"`
+			Session  string                `json:"session"`
+			Token    string                `json:"token"`
+			Input    *extensionviews.Input `json:"input"`
+			Width    int                   `json:"width"`
+			Height   int                   `json:"height"`
+			Viewport json.RawMessage       `json:"viewport"`
+			Browser  bool                  `json:"browser"`
+			Close    bool                  `json:"close"`
 		}
 		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") || json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req) != nil || req.Session == "" {
 			http.Error(w, errorJSON("invalid view request"), http.StatusBadRequest)
 			return
 		}
 		surface := "web"
-		if _, ok := r.Context().Value(localConsoleCWDKey{}).(string); ok {
+		ctx := r.Context()
+		if _, ok := ctx.Value(localConsoleCWDKey{}).(string); ok {
 			surface = "cli"
+			// Only the authenticated IPC handler can install the console marker.
+			if len(req.Viewport) != 0 && !req.Close {
+				var viewport extensionviews.Viewport
+				if json.Unmarshal(req.Viewport, &viewport) != nil {
+					http.Error(w, errorJSON("invalid view request"), http.StatusBadRequest)
+					return
+				}
+				ctx = extensionviews.WithViewport(ctx, viewport)
+			}
 		}
 		home := s.activeCfg().Paths.Home
 		auth := viewLeaseAuth(r)
@@ -162,7 +173,7 @@ func (s *Server) registerViewRoutes() {
 			sources = append(sources, "browser")
 		}
 		c.host.CaptureSources(sources)
-		frames, err := c.host.Step(r.Context(), req.Width, req.Height, req.Input)
+		frames, err := c.host.Step(ctx, req.Width, req.Height, req.Input)
 		if err != nil {
 			http.Error(w, errorJSON("refresh views"), http.StatusConflict)
 			return

@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"errors"
+
 	"github.com/EvilFreelancer/coddy-agent/internal/extensionviews"
 )
 
@@ -17,7 +18,11 @@ func (h *Handler) PortableViews(ctx context.Context, session, token string, w, h
 		Frames   []extensionviews.Frame
 		Accepted bool
 	}
-	err := h.postJSON(ctx, "/coddy/extensions/views", map[string]any{"session": session, "token": token, "width": w, "height": height, "input": in, "close": closeLease}, &result)
+	body := map[string]any{"session": session, "token": token, "width": w, "height": height, "input": in, "close": closeLease}
+	if viewport, ok := extensionviews.ViewportFromContext(ctx); ok && !closeLease {
+		body["viewport"] = viewport
+	}
+	err := h.postJSON(ctx, "/coddy/extensions/views", body, &result)
 	if in != nil {
 		in.Handled = result.Accepted
 	}

@@ -218,8 +218,7 @@ type App struct {
 	updatesCh chan updateMsg
 	permCh    chan permRequest
 	questCh   chan questRequest
-	inputCh   chan []byte
-	pasteCh   chan []byte
+	inputCh   chan terminalEvent
 	resizeCh  chan struct{}
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -280,8 +279,7 @@ func newApp(cfg *config.Config, mgr backend, log *slog.Logger, term appTerminal,
 		updatesCh:              make(chan updateMsg, 1024),
 		permCh:                 make(chan permRequest),
 		questCh:                make(chan questRequest),
-		inputCh:                make(chan []byte, 64),
-		pasteCh:                make(chan []byte, 8),
+		inputCh:                make(chan terminalEvent, 64),
 		resizeCh:               make(chan struct{}, 1),
 		closed:                 make(chan struct{}),
 		doneCh:                 make(chan struct{}),
@@ -357,16 +355,7 @@ func (a *App) buildTree() {
 	a.editorWrap.AddChild(a.editor)
 	a.foot = newFooter(a.theme, a.config().Paths.CWD)
 
-	root := a.screen.Root
-	root.AddChild(a.header)
-	root.AddChild(&panelArea{p: &a.panels, chat: a.chat, position: "side"})
-	root.AddChild(a.status)
-	root.AddChild(a.plan)
-	root.AddChild(a.queue)
-	root.AddChild(&panelArea{p: &a.panels, position: "above"})
-	root.AddChild(a.editorWrap)
-	root.AddChild(&panelArea{p: &a.panels, position: "below"})
-	root.AddChild(a.foot)
+	a.buildPanelDesktop()
 	a.screen.SetFocus(a.editor)
 
 	a.editor.SetAutocomplete(a.newCompletion(), selectListTheme(a.theme), tui.SelectListLayout{MinPrimaryColumnWidth: 12, MaxPrimaryColumnWidth: 40}, a.screen.RequestRender)
@@ -681,21 +670,23 @@ func (a *App) Run(ctx context.Context) error {
 			return a.quitErr
 		case <-poll.C:
 			a.pollPanels(nil, false)
-		case data, ok := <-a.inputCh:
+		case event, ok := <-a.inputCh:
 			if !ok {
 				return nil
 			}
-			if a.handleGlobalKey(data) {
+			if event.paste {
+				a.handlePaste(event.data)
+				render.now()
+				continue
+			}
+			if a.handleGlobalKey(event.data) {
 				if a.quitRequested() {
 					return a.quitErr
 				}
 				render.now()
 				continue
 			}
-			a.dispatchInput(data)
-			render.now()
-		case body := <-a.pasteCh:
-			a.handlePaste(body)
+			a.dispatchInput(event.data)
 			render.now()
 		case msg := <-a.updatesCh:
 			a.applyLoopMessage(msg)
@@ -802,11 +793,17 @@ func (a *App) quitRequested() bool {
 	}
 }
 
+// Keep paste bodies ordered with the keys that submit or dismiss a panel.
+type terminalEvent struct {
+	data  []byte
+	paste bool
+}
+
 // OnTerminalInput feeds raw terminal sequences (called from the read loop via
 // the stdin buffer).
 func (a *App) OnTerminalInput(seq []byte) {
 	select {
-	case a.inputCh <- seq:
+	case a.inputCh <- terminalEvent{data: seq}:
 	case <-a.closed:
 	}
 }
@@ -814,7 +811,7 @@ func (a *App) OnTerminalInput(seq []byte) {
 // OnTerminalPaste feeds a bracketed paste body.
 func (a *App) OnTerminalPaste(body []byte) {
 	select {
-	case a.pasteCh <- body:
+	case a.inputCh <- terminalEvent{data: body, paste: true}:
 	case <-a.closed:
 	}
 }
@@ -829,6 +826,9 @@ func (a *App) OnTerminalResize() {
 
 // handleGlobalKey processes app-level bindings before the focused component.
 func (a *App) handleGlobalKey(data []byte) bool {
+	if a.layoutKey(data) {
+		return true
+	}
 	// ParseKey normalizes ASCII and leaves multibyte text to the editor.
 	// A focused drawing can bind one literal printable character.
 	if a.modal == nil && a.panels.focus {
@@ -843,6 +843,9 @@ func (a *App) handleGlobalKey(data []byte) bool {
 	// Modal open: esc handled by the modal itself; global keys suspended.
 	if a.modal != nil {
 		return false
+	}
+	if a.panels.focus && utf8.RuneCountInString(key.Text) == 1 {
+		return a.panelKey(key.Text)
 	}
 	if a.panels.focus && a.panelKey(key.String()) {
 		return true
@@ -1497,8 +1500,12 @@ func (a *App) pickSessionBlocking(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case data := <-a.inputCh:
-			a.dispatchInput(data)
+		case event := <-a.inputCh:
+			if event.paste {
+				a.handlePaste(event.data)
+			} else {
+				a.dispatchInput(event.data)
+			}
 			a.screen.RenderNow()
 		case item := <-choice:
 			a.closeModal()
@@ -1743,6 +1750,12 @@ type pasteTarget interface{ InsertPaste(string) }
 // open, the modal itself when it takes text, and nowhere otherwise.
 func (a *App) handlePaste(body []byte) {
 	if a.modal == nil {
+		if a.panels.focus {
+			if field := a.panelField(); field != nil {
+				field.InsertPaste(string(body))
+			}
+			return
+		}
 		a.editor.InsertPaste(string(body))
 		return
 	}

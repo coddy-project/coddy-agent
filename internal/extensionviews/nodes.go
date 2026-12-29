@@ -71,6 +71,7 @@ type Frame struct {
 	Title     string                     `json:"title"`
 	Placement string                     `json:"placement"`
 	Command   string                     `json:"command,omitempty"`
+	Digest    string                     `json:"digest,omitempty"`
 	Revision  uint64                     `json:"revision"`
 	View      *Node                      `json:"view,omitempty"`
 	Error     string                     `json:"error,omitempty"`
@@ -120,8 +121,11 @@ func (c control) accepts(in *Input, surface string) bool {
 		return false
 	}
 	x, y, w, h := c.rect[0], c.rect[1], c.rect[2], c.rect[3]
-	if w == 0 || surface == "cli" {
+	if surface == "cli" && in.X == 0 && in.Y == 0 {
 		// Console shortcuts select a region by ID, without pointer coordinates.
+		return true
+	}
+	if w == 0 {
 		return in.X == 0 && in.Y == 0
 	}
 	return in.X >= x && in.X < x+w && in.Y >= y && in.Y < y+h

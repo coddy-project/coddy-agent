@@ -1,0 +1,20 @@
+{
+  "api": 5,
+  "id": "scratchpad",
+  "name": "Session scratchpad",
+  "version": "1.0.0",
+  "permissions": ["views.render", "views.commands"],
+  "views": {
+    "surfaces": ["cli"],
+    "entry": "main.js",
+    "panels": [
+      {
+        "id": "notes",
+        "title": "Scratchpad",
+        "placement": "overlay",
+        "command": "scratchpad",
+        "renderer": { "kind": "js", "handler": "notes" }
+      }
+    ]
+  }
+}

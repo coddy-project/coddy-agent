@@ -33,16 +33,21 @@ type Host struct {
 	sources                  []string
 }
 type mount struct {
-	g                    guest
-	panel                extensions.Panel
-	nested               map[string]*guest
-	frame                Frame
-	actions              map[Action]control
-	list                 bool
-	width, height, start int
-	files                []string
-	dir                  string
-	kv, preview          string
+	g           guest
+	panel       extensions.Panel
+	nested      map[string]*guest
+	frame       Frame
+	actions     map[Action]control
+	list        bool
+	size        panelSize
+	start       int
+	files       []string
+	dir         string
+	kv, preview string
+}
+
+type panelSize struct {
+	width, height, lineLimit int
 }
 
 func New(home, session, cwd, surface string) *Host {
@@ -95,6 +100,7 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	}
 	width = min(max(10, width), 300)
 	height = min(max(1, height), 48)
+	viewport, _ := ViewportFromContext(ctx)
 	store := extensions.NewStore(h.key.home)
 	entries, err := store.ViewEntries()
 	if err != nil {
@@ -172,11 +178,15 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 			}
 			if m == nil {
 				budget = 30 * time.Second
-				m = &mount{g: guest{home: h.key.home, entry: entry, h: p.Renderer}, nested: map[string]*guest{}, panel: p, frame: Frame{Key: key, Title: p.Title, Command: p.Command, Placement: p.Placement}}
+				frame := Frame{Key: key, Title: p.Title, Command: p.Command, Placement: p.Placement}
+				if h.surface == "cli" {
+					frame.Digest = entry.SHA256
+				}
+				m = &mount{g: guest{home: h.key.home, entry: entry, h: p.Renderer}, nested: map[string]*guest{}, panel: p, frame: frame}
 				h.mounts[key] = m
 			}
 			reader = reader || m.canReadEdits() && m.frame.Error == ""
-			work = work || m.frame.View == nil || m.height != height || m.width != h.panelWidth(m, width) || slices.Contains(m.g.h.Uses, "kv")
+			work = work || m.frame.View == nil || m.size != h.panelSize(m, width, height, viewport) || slices.Contains(m.g.h.Uses, "kv")
 			active = append(active, m)
 		}
 	}
@@ -189,9 +199,8 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	}
 	reader = false
 	for _, m := range active {
-		w := h.panelWidth(m, width)
 		if m.frame.Error == "" {
-			if err := m.update(ctx, h, w, height, w != width, events, in); err != nil {
+			if err := m.update(ctx, h, h.panelSize(m, width, height, viewport), events, in); err != nil {
 				m.g.close()
 				m.frame.View = nil
 				m.actions = nil
@@ -268,11 +277,21 @@ func (h *Host) Step(ctx context.Context, width, height int, in *Input) ([]Frame,
 	return frames, nil
 }
 
-func (h *Host) panelWidth(m *mount, width int) int {
-	if h.surface == "cli" && width >= 100 && (m.panel.Placement == "left" || m.panel.Placement == "right") {
-		return min(width/3, 48)
+func (h *Host) panelSize(m *mount, width, height int, viewport Viewport) panelSize {
+	if h.surface == "cli" && viewport.Key != "" && viewport.Key == m.frame.Key {
+		// Detached panel chrome is outside the supplied inner cell dimensions.
+		height := min(max(1, viewport.Height), 48)
+		return panelSize{width: min(max(1, viewport.Width), 300), height: height, lineLimit: height}
 	}
-	return width
+	lines := InlineLines
+	if h.surface == "cli" && width >= 100 && (m.panel.Placement == "left" || m.panel.Placement == "right") {
+		width = min(width/3, 48)
+		lines = SidebarLines
+	}
+	if m.panel.Command != "" && m.panel.Placement != "abovePrompt" {
+		lines--
+	}
+	return panelSize{width: width, height: height, lineLimit: lines}
 }
 
 func compatible(e extensions.Entry) bool {
@@ -397,12 +416,12 @@ func (h *Host) recommend(ctx context.Context, e extensions.Entry, r extensions.R
 func (m *mount) canReadEdits() bool {
 	return slices.Contains(m.panel.Events, "file.editApplied") && slices.Contains(m.g.h.Uses, "workspace.read") && slices.Contains(m.g.h.Uses, "changes.read")
 }
-func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool, events []Event, in *Input) error {
+func (m *mount) update(ctx context.Context, h *Host, size panelSize, events []Event, in *Input) error {
 	g := &m.g
 	first := m.frame.View == nil
-	dirty := first || w != m.width || height != m.height
-	m.width, m.height = w, height
-	b := builder{ctx: ctx, m: m, surface: h.surface, width: w, height: height, budget: 2048, actions: map[Action]control{}}
+	dirty := first || size != m.size
+	m.size = size
+	b := builder{ctx: ctx, m: m, surface: h.surface, width: size.width, height: size.height, budget: 2048, actions: map[Action]control{}}
 	if first {
 		if h.cwd == "" && (slices.Contains(g.h.Uses, "kv") || slices.Contains(g.h.Uses, "workspace.read")) {
 			return errors.New("local session required")
@@ -523,13 +542,7 @@ func (m *mount) update(ctx context.Context, h *Host, w, height int, sidebar bool
 		return fmt.Errorf("%s returned no view", g.h.Handler)
 	}
 	b.root = result.View
-	b.lineLimit = InlineLines
-	if sidebar {
-		b.lineLimit = SidebarLines
-	}
-	if m.panel.Command != "" && m.panel.Placement != "abovePrompt" {
-		b.lineLimit--
-	}
+	b.lineLimit = size.lineLimit
 	if m.frame.Warning != "" {
 		b.lineLimit--
 	}
