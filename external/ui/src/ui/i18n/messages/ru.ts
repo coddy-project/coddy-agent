@@ -533,6 +533,9 @@ export const messagesRu: Record<string, string> = {
   "appearance.notifications.blinkToggle": "Статус чата на значке вкладки",
   "appearance.notifications.blinkHint":
     "Сиреневая точка означает, что ход завершён. Красный восклицательный знак указывает на ошибку. Когда агент ждёт ответа или разрешения, мигает вопросительный знак. Если в системе ограничена анимация, он не мигает. Разрешение браузера не нужно.",
+  "appearance.notifications.soundsToggle": "Звуки уведомлений",
+  "appearance.notifications.soundsHint":
+    "В фоне прозвучит один сигнал. Следующего не будет, пока Вы не вернётесь в Coddy. Разрешение на системные уведомления не нужно.",
   "appearance.notifications.denied":
     "Браузер запретил уведомления для этого сайта. Разрешите их в настройках сайта в браузере и включите переключатель.",
   "appearance.notifications.insecure":

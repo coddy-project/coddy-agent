@@ -97,6 +97,15 @@ func TestWebUIInstallableAppFeature(t *testing.T) {
 		{`^it shows nothing while another window of the app has the focus$`,
 			"src/ui/pwa/serviceWorkerScript.test.ts",
 			"the service worker shows nothing while another window of the app has the focus"},
+		{`^sound starts off and can be enabled without system notifications$`,
+			"src/ui/pwa/NotificationsSetting.test.tsx",
+			"Settings → Appearance → Notifications notification sounds are off by default and the one switch works independently of system notifications"},
+		{`^only the first background event chimes until the user returns$`,
+			"src/ui/pwa/notificationSounds.test.ts",
+			"notification sound chimes once across kinds and chats until Coddy is visible and focused again"},
+		{`^the service worker grants one chime across tabs until the user returns$`,
+			"src/ui/pwa/serviceWorkerScript.test.ts",
+			"the away sound grants one cue across tabs until a visible focused return"},
 	}
 
 	suite := godog.TestSuite{

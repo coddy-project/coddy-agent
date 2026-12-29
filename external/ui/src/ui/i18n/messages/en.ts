@@ -509,6 +509,9 @@ export const messagesEn: Record<string, string> = {
   "appearance.notifications.blinkToggle": "Chat status on the tab icon",
   "appearance.notifications.blinkHint":
     "A lilac dot means the turn finished. A red exclamation mark means it failed. A question mark pulses when the agent needs an answer or permission. With reduced motion it stays still. No browser permission needed.",
+  "appearance.notifications.soundsToggle": "Notification sounds",
+  "appearance.notifications.soundsHint":
+    "Play one sound for the first background event, then stay silent until you return to Coddy. No OS permission needed.",
   "appearance.notifications.denied":
     "The browser blocks notifications for this site. Allow them in the browser's site settings, then turn the switch on.",
   "appearance.notifications.insecure":

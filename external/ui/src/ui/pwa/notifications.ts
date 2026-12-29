@@ -19,6 +19,13 @@
  * Contract: DESIGN.md, "Installable app and notifications".
  */
 import { envStorageSuffix } from "../env/remoteEnv";
+import {
+  activeServiceWorker,
+  pageHasAttention,
+  requestAttentionSound,
+} from "./attentionState";
+
+export { adoptServiceWorker, pageHasAttention } from "./attentionState";
 
 export const CODDY_UI_NOTIFY_COOKIE = "coddy_ui_notify";
 
@@ -95,20 +102,6 @@ function writeNotifyCookie(on: boolean): void {
   document.cookie = `${CODDY_UI_NOTIFY_COOKIE}=on; Path=/; Max-Age=${MAX_AGE_SECONDS}; SameSite=Lax${secure}`;
 }
 
-let workerRegistration: ServiceWorkerRegistration | null = null;
-
-/** adoptServiceWorker hands notices to the registered worker (serviceWorker.ts). */
-export function adoptServiceWorker(
-  reg: ServiceWorkerRegistration | null,
-): void {
-  workerRegistration = reg;
-}
-
-/** activeServiceWorker is the worker a notice goes to, or null. */
-export function activeServiceWorker(): ServiceWorker | null {
-  return workerRegistration?.active ?? null;
-}
-
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -167,14 +160,6 @@ export function disableNotifications(): void {
   emit();
 }
 
-/** pageHasAttention: the person is looking at this page right now. */
-export function pageHasAttention(): boolean {
-  if (typeof document === "undefined") {
-    return false;
-  }
-  return document.visibilityState === "visible" && document.hasFocus();
-}
-
 export type AttentionKind =
   | "turn_finished"
   | "turn_failed"
@@ -214,27 +199,32 @@ export function noticeTag(notice: AttentionNotice, env: string): string {
  * focus, or to the browser).
  */
 export function notifyAttention(notice: AttentionNotice): boolean {
-  if (!notificationsActive() || pageHasAttention()) {
-    return false;
-  }
+  if (pageHasAttention()) return false;
+  const sound = requestAttentionSound();
+  if (!notificationsActive()) return false;
   const env = envStorageSuffix();
   const tag = noticeTag(notice, env);
   const lang =
     typeof document !== "undefined" ? document.documentElement.lang : "";
   const worker = activeServiceWorker();
   if (worker) {
-    worker.postMessage({
-      type: SW_NOTIFY,
-      title: notice.title,
-      body: notice.body,
-      tag,
-      sessionId: notice.sessionId,
-      env,
-      url: sessionAddress(notice.sessionId),
-      lang,
-    });
-    dispatchAttention();
-    return true;
+    try {
+      worker.postMessage({
+        type: SW_NOTIFY,
+        title: notice.title,
+        body: notice.body,
+        tag,
+        sessionId: notice.sessionId,
+        env,
+        url: sessionAddress(notice.sessionId),
+        lang,
+        ...(sound ? { silent: true } : {}),
+      });
+      dispatchAttention();
+      return true;
+    } catch {
+      // The worker can become redundant; use the page fallback.
+    }
   }
   try {
     const shown = new Notification(notice.title, {
@@ -242,6 +232,7 @@ export function notifyAttention(notice: AttentionNotice): boolean {
       tag,
       icon: "/icon-192.png",
       ...(lang ? { lang } : {}),
+      ...(sound ? { silent: true } : {}),
     });
     shown.onclick = () => {
       try {

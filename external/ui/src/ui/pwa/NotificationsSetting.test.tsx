@@ -11,6 +11,7 @@ import { NotificationsSetting } from "./NotificationsSetting";
 import { AppearanceThemePicker } from "../theme/AppearanceModal";
 import { CODDY_UI_NOTIFY_COOKIE, readNotifyCookie } from "./notifications";
 import { CODDY_UI_TAB_BLINK_COOKIE, readTabBlinkCookie } from "./tabBlink";
+import { readNotificationSoundsPreference } from "./notificationSounds";
 import {
   installFakeNotification,
   type FakeNotificationClass,
@@ -24,6 +25,7 @@ let Fake: FakeNotificationClass;
 
 beforeEach(() => {
   initLocale("en");
+  window.localStorage.clear();
   document.cookie = `${CODDY_UI_NOTIFY_COOKIE}=; Path=/; Max-Age=0`;
   document.cookie = `${CODDY_UI_TAB_BLINK_COOKIE}=; Path=/; Max-Age=0`;
   Fake = installFakeNotification("default");
@@ -31,6 +33,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.unstubAllGlobals();
   vi.mocked(telegramLaunch).mockReturnValue(null);
   document.cookie = `${CODDY_UI_NOTIFY_COOKIE}=; Path=/; Max-Age=0`;
@@ -77,6 +80,26 @@ describe("Settings → Appearance → Notifications", () => {
     });
     expect(theSwitch()).not.toBeChecked();
     expect(readNotifyCookie()).toBe(false);
+  });
+
+  test("notification sounds are off by default and the one switch works independently of system notifications", () => {
+    Fake.permission = "denied";
+    render(<NotificationsSetting />);
+    const sound = screen.getByTestId(
+      "appearance-notification-sounds-switch",
+    ) as HTMLInputElement;
+    expect(sound).not.toBeChecked();
+    expect(readNotificationSoundsPreference()).toBe(false);
+    fireEvent.click(sound);
+    expect(sound).toBeChecked();
+    expect(readNotificationSoundsPreference()).toBe(true);
+    expect(Fake.requestPermission).not.toHaveBeenCalled();
+    expect(theSwitch()).not.toBeChecked();
+    expect(screen.getAllByRole("switch")).toHaveLength(3);
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    fireEvent.click(sound);
+    expect(sound).not.toBeChecked();
+    expect(readNotificationSoundsPreference()).toBe(false);
   });
 
   test("the tab blink switch asks for nothing and is remembered here", async () => {
@@ -126,7 +149,6 @@ describe("Settings → Appearance → Notifications", () => {
     expect(
       screen.getByTestId("appearance-notifications-status"),
     ).toHaveTextContent("This browser shows no notifications from web pages.");
-    // The blink switch needs no notification support and still works here.
     const blink = screen.getByTestId(
       "appearance-tab-blink-switch",
     ) as HTMLInputElement;
@@ -143,6 +165,15 @@ describe("Settings → Appearance → Notifications", () => {
     render(<NotificationsSetting />);
     expect(screen.getByText("Уведомления")).toBeInTheDocument();
     expect(screen.getByText("Системные уведомления")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Пояснение: Звуки уведомлений" }),
+    );
+    expect(
+      screen.getByText(/пока Вы не вернётесь в Coddy/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("switch", { name: "Звуки уведомлений" }),
+    ).not.toBeChecked();
   });
 
   test("is not there inside the Telegram Mini App", () => {

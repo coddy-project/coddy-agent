@@ -44,12 +44,13 @@ export function installFakeNotification(
 const attentionSpies: { mockRestore: () => void }[] = [];
 
 /** setPageAttention makes the page look watched (visible and focused) or not. */
-export function setPageAttention(watched: boolean): void {
+export function setPageAttention(
+  watched: boolean,
+  visibility: DocumentVisibilityState = watched ? "visible" : "hidden",
+): void {
   restorePageAttention();
   attentionSpies.push(
-    vi
-      .spyOn(document, "visibilityState", "get")
-      .mockReturnValue(watched ? "visible" : "hidden"),
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(visibility),
     vi.spyOn(document, "hasFocus").mockReturnValue(watched),
   );
 }

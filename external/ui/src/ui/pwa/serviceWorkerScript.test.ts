@@ -15,6 +15,7 @@ type Listener = (event: any) => void;
 type FakeClient = {
   id: string;
   focused: boolean;
+  visibilityState: DocumentVisibilityState;
   focus: ReturnType<typeof vi.fn>;
   postMessage: ReturnType<typeof vi.fn>;
 };
@@ -27,7 +28,13 @@ let skipWaiting: ReturnType<typeof vi.fn>;
 let claim: ReturnType<typeof vi.fn>;
 
 function client(id: string, focused = false): FakeClient {
-  return { id, focused, focus: vi.fn(async () => {}), postMessage: vi.fn() };
+  return {
+    id,
+    focused,
+    visibilityState: "visible",
+    focus: vi.fn(async () => {}),
+    postMessage: vi.fn(),
+  };
 }
 
 function boot() {
@@ -168,5 +175,60 @@ describe("the service worker", () => {
       notification: { close: vi.fn(), data },
     });
     expect(openWindow).toHaveBeenCalledWith("https://coddy.example/#/s/sess_a");
+  });
+});
+
+describe("the away sound", () => {
+  function requestSound(sourceId = "tab-1") {
+    return dispatch("message", {
+      data: { type: "coddy-sound-request" },
+      source: { id: sourceId },
+    });
+  }
+
+  test("grants one cue across tabs until a visible focused return", async () => {
+    await Promise.all([requestSound(), requestSound("tab-2")]);
+    expect(windows[0]!.postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: "coddy-play-sound",
+    });
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+    expect(showNotification).not.toHaveBeenCalled();
+
+    windows[1]!.focused = true;
+    await dispatch("message", {
+      data: { type: "coddy-attention-return" },
+      source: windows[1],
+    });
+    await requestSound();
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
+    windows[1]!.focused = false;
+    await requestSound("tab-2");
+    expect(windows[1]!.postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: "coddy-play-sound",
+    });
+  });
+
+  test("discards a pending request when the user returns during the focus check", async () => {
+    const pending = requestSound();
+    await dispatch("message", {
+      data: { type: "coddy-attention-return" },
+      source: windows[1],
+    });
+    await pending;
+    expect(windows[0]!.postMessage).not.toHaveBeenCalled();
+    await requestSound("tab-2");
+    expect(windows[1]!.postMessage).toHaveBeenCalledOnce();
+  });
+
+  test("preserves silent OS notices without spending the cue", async () => {
+    await notify({ silent: true });
+    expect(showNotification).toHaveBeenCalledWith(
+      "Fix the build",
+      expect.objectContaining({ silent: true }),
+    );
+    await requestSound();
+    expect(windows[0]!.postMessage).toHaveBeenCalledExactlyOnceWith({
+      type: "coddy-play-sound",
+    });
   });
 });

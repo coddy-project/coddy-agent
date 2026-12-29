@@ -474,7 +474,7 @@ The web UI installs as an app and shows system notifications while it is in the 
   only when the switch cannot be turned on here - blocked by the browser, an insecure page, a browser
   without notifications - in which case the switch is disabled. Turning it on asks the browser for
   the permission inside that click; the choice is the cookie **`coddy_ui_notify`**, client-side like
-  the theme. Not rendered inside the Telegram Mini App.
+  the theme. The whole block is not rendered inside the Telegram Mini App.
 - **Chat status on the tab icon** (issue #834). The second **`SwitchField`**
   (**`appearance-tab-blink-switch`**) is off by default. It uses **`coddy_ui_tab_blink`**
   independently of system notifications, requires no browser permission and works over HTTP.
@@ -484,12 +484,18 @@ The web UI installs as an app and shows system notifications while it is in the 
   exclamation mark (**`/coddy-favicon-alert.svg`**), then a finished turn, a static lilac dot.
   Settling a child request clears only that request. Viewing a chat in the focused tab clears
   that chat. With no pending chats or the switch off, restore all original icons and stop watching.
-- **When a notice is shown.** Only while the page does not have the person's attention (hidden, or
-  its window not focused) and, through the service worker, only while no window of the app has the
-  focus. A tab announces only the chats it follows - the one on screen and the ones it sent a prompt
-  to (**`AttentionTracker`**): the end of a turn (from **`turn_ended`**, worded from the turn
-  stream's error when it failed), a permission request, a question, a background subagent's prompt
-  that arrives live (never one the stream replays on connect).
+- **Notification sounds.** One switch, off by default, stored per browser and independent of system
+  notifications and tab icon status. The first eligible event while away plays a short built-in
+  chime. Later events still update the tab icon when enabled, but do not chime again until the
+  user returns to Coddy. Audio needs no OS notification permission.
+- **When a notice or sound fires.** Only while the page does not have the person's attention
+  (hidden, or its window not focused) and, through the service worker, only while no window of the
+  app has the focus; a tab of Coddy must stay open, and browsers may require a page interaction
+  after a reload before allowing audio playback. A tab announces only the chats it follows - the one
+  on screen and the ones it sent a prompt to (**`AttentionTracker`**): the end of a turn (from
+  **`turn_ended`**, worded from the turn stream's error when it failed), a permission request, a
+  question, a background subagent's prompt that arrives live (never one the stream replays on
+  connect).
 - **One notice per occurrence.** The tag is **`coddy:<environment>:<session>:<kind>:<key>`**,
   where the key is what every tab hears alike: the server's time of the turn's end, the tool call's
   or the request's id. The service worker shows a tag once within 30 seconds.
