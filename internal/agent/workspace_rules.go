@@ -70,14 +70,16 @@ func (a *Agent) projectSkills(folder workspace.Folder) map[string]*skills.Skill 
 		return nil
 	}
 	catalog := skills.ProjectSkills(a.cfg.Skills.SearchDirs(), folder.Path, a.cfg.Paths.Home, a.managedSkillsDir())
-	if allowlist != nil {
-		for name := range catalog {
-			if !skills.AllowsName(allowlist, name) {
-				delete(catalog, name)
-			}
+	if allowlist == nil || len(catalog) == 0 {
+		return catalog
+	}
+	visible := make(map[string]*skills.Skill, min(len(allowlist), len(catalog)))
+	for _, name := range allowlist {
+		if sk := catalog[name]; sk != nil {
+			visible[name] = sk
 		}
 	}
-	return catalog
+	return visible
 }
 
 func (a *Agent) loadProjectSkill(project, name string) (string, error) {
@@ -99,9 +101,13 @@ func (a *Agent) loadProjectSkill(project, name string) (string, error) {
 	return "", fmt.Errorf("load_skill: no accessible skill %q in project %q", name, project)
 }
 
+func (a *Agent) advertiseProjectSkills() bool {
+	return a.cfg.Skills.AutoDiscoveryEnabled() && (a.subagent == nil ||
+		(slices.Contains(a.subagent.Tools, loadSkillToolName) && !a.toolsetHidesTool(loadSkillToolName)))
+}
+
 func (a *Agent) writeProjectCatalog(b *strings.Builder, folder workspace.Folder) {
-	if a.cfg.Skills.AutoDiscoveryEnabled() && (a.subagent == nil ||
-		(slices.Contains(a.subagent.Tools, loadSkillToolName) && !a.toolsetHidesTool(loadSkillToolName))) {
+	if a.advertiseProjectSkills() {
 		catalog := a.projectSkills(folder)
 		for _, name := range slices.Sorted(maps.Keys(catalog)) {
 			fmt.Fprintf(b, "  - load_skill: project=%q skill=%q (pass as name): %.256q\n", folder.Name, name, catalog[name].Description)
@@ -113,8 +119,13 @@ func (a *Agent) writeProjectCatalog(b *strings.Builder, folder workspace.Folder)
 	defs := a.subagentDefinitionsAt(folder.Path)
 	entries := subagents.BuildCatalog(defs, a.cfg.Subagents.ResolvedProjectTrust(), subagents.CanonicalWorkspace(folder.Path), subagents.NewTrustStore(a.cfg.Paths.Home))
 	for _, entry := range entries {
-		if entry.Scope == subagents.ScopeProject && !entry.Hidden {
-			fmt.Fprintf(b, "  - spawn_agent: project=%q agent=%q, trust=%s: %.256q\n", folder.Name, entry.Name, entry.Trust, entry.Description)
+		if entry.Scope != subagents.ScopeProject || entry.Hidden {
+			continue
 		}
+		fmt.Fprintf(b, "  - spawn_agent: project=%q agent=%q, trust=%s", folder.Name, entry.Name, entry.Trust)
+		if entry.Trusted {
+			fmt.Fprintf(b, ": %.256q", entry.Description)
+		}
+		b.WriteByte('\n')
 	}
 }

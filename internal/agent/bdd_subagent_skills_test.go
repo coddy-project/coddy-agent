@@ -43,8 +43,11 @@ func TestSubagentSkillsFeature(t *testing.T) {
 	var rig *subagentRig
 	var child *session.State
 	var baselineTools []string
-	spawn := func(list []string) error {
+	spawn := func(list []string, resume bool) error {
 		args := map[string]any{"agent": "frontend", "prompt": "Check the implementation."}
+		if resume {
+			args["resume"] = child.ID
+		}
 		if list != nil {
 			args["skills"] = list
 		}
@@ -61,6 +64,9 @@ func TestSubagentSkillsFeature(t *testing.T) {
 		if env.Status != "succeeded" {
 			return fmt.Errorf("spawn result = %s", result)
 		}
+		if resume && env.Session != child.ID {
+			return fmt.Errorf("resumed session %q, want %q", env.Session, child.ID)
+		}
 		children := rig.childStates()
 		child = children[len(children)-1]
 		return nil
@@ -68,14 +74,28 @@ func TestSubagentSkillsFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			sc.Given(`^a frontend subagent with only the UI review skill by default$`, func() {
+				baselineTools = nil
 				rig = newSubagentRig(t, nil)
 				rig.approvedDefinition("frontend", "allowskills: [ui-review]\n")
 				writeSubagentTestSkill(t, rig.cwd, "ui-review", "")
 				writeSubagentTestSkill(t, rig.cwd, "api-contract", "")
 				rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })
 			})
-			sc.When(`^the parent delegates to frontend without selecting skills$`, func() error { return spawn(nil) })
-			sc.When(`^the parent delegates to frontend with the "([^"]+)" skill$`, func(name string) error { return spawn([]string{name}) })
+			sc.When(`^the parent delegates to frontend without selecting skills$`, func() error { return spawn(nil, false) })
+			sc.When(`^the parent delegates to frontend with the "([^"]+)" skill$`, func(name string) error { return spawn([]string{name}, false) })
+			sc.When(`^the parent delegates to frontend with an empty skill list$`, func() error { return spawn([]string{}, false) })
+			sc.When(`^the parent resumes frontend without selecting skills$`, func() error { return spawn(nil, true) })
+			sc.When(`^the parent resumes frontend with the "([^"]+)" skill$`, func(name string) error { return spawn([]string{name}, true) })
+			sc.Then(`^the latest request advertises (no skills|only the "api-contract" skill)$`, func(selection string) error {
+				p := rig.childProviderOf(child)
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				prompt := p.requests[len(p.requests)-1][0].Content
+				if strings.Contains(prompt, "DESC_ui-review") || strings.Contains(prompt, "DESC_api-contract") != (selection != "no skills") {
+					return fmt.Errorf("expected %s in the latest system prompt", selection)
+				}
+				return nil
+			})
 			sc.Then(`^the child sees only the "([^"]+)" skill$`, func(want string) error {
 				provider := rig.childProviderOf(child)
 				prompt, ok := provider.firstSystemPrompt()

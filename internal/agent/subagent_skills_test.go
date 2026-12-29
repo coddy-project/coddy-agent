@@ -160,15 +160,29 @@ func TestSubagentSkillsAttachedProjectToolset(t *testing.T) {
 			}
 			ag := NewAgent(cfg, st, nil, nil)
 			ag.state = &groupRulesTestState{st, group}
-			ag.setToolOffer(llmTransport{model: "fake/model"})
-			if !ag.toolsetHidesTool(loadSkillToolName) {
-				t.Fatal("fixture toolset does not hide load_skill")
-			}
-			docs := ag.standingParts().Docs
-			if got := strings.Contains(docs, `skill="visible" (pass as name): "DESC_visible"`); got == tc.child {
-				t.Fatalf("attached skill advertised = %t, want %t", got, !tc.child)
+			for _, model := range []string{"fake/full", "fake/model", "fake/full"} {
+				ag.setToolOffer(llmTransport{model: model})
+				want := !tc.child || model == "fake/full"
+				docs := ag.standingParts().Docs
+				if got := strings.Contains(docs, `skill="visible" (pass as name): "DESC_visible"`); got != want {
+					t.Errorf("%s: attached skill advertised = %t, want %t", model, got, want)
+				}
 			}
 		})
+	}
+}
+
+func TestAttachedProjectCatalogWithholdsUnapprovedDescription(t *testing.T) {
+	project := t.TempDir()
+	if err := writeRuleDoc(filepath.Join(project, ".coddy/agents/helper.md"), []string{"description: PRIVATE_DESCRIPTION"}, "Role"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Paths: config.Paths{Home: t.TempDir()}}
+	ag := NewAgent(cfg, &session.State{CWD: t.TempDir()}, nil, nil)
+	var catalog strings.Builder
+	ag.writeProjectCatalog(&catalog, workspace.Folder{Name: "app", Path: project, Access: "workspace"})
+	if !strings.Contains(catalog.String(), `agent="helper"`) || strings.Contains(catalog.String(), "PRIVATE_DESCRIPTION") {
+		t.Fatalf("expected the name but not the unapproved description: %q", catalog.String())
 	}
 }
 

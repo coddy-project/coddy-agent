@@ -2,23 +2,29 @@ package skills
 
 import "slices"
 
-// AllowsName reports whether an allowlist admits a canonical command name.
-// A nil allowlist admits all skills; an explicit empty one admits none.
-func AllowsName(allowlist []string, name string) bool {
-	return allowlist == nil || name != "" && slices.Contains(allowlist, name)
-}
-
 // FilterAllowed keeps the catalog's order and precedence without modifying it.
 func FilterAllowed(catalog []*Skill, allowlist []string) []*Skill {
 	if allowlist == nil {
 		return catalog
 	}
-	if len(allowlist) == 0 {
+	if len(allowlist) == 0 || len(catalog) == 0 {
 		return nil
 	}
-	var visible []*Skill
+	// A short selection is cheaper to scan than to index (BenchmarkFilterAllowed).
+	var index map[string]bool
+	if len(allowlist) > 16 {
+		index = make(map[string]bool, len(allowlist))
+		for _, name := range allowlist {
+			index[name] = true
+		}
+	}
+	visible := make([]*Skill, 0, min(len(catalog), len(allowlist)))
 	for _, sk := range catalog {
-		if sk != nil && AllowsName(allowlist, CanonicalCommandName(sk)) {
+		if sk == nil {
+			continue
+		}
+		name := CanonicalCommandName(sk)
+		if index[name] || index == nil && slices.Contains(allowlist, name) {
 			visible = append(visible, sk)
 		}
 	}

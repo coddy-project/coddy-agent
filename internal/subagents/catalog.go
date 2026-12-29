@@ -3,6 +3,7 @@ package subagents
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -65,8 +66,8 @@ func BuildCatalog(defs []*Definition, policy, workspace string, store *TrustStor
 		}
 		trust := Decide(d, policy, workspace, store)
 		var defaults []string
-		if trust == TrustTrusted && d.AllowSkills != nil {
-			defaults = cloneSkillNames(d.AllowSkills)
+		if trust == TrustTrusted {
+			defaults = slices.Clone(d.AllowSkills)
 		}
 		out = append(out, CatalogEntry{
 			Name:          d.Name,

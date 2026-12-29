@@ -53,9 +53,8 @@ func SpawnAgentTool() *tooling.Tool {
 					"skills": map[string]interface{}{
 						"type":  "array",
 						"items": map[string]interface{}{"type": "string"},
-						"description": "Skill names for the child, replacing the definition's allowskills for this run: omit to use the definition's default set (every available skill when it declares none), " +
-							"and [] for no skills at all. On resume, omitting skills keeps the run's earlier explicit list, or the definition's default set when it had none. " +
-							"Each entry is a canonical skill name, not a path or a pattern; an unavailable name selects nothing.",
+						"description": "Slash command names without /, replacing allowskills. [] selects none. Unavailable names are skipped. " +
+							"If omitted, use the definition's default (all if unset). On resume, omission keeps the last explicit list, including [].",
 					},
 					"background": map[string]interface{}{
 						"type":        "boolean",
