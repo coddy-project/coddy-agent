@@ -86,6 +86,8 @@ export type TranscriptItem =
       createdAtUtc?: string;
       /** Inline file attachments sent with this message. */
       files?: TranscriptFile[];
+      /** Client-only placeholder shown until the server transcript confirms the send. */
+      optimistic?: true;
     }
   | {
       /**
