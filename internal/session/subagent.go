@@ -154,6 +154,11 @@ type SubagentSpec struct {
 	Role string
 	// Tools is the effective tool set the child may call.
 	Tools []string
+	// SkillPolicy combines the parent's limits with the definition's.
+	SkillPolicy skills.Policy
+	// SkillsOverride is the caller's explicit choice, including an empty
+	// list. On resume, nil keeps any explicit choice saved in the bundle.
+	SkillsOverride []string
 	// Spawns is the spawn allowlist of the child's definition (already
 	// scope-filtered by the runtime): the names the child itself may
 	// delegate to, including one level past subagents.max_depth.
@@ -197,7 +202,7 @@ type SubagentSpec struct {
 	// Resume reopens the finished child ID of ParentSessionID instead of
 	// creating it: the run continues the transcript the earlier runs left in
 	// the child's bundle. Everything else in the spec is this run's own and
-	// replaces the earlier run's, except the title, which the child keeps.
+	// replaces the earlier run's, except the title and an omitted skill override.
 	Resume bool
 }
 
@@ -273,13 +278,11 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 
 	active := m.activeCfg()
 	system := strings.TrimSpace(spec.Kind) != ""
-	var loadedSkills []*skills.Skill
-	if !system {
-		loadedSkills, err = m.loadSkills(cwd, active)
-		if err != nil {
-			m.log.Warn("failed to load skills for subagent", "error", err)
-		}
+	override := spec.SkillsOverride
+	if override == nil && prior != nil {
+		override = prior.Meta.SubagentSkillsOverride
 	}
+	policy := spec.SkillPolicy.Narrow(override, nil)
 
 	mode := ModeAgent
 	switch strings.ToLower(strings.TrimSpace(spec.Mode)) {
@@ -292,7 +295,6 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 		ID:                  id,
 		CWD:                 cwd,
 		Mode:                mode,
-		Skills:              loadedSkills,
 		SelectedModelID:     strings.TrimSpace(spec.SelectedModelID),
 		SelectedReasoning:   strings.TrimSpace(spec.SelectedReasoning),
 		SelectedServiceTier: spec.SelectedServiceTier,
@@ -319,6 +321,8 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 		MaxTurns:        spec.MaxTurns,
 		Role:            spec.Role,
 		Tools:           spec.Tools,
+		SkillPolicy:     policy,
+		SkillsOverride:  override,
 		ProjectMCPTools: spec.ProjectMCPTools,
 		Spawns:          spec.Spawns,
 		Kind:            strings.TrimSpace(spec.Kind),
@@ -327,6 +331,11 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 		FallbackModels:  spec.FallbackModels,
 		Scheduler:       spec.Scheduler,
 	})
+	loadedSkills, err := m.loadSkillsForState(state, active)
+	if err != nil {
+		m.log.Warn("failed to load skills for subagent", "error", err)
+	}
+	state.ReplaceSkills(loadedSkills)
 	title := strings.TrimSpace(spec.Title)
 	if prior != nil {
 		restoreChildTranscript(state, prior)

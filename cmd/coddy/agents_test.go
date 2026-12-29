@@ -66,6 +66,29 @@ func TestAgentsListShowsBuiltinsAndProjectTrustState(t *testing.T) {
 	}
 }
 
+func TestAgentsTrustShowsSkillLimits(t *testing.T) {
+	cfg, ws := agentsTestConfig(t)
+	path := filepath.Join(ws, ".coddy", "agents", "reviewer.md")
+	for _, tc := range []struct{ header, want string }{
+		{"", "all available"},
+		{"skills: []", "[]"},
+		{"skills: [review]", `["review"]`},
+	} {
+		body := "---\ndescription: Check code\n" + tc.header + "\ndisallowed_skills: [deploy]\n---\nCheck it.\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := agentsTrust(&out, cfg, ws, "reviewer"); err != nil {
+			t.Fatal(err)
+		}
+		before, _, ok := strings.Cut(out.String(), "Approved.")
+		if !ok || !strings.Contains(before, "  skills:            "+tc.want+"\n") || !strings.Contains(before, `disallowed_skills: ["deploy"]`) {
+			t.Fatalf("missing skill limits before approval: %s", out.String())
+		}
+	}
+}
+
 func TestAgentsTrustAndUntrustRoundTrip(t *testing.T) {
 	cfg, ws := agentsTestConfig(t)
 	receipt := filepath.Join(cfg.Paths.Home, subagents.TrustFileName)

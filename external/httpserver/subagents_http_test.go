@@ -204,7 +204,7 @@ func catalogRow(t *testing.T, body map[string]interface{}, name string) map[stri
 func TestSubagentCatalogServesTheDeclaredBounds(t *testing.T) {
 	rig := newSubagentEdgeRig(t)
 	writeProjectDefinition(t, rig.root, "bounded", "---\ndescription: lives in the project workspace\n"+
-		"tools: read, grep\ndisallowed_tools: run_command\npermission_mode: ask\ntimeout_seconds: 120\nmax_turns: 7\nbackground: true\n---\n"+
+		"skills: [review]\ndisallowed_skills: [deploy]\ntools: read, grep\ndisallowed_tools: run_command\npermission_mode: ask\ntimeout_seconds: 120\nmax_turns: 7\nbackground: true\n---\n"+
 		"You review code and report findings.\n")
 
 	status, body := rig.request(t, http.MethodGet, "/coddy/subagents", nil, nil)
@@ -212,6 +212,11 @@ func TestSubagentCatalogServesTheDeclaredBounds(t *testing.T) {
 		t.Fatalf("catalog status %d body %v", status, body)
 	}
 	row := catalogRow(t, body, "bounded")
+	allowed, _ := row["skills"].([]any)
+	blocked, _ := row["disallowed_skills"].([]any)
+	if row["needs_approval"] != true || len(allowed) != 1 || allowed[0] != "review" || len(blocked) != 1 || blocked[0] != "deploy" {
+		t.Fatalf("missing skill limits before approval: %v", row)
+	}
 	tools, _ := row["tools"].([]interface{})
 	if len(tools) != 2 || tools[0] != "read" || tools[1] != "grep" {
 		t.Fatalf("tools = %v", row["tools"])

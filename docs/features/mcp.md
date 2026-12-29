@@ -263,7 +263,7 @@ limit for the first time.
 The HTTP gateway (build tag `http`) exposes the merged server list with probed tool
 inventories and toggle endpoints under **`/coddy/mcp*`** (see `docs/reference/http-api.md`), and the
 bundled web UI shows them under **Settings -> MCP servers**: status dot per server, a
-`global` / `local` scope badge, expandable tool list with per-tool switches, and a
+scope badge (`global` for the user file, `local` for the project file), expandable tool list with per-tool switches, and a
 Cursor-style JSON editor for mcp.json entries with a scope picker (global writes
 `~/.coddy/mcp.json`, local writes `./.coddy/mcp.json`). Global switches persist
 into their defining file; project switches persist in the operator's home.

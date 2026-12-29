@@ -72,7 +72,7 @@ func (a *Agent) standingParts() *session.RulesPrompt {
 	inputs := strings.Join(append([]string{home, cwd}, a.cfg.Instructions.Files...), "\x00")
 	if grouped {
 		groupJSON, _ := json.Marshal(group) // Group contains only strings and slices.
-		inputs += fmt.Sprintf("\x00%s\x00%t\x00%s", groupJSON, a.cfg.Rules.AutoDiscoverEnabled(), strings.Join(a.cfg.Rules.Systems, "\x00"))
+		inputs += fmt.Sprintf("\x00%s\x00%t\x00%t\x00%s", groupJSON, a.advertiseProjectSkills(), a.cfg.Rules.AutoDiscoverEnabled(), strings.Join(a.cfg.Rules.Systems, "\x00"))
 	}
 	cached, generation := rs.CachedRulesPrompt(inputs)
 	if cached != nil {

@@ -88,6 +88,9 @@ type Definition struct {
 	// Tools is an allowlist of tool names or prefix* patterns; empty means
 	// everything the parent has.
 	Tools []string
+	// Skills is an optional upper bound. An explicit empty list admits none.
+	Skills           []string
+	DisallowedSkills []string
 	// DisallowedTools is a denylist applied after Tools.
 	DisallowedTools []string
 	// PermissionMode is the requested mode (ask, accept_edits, bypass) or
@@ -127,24 +130,26 @@ type Definition struct {
 // frontmatter is the YAML header of a definition file. Aliases used by other
 // agents (Claude Code camelCase) are accepted so their files load unchanged.
 type frontmatter struct {
-	Name            string      `yaml:"name"`
-	Description     string      `yaml:"description"`
-	Model           string      `yaml:"model"`
-	Reasoning       string      `yaml:"reasoning"`
-	Effort          string      `yaml:"effort"`
-	Mode            string      `yaml:"mode"`
-	Tools           interface{} `yaml:"tools"`
-	DisallowedTools interface{} `yaml:"disallowed_tools"`
-	DisallowedAlias interface{} `yaml:"disallowedTools"`
-	PermissionMode  string      `yaml:"permission_mode"`
-	PermissionAlias string      `yaml:"permissionMode"`
-	MaxTurns        int         `yaml:"max_turns"`
-	MaxTurnsAlias   int         `yaml:"maxTurns"`
-	TimeoutSeconds  int         `yaml:"timeout_seconds"`
-	Background      bool        `yaml:"background"`
-	Isolation       string      `yaml:"isolation"`
-	Hidden          bool        `yaml:"hidden"`
-	Spawns          interface{} `yaml:"spawns"`
+	Name             string      `yaml:"name"`
+	Description      string      `yaml:"description"`
+	Model            string      `yaml:"model"`
+	Reasoning        string      `yaml:"reasoning"`
+	Effort           string      `yaml:"effort"`
+	Mode             string      `yaml:"mode"`
+	Tools            interface{} `yaml:"tools"`
+	Skills           yaml.Node   `yaml:"skills"`
+	DisallowedSkills yaml.Node   `yaml:"disallowed_skills"`
+	DisallowedTools  interface{} `yaml:"disallowed_tools"`
+	DisallowedAlias  interface{} `yaml:"disallowedTools"`
+	PermissionMode   string      `yaml:"permission_mode"`
+	PermissionAlias  string      `yaml:"permissionMode"`
+	MaxTurns         int         `yaml:"max_turns"`
+	MaxTurnsAlias    int         `yaml:"maxTurns"`
+	TimeoutSeconds   int         `yaml:"timeout_seconds"`
+	Background       bool        `yaml:"background"`
+	Isolation        string      `yaml:"isolation"`
+	Hidden           bool        `yaml:"hidden"`
+	Spawns           interface{} `yaml:"spawns"`
 }
 
 // IsolationWorktree runs a child in a git worktree of its own: a new branch
@@ -176,6 +181,14 @@ func Parse(path string, data []byte) (*Definition, error) {
 	var meta frontmatter
 	if err := yaml.Unmarshal([]byte(fm), &meta); err != nil {
 		return nil, fmt.Errorf("%s: frontmatter: %w", path, err)
+	}
+	allowedSkills, err := skillNamesFromNode(&meta.Skills)
+	if err != nil {
+		return nil, fmt.Errorf("%s: skills: %w", path, err)
+	}
+	deniedSkills, err := skillNamesFromNode(&meta.DisallowedSkills)
+	if err != nil {
+		return nil, fmt.Errorf("%s: disallowed_skills: %w", path, err)
 	}
 
 	name := strings.TrimSpace(meta.Name)
@@ -245,23 +258,25 @@ func Parse(path string, data []byte) (*Definition, error) {
 
 	sum := sha256.Sum256(data)
 	return &Definition{
-		Name:            name,
-		Description:     description,
-		Model:           strings.TrimSpace(meta.Model),
-		Reasoning:       firstNonEmpty(strings.ToLower(strings.TrimSpace(meta.Reasoning)), strings.ToLower(strings.TrimSpace(meta.Effort))),
-		Mode:            mode,
-		Tools:           stringList(meta.Tools),
-		DisallowedTools: denied,
-		PermissionMode:  perm,
-		MaxTurns:        maxTurns,
-		TimeoutSeconds:  timeout,
-		Background:      meta.Background,
-		Isolation:       isolation,
-		Hidden:          meta.Hidden,
-		Spawns:          stringList(meta.Spawns),
-		Role:            role,
-		Path:            path,
-		Digest:          hex.EncodeToString(sum[:]),
+		Name:             name,
+		Description:      description,
+		Model:            strings.TrimSpace(meta.Model),
+		Reasoning:        firstNonEmpty(strings.ToLower(strings.TrimSpace(meta.Reasoning)), strings.ToLower(strings.TrimSpace(meta.Effort))),
+		Mode:             mode,
+		Tools:            stringList(meta.Tools),
+		Skills:           allowedSkills,
+		DisallowedSkills: deniedSkills,
+		DisallowedTools:  denied,
+		PermissionMode:   perm,
+		MaxTurns:         maxTurns,
+		TimeoutSeconds:   timeout,
+		Background:       meta.Background,
+		Isolation:        isolation,
+		Hidden:           meta.Hidden,
+		Spawns:           stringList(meta.Spawns),
+		Role:             role,
+		Path:             path,
+		Digest:           hex.EncodeToString(sum[:]),
 	}, nil
 }
 
@@ -297,6 +312,91 @@ func splitFrontmatter(data []byte) (body, fm string, ok bool) {
 		return "", "", false
 	}
 	return strings.Join(lines[end+1:], "\n"), strings.Join(lines[1:end], "\n"), true
+}
+
+// NormalizeSkillNames validates a list of canonical skill names, trimming
+// each entry, rejecting empty names, CSV commas, masks, paths and a leading
+// slash, and dropping duplicates while keeping the order of first occurrence.
+// Dots and colons stay valid, as CanonicalCommandName keeps them. A nil list
+// stays nil and a non-nil empty list stays a non-nil empty list, so "unset"
+// and "no skills" remain distinct.
+func NormalizeSkillNames(names []string) ([]string, error) {
+	if names == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, raw := range names {
+		name, err := normalizeSkillName(raw)
+		if err != nil {
+			return nil, err
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out, nil
+}
+
+// normalizeSkillName trims one skill name and refuses what is not a single
+// name: an empty or dot-only entry, a path (either separator, a leading slash
+// included), a CSV spelling and a glob mask. Canonical command names come from
+// a skill's folder or file stem and may carry dots and colons, so those pass.
+func normalizeSkillName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", fmt.Errorf("skill name is empty")
+	}
+	if name == "." || name == ".." {
+		return "", fmt.Errorf("invalid skill name %q", raw)
+	}
+	if strings.ContainsAny(name, `/\`) {
+		return "", fmt.Errorf("skill name must be a single name, not a path (got %q)", raw)
+	}
+	if strings.Contains(name, ",") {
+		return "", fmt.Errorf("skill name must be a single name, not a comma-separated list (got %q)", raw)
+	}
+	if strings.Contains(name, "*") {
+		return "", fmt.Errorf("skill name must be a single name, not a pattern (got %q)", raw)
+	}
+	return name, nil
+}
+
+// Preserve omitted (nil) vs explicit null or [] (empty) on both lists.
+func skillNamesFromNode(node *yaml.Node) ([]string, error) {
+	if node == nil || node.Kind == 0 {
+		return nil, nil
+	}
+	node = resolveYAMLAlias(node)
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag == "!!null" {
+			return []string{}, nil
+		}
+		return nil, fmt.Errorf("expected a list of skill names, got %s", node.ShortTag())
+	case yaml.SequenceNode:
+		names := make([]string, 0, len(node.Content))
+		for _, item := range node.Content {
+			item = resolveYAMLAlias(item)
+			if item == nil || item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+				return nil, fmt.Errorf("expected a list of skill names, got a non-string entry")
+			}
+			names = append(names, item.Value)
+		}
+		return NormalizeSkillNames(names)
+	default:
+		return nil, fmt.Errorf("expected a list of skill names, got %s", node.ShortTag())
+	}
+}
+
+// resolveYAMLAlias follows alias nodes to the value they point at.
+func resolveYAMLAlias(n *yaml.Node) *yaml.Node {
+	for n != nil && n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	return n
 }
 
 // stringList accepts a YAML list or a comma-separated string (Claude Code

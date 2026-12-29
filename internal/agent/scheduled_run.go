@@ -15,6 +15,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/skills"
 	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
@@ -113,10 +114,12 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	name := jobID
 	role := ""
 	maxTurns := 0
+	var skillPolicy skills.Policy
 	if def != nil {
 		name = def.Name
 		role = def.Role
 		maxTurns = def.MaxTurns
+		skillPolicy = skillPolicy.Narrow(def.Skills, def.DisallowedSkills)
 		perm = subagents.NarrowPermissionMode(perm, def.PermissionMode)
 	}
 	if def != nil && def.Mode != "" && mode == string(session.ModeAgent) {
@@ -252,6 +255,7 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 			SelectedReasoning: reasoning,
 			Title:             label,
 			Role:              role,
+			SkillPolicy:       skillPolicy,
 			Depth:             0,
 			MaxTurns:          maxTurns,
 			ConnectMCP:        connectMCP,

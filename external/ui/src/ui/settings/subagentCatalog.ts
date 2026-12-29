@@ -22,6 +22,9 @@ export type SubagentCatalogEntry = {
   trust: "trusted" | "needs_approval";
   trusted: boolean;
   needs_approval: boolean;
+  /** Omitted means all available, [] means none. */
+  skills?: string[];
+  disallowed_skills?: string[];
   /** Declared bounds. An absent field means "inherits", never "empty". */
   tools?: string[];
   disallowed_tools?: string[];
@@ -83,6 +86,15 @@ export function subagentDeclaredFacts(
     push("subagents.fact.denies", entry.disallowed_tools.join(", "));
   }
   push(
+    "subagents.fact.allowedSkills",
+    entry.skills === undefined
+      ? translate("subagents.fact.skillsAll")
+      : entry.skills.join(", ") || translate("subagents.fact.skillsNone"),
+  );
+  if (entry.disallowed_skills && entry.disallowed_skills.length > 0) {
+    push("subagents.fact.deniedSkills", entry.disallowed_skills.join(", "));
+  }
+  push(
     "subagents.fact.timeout",
     orInherited(
       entry.timeout_seconds ? formatSeconds(entry.timeout_seconds) : undefined,
@@ -128,5 +140,6 @@ function formatBytes(bytes: number): string {
 
 /** i18n key of the scope badge. */
 export function scopeBadgeKey(scope: SubagentScope): string {
-  return `subagents.scope.${scope}`;
+  if (scope === "builtin") return "subagents.scope.builtin";
+  return scope === "project" ? "settings.scope.local" : "settings.scope.global";
 }

@@ -145,7 +145,7 @@ func (m *Manager) reloadWorkspaceScopedState(ctx context.Context, st *State, tur
 		st.markMCPReloadPending()
 	}
 
-	loadedSkills, err := m.loadSkills(cwd, cfg)
+	loadedSkills, err := m.loadSkillsForState(st, cfg)
 	if err != nil {
 		m.log.Warn("failed to load skills on workspace switch", "error", err)
 	}

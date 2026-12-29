@@ -90,6 +90,37 @@ test("timeouts read as seconds under a minute and minutes above", () => {
 });
 
 test("scope badges have one dictionary key per scope", () => {
+  expect(scopeBadgeKey("user")).toBe("settings.scope.global");
   expect(scopeBadgeKey("builtin")).toBe("subagents.scope.builtin");
-  expect(scopeBadgeKey("project")).toBe("subagents.scope.project");
+  expect(scopeBadgeKey("project")).toBe("settings.scope.local");
+});
+
+test("skill bounds distinguish all, none and declared names for every trust state", () => {
+  for (const trusted of [true, false]) {
+    const facts = (over: Partial<SubagentCatalogEntry>) =>
+      factsByLabel(
+        entry({
+          trusted,
+          trust: trusted ? "trusted" : "needs_approval",
+          needs_approval: !trusted,
+          ...over,
+        }),
+      );
+    expect(facts({})["allowed skills"]).toBe("all available");
+    expect(facts({ skills: [] })["allowed skills"]).toBe("none");
+    expect(
+      facts({
+        skills: ["api-contract", "sql-review"],
+        disallowed_skills: ["unsafe"],
+      })["allowed skills"],
+    ).toBe("api-contract, sql-review");
+    expect(facts({ disallowed_skills: ["unsafe"] })["denied skills"]).toBe(
+      "unsafe",
+    );
+    expect(facts({ disallowed_skills: [] })["denied skills"]).toBeUndefined();
+  }
+  initLocale("ru");
+  const ru = factsByLabel(entry({ skills: [], disallowed_skills: ["unsafe"] }));
+  expect(ru["разрешённые скилы"]).toBe("ни одного");
+  expect(ru["запрещённые скилы"]).toBe("unsafe");
 });
