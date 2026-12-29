@@ -18,7 +18,7 @@ Feature: Modern MCP transport
     Then the modern server returns the tool result
 
   Scenario: Fall back to initialize when a server does not implement discovery
-    Given a legacy Streamable HTTP server that rejects server/discover with JSON-RPC -32601
+    Given a legacy Streamable HTTP server that rejects server/discover with HTTP 404 and JSON-RPC -32601
     When Coddy connects to the legacy server and calls its advertised tool
     Then the legacy server returns the tool result
 

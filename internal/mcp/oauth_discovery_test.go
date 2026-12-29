@@ -342,77 +342,70 @@ func TestOAuthMethodNotAllowedFallback(t *testing.T) {
 	}
 }
 
-// A server that answers server/discover with HTTP 404 JSON-RPC -32601 only
-// lacks discovery: the challenge probe continues with initialize.
-func TestOAuthInitializeChallengeAfterDiscoveryMethodNotFound(t *testing.T) {
-	var calls atomic.Int32
-	mux := http.NewServeMux()
-	srv := httptest.NewTLSServer(mux)
-	defer srv.Close()
-	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		calls.Add(1)
-		var msg struct {
-			Method string `json:"method"`
-		}
-		if json.NewDecoder(r.Body).Decode(&msg) != nil || r.Header.Get("Authorization") != "" {
-			t.Error("expected anonymous protocol discovery")
-		}
-		switch msg.Method {
-		case "server/discover":
-			if r.Header.Get("Mcp-Method") != msg.Method || r.Header.Get("MCP-Protocol-Version") != "2026-07-28" {
-				t.Error("missing discovery headers")
+func TestOAuthDiscoveryFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		rpcError  string
+		wantCalls int32
+		wantError string
+	}{
+		{"discovery header mismatch", http.StatusBadRequest, `{"code":-32020,"message":"sensitive"}`, 1, "-32020"},
+		{"initialize challenge", http.StatusUnauthorized, "", 2, ""},
+		{"unknown initialize method", http.StatusNotFound, methodNotFoundBody, 2, "-32601"},
+		{"unsupported version", http.StatusBadRequest, `{"code":-32022,"message":"sensitive"}`, 2, "-32022"},
+		{"missing endpoint", http.StatusNotFound, "", 3, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				step := calls.Add(1)
+				if step == 1 {
+					if tc.wantCalls == 1 {
+						serveModernHTTP(t, w, r, 0, "", tc.status, tc.rpcError)
+					} else {
+						serveModernHTTP(t, w, r, 0, "", http.StatusNotFound, methodNotFoundBody)
+					}
+					return
+				}
+				if r.Header.Get("Authorization") != "" || r.Header.Get("Mcp-Protocol-Version") != "" || r.Header.Get("Mcp-Method") != "" {
+					t.Error("expected anonymous legacy probe")
+				}
+				if step == 2 {
+					var rpc modernWireRequest
+					if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Method != "initialize" || rpc.Params.Meta != nil || rpc.Params.ProtocolVersion != latestHandshakeVersion {
+						t.Errorf("expected legacy initialize, got %s %s", r.Method, rpc.Method)
+					}
+					if tc.status != http.StatusUnauthorized {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(tc.status)
+						if tc.rpcError != "" {
+							_ = rpc.reply(w, "error", tc.rpcError)
+						}
+						return
+					}
+				} else if step != 3 || r.Method != http.MethodGet || r.Header.Get("Accept") != "text/event-stream" {
+					t.Errorf("unexpected request %d: %s", step, r.Method)
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer scope="read"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			defer srv.Close()
+			resource, err := parseOAuthURL(srv.URL)
+			if err != nil {
+				t.Fatal(err)
 			}
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"sensitive","data":{"method":"server/discover"}}}`))
-		case "initialize":
-			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+srv.URL+`/custom", scope="read"`)
-			w.WriteHeader(http.StatusUnauthorized)
-		default:
-			t.Errorf("unexpected challenge method %q", msg.Method)
-			w.WriteHeader(http.StatusBadRequest)
-		}
-	})
-	mux.HandleFunc("/custom", func(w http.ResponseWriter, _ *http.Request) {
-		writeOAuthDiscoveryFixture(t, w, map[string]any{"resource": srv.URL + "/mcp", "authorization_servers": []string{srv.URL}})
-	})
-	mux.HandleFunc(oauthServerMetadataPath, func(w http.ResponseWriter, _ *http.Request) {
-		writeOAuthDiscoveryFixture(t, w, map[string]any{"issuer": srv.URL, "authorization_endpoint": srv.URL + "/auth", "token_endpoint": srv.URL + "/token", "code_challenge_methods_supported": []string{"S256"}})
-	})
-	got, err := (&oauthClient{resource: srv.URL + "/mcp", issuer: "", roots: oauthTestRoots(srv)}).discoverOAuth(t.Context(), oauthChallenge{})
-	if err != nil || got.Challenge.Scope != "read" || calls.Load() != 2 {
-		t.Fatalf("missing POST challenge after discovery method not found: calls=%d, error=%v", calls.Load(), err)
-	}
-}
-
-// Recognized modern protocol errors keep their meaning: the probe does not
-// treat them as evidence of an absent discovery method.
-func TestOAuthDiscoveryModernErrorDoesNotFallBack(t *testing.T) {
-	var calls atomic.Int32
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		if r.Method != http.MethodPost || r.URL.Path != "/mcp" {
-			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		var msg struct {
-			Method string `json:"method"`
-		}
-		if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.Method != "server/discover" {
-			t.Errorf("unexpected challenge method %q", msg.Method)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32020,"message":"Header mismatch"}}`))
-	}))
-	defer srv.Close()
-	_, err := (&oauthClient{resource: srv.URL + "/mcp", issuer: "", roots: oauthTestRoots(srv)}).discoverOAuth(t.Context(), oauthChallenge{})
-	if err == nil || !strings.Contains(err.Error(), "-32020") || strings.Contains(err.Error(), "Header mismatch") || calls.Load() != 1 {
-		t.Fatalf("modern discovery error: calls=%d, error=%v", calls.Load(), err)
+			got, err := probeOAuthChallenge(t.Context(), srv.Client(), resource, false)
+			if calls.Load() != tc.wantCalls {
+				t.Errorf("got %d requests, want %d", calls.Load(), tc.wantCalls)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || strings.Contains(err.Error(), "sensitive") {
+					t.Fatalf("expected sanitized %s, got %v", tc.wantError, err)
+				}
+			} else if err != nil || got.Scope != "read" {
+				t.Fatalf("missing challenge: got %+v, error %v", got, err)
+			}
+		})
 	}
 }

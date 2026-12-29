@@ -61,14 +61,8 @@ func TestMCPModernTransportFeature(t *testing.T) {
 		var legacy *httptest.Server
 		var legacyRequests *atomic.Int32
 		var legacyGot string
-		sc.Step(`^a legacy Streamable HTTP server that rejects server/discover with JSON-RPC -32601$`, func() {
-			legacy, legacyRequests = startLegacyFallbackFixture(t, legacyFallbackFixture{
-				tool: "get_mcp_server_version",
-				text: "19.7.0",
-				reject: func(w http.ResponseWriter, rpc modernWireRequest) {
-					replyMethodNotFound(w, rpc, "Method not found")
-				},
-			})
+		sc.Step(`^a legacy Streamable HTTP server that rejects server/discover with HTTP 404 and JSON-RPC -32601$`, func() {
+			legacy, legacyRequests = legacyHTTPFixture(t, http.StatusNotFound, "2025-11-25", "")
 		})
 		sc.Step(`^Coddy connects to the legacy server and calls its advertised tool$`, func() error {
 			ctx := testCtx(t)

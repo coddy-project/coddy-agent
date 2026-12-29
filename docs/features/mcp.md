@@ -367,11 +367,10 @@ included, and nothing binary.
 For stdio and Streamable HTTP (including `remote`), Coddy starts with `server/discover`.
 Requests on the `2026-07-28` path carry the protocol version, client info and client
 capabilities in `params._meta`. Coddy tries `initialize` when the response indicates a
-legacy server, including an HTTP 404 carrying JSON-RPC error `-32601` on `server/discover`,
-or when the stdio discovery probe gets no answer. It recognizes `-32020`, `-32021` and
-`-32022` as modern protocol errors and does not downgrade on those codes. Coddy negotiates
-legacy versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`. Support for
-`2026-07-28` is limited to the tool flows described here.
+legacy server or when the stdio discovery probe gets no answer. It recognizes `-32020`,
+`-32021` and `-32022` as modern protocol errors and does not downgrade on those codes.
+Coddy negotiates legacy versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05`.
+Support for `2026-07-28` is limited to the tool flows described here.
 
 ### stdio (supported)
 
@@ -426,8 +425,9 @@ On POST it sets `Content-Type` and `Accept` itself. It reserves `MCP-Protocol-Ve
 `Mcp-Method`, `Mcp-Name`, `Mcp-Session-Id` and `Mcp-Param-*` and ignores configured
 values for those headers. URL-only entries (no `command`, no `type`) default to `http`.
 If the endpoint rejects POST in a way that indicates legacy SSE, Coddy tries SSE at the same URL.
-An HTTP 404 carrying JSON-RPC error `-32601` on `initialize` does not trigger a switch to SSE;
-on `server/discover` the same answer falls back to `initialize`.
+Some servers, including GitLab MCP 19.7.0, return HTTP 404 with JSON-RPC error `-32601`
+on `server/discover`. In that case Coddy sends one `initialize` POST. If `initialize`
+returns the same error, Coddy stops without sending a GET request for SSE.
 Coddy refuses HTTP redirects on MCP POST requests for both modern and legacy Streamable HTTP.
 
 Coddy limits incoming messages to 64 MiB per stdio line, HTTP JSON response body or
@@ -503,9 +503,9 @@ coddy mcp oauth my-mcp
 
 Append `--cwd DIR` to either command to select another workspace. For the initial MCP
 challenge, Coddy probes Streamable HTTP without credentials, starting with a
-`server/discover` POST and trying an `initialize` POST for older servers, including a server
-that answers discovery with HTTP 404 JSON-RPC `-32601`. For legacy SSE it uses GET. Coddy
-does not send configured `headers` on any of these OAuth probes.
+`server/discover` POST and trying an `initialize` POST under the same conditions as
+above. For legacy SSE it uses GET. Coddy does not send configured `headers` on any of
+these OAuth probes.
 It uses `resource_metadata` from the MCP server's `WWW-Authenticate` challenge on HTTP 401
 when present. Otherwise it tries `/.well-known/oauth-protected-resource`
 with the MCP endpoint's path appended, then `/.well-known/oauth-protected-resource` at the

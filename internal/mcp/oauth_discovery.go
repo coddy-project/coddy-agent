@@ -314,18 +314,17 @@ func probeOAuthChallenge(ctx context.Context, client *http.Client, resource *url
 			if err != nil {
 				return oauthChallenge{}, err
 			}
-			if method == methodDiscover && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound) {
-				_, readErr := readProtocolError(resp)
-				_ = resp.Body.Close()
-				if readErr != nil {
-					var rpc *rpcError
-					if !errors.As(readErr, &rpc) || rpc.Code != -32601 || rpc.modern() {
-						return oauthChallenge{}, readErr
-					}
-				}
-				continue
+			checkProtocol := resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound
+			if checkProtocol {
+				_, err = readProtocolError(resp)
 			}
 			_ = resp.Body.Close()
+			if method == methodDiscover && checkProtocol && (err == nil || errors.Is(err, errHTTPMethodNotFound)) {
+				continue
+			}
+			if err != nil {
+				return oauthChallenge{}, err
+			}
 			if resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotFound {
 				break
 			}
