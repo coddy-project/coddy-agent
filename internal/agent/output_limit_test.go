@@ -26,11 +26,10 @@ import (
 // rerun request has to keep in output_limit_recovery_test.go. The happy path is
 // features/turn_end_reasons.feature; these are its edges.
 
-// The notices of a turn the output limit ended. They are fixed texts: the
-// bound they follow is held by the number of requests a turn makes.
+// The notices for the fixture model, whose configured limit is 100.
 const (
-	plainOutputLimitNotice    = "The answer was cut off at the model's output limit (max_tokens). Send a message to let the agent continue, or raise the model's max_tokens."
-	subagentOutputLimitNotice = "The subagent's answer was cut off at the model's output limit (max_tokens). Its report may be incomplete: raise the model's max_tokens or run it again."
+	plainOutputLimitNotice    = "The answer was cut off at the model's output limit (max_tokens: 100). Send a message to let the agent continue, or raise the model's max_tokens."
+	subagentOutputLimitNotice = "The subagent's answer was cut off at the model's output limit (max_tokens: 100). Its report may be incomplete: raise the model's max_tokens or run it again."
 )
 
 // outputLimitStep is what one call of outputLimitProvider does.

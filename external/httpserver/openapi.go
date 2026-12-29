@@ -5393,11 +5393,23 @@ func openAPISpec() map[string]interface{} {
 						},
 						"compaction_summary": map[string]interface{}{
 							"type":        "boolean",
-							"description": "Coddy transcript extension: this row is a generated summary of earlier history (context compaction). The LLM reads the chain of summary rows (every summary row back to the last one without compaction_block, or back to the first one when they all carry it) and the messages after the last of them; the messages the rows cover stay in the transcript.",
+							"description": "Coddy transcript extension: this row is a generated summary of earlier history (context compaction). The LLM reads the active chain of summary rows and the messages after its last row; covered messages stay in the transcript. A legacy summary with neither compaction_block nor compaction_keep_first resets the chain.",
 						},
 						"compaction_block": map[string]interface{}{
 							"type":        "boolean",
-							"description": "Coddy transcript extension: set with compaction_summary on every summary row a compaction writes (not on a row that merges earlier ones): the row continues the chain of summaries before it instead of replacing them and covers the messages between the previous summary row and itself.",
+							"description": "Coddy transcript extension: set with compaction_summary on new summary blocks and merges. A block without compaction_parents covers conversation since the previous summary; a merge replaces active summaries as described by compaction_parents.",
+						},
+						"compaction_keep_first": map[string]interface{}{
+							"type":        "boolean",
+							"description": "Legacy merge marker: replaces earlier active summary rows while retaining the first active summary. New merges use compaction_block and compaction_parents instead.",
+						},
+						"compaction_parents": map[string]interface{}{
+							"type": "integer", "minimum": 2,
+							"description": "Number of immediately preceding active summaries replaced by this merge, inserted after its last child in the raw transcript. Merges may be disjoint or nested; the first active summary and newest unmerged summary are retained.",
+						},
+						"compaction_depth": map[string]interface{}{
+							"type": "integer", "minimum": 1,
+							"description": "Merge depth, one greater than the maximum depth of its children. Ordinary blocks have depth zero and omit this field.",
 						},
 						"truncated": map[string]interface{}{
 							"type":        "boolean",

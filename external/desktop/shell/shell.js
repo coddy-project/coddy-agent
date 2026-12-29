@@ -306,6 +306,18 @@
 
   // --- what the window remembers -----------------------------------------
 
+  function sessionTab(tab) {
+    return Boolean(tab.session || /^#\/s\//.test(tab.route || ""));
+  }
+
+  function normalizeWorkspace(tab) {
+    if (!sessionTab(tab)) return;
+    tab.workspace = "";
+    tab.workspacePending = false;
+    tab.workspaceSource = "";
+    tab.workspaceSourceUid = "";
+  }
+
   function load() {
     try {
       // A popup starts with a copy of its opener's sessionStorage. Never
@@ -337,6 +349,7 @@
                 ? t.workspaceSourceUid
                 : "",
           }));
+        tabs.forEach(normalizeWorkspace);
       }
     } catch {
       if (detached && window.opener) window.close();
@@ -351,6 +364,7 @@
 
   function save(list = tabs, primary = !detached) {
     if (retiring) return false;
+    list.forEach(normalizeWorkspace);
     try {
       (primary ? localStorage : sessionStorage).setItem(STORE_KEY, JSON.stringify(list));
       return true;
@@ -436,9 +450,11 @@
     const frame = frameOf.get(tab.uid);
     if (!canMove(tab, frame)) return;
     syncFrameSessions();
-    const snapshot = () => JSON.stringify([{
-      ...tab, workspace: workspaceInSourceFrame(tab) || tab.workspace,
-    }]);
+    const snapshot = () => {
+      const copy = { ...tab, workspace: workspaceInSourceFrame(tab) || tab.workspace };
+      normalizeWorkspace(copy);
+      return JSON.stringify([copy]);
+    };
     const initial = snapshot();
     const scope = sessionScope(frame).scope;
     const child = target ? target.peer : openDetached(point);
@@ -549,6 +565,7 @@
   function receiveTab(offer, index) {
     if (incoming || retiring || draggedTabUid) return false;
     const [tab] = JSON.parse(offer.snapshot);
+    normalizeWorkspace(tab);
     if (frameOf.has(tab.uid)) return false;
     incoming = { ...offer, tab, before: tabs[index] };
     setFrameHidden(ensureFrame(tab), true);
@@ -575,6 +592,7 @@
   // Do not expose the session id or workspace to it before the scope check.
   function prepareTab(tab, frame) {
     if (incoming?.tab !== tab) return;
+    normalizeWorkspace(tab);
     const scope = sessionScope(frame);
     if (scope?.scope !== incoming.scope) return rejectTab();
     scope.win.history.replaceState(null, "", addressOf(tab));
@@ -1062,11 +1080,13 @@
   const addressOf = (tab) => {
     // Neither a transferred route nor a workspace may supply the frame's origin.
     const url = new URL("/", location.origin);
-    if (tab.workspace) url.searchParams.set("desktop_workspace", tab.workspace);
-    if (tab.workspacePending) url.searchParams.set("desktop_workspace_pending", "1");
-    url.hash = typeof tab.route === "string" && tab.route.startsWith("#/")
-      ? tab.route
-      : tab.session ? "#/s/" + tab.session : "#/";
+    if (!sessionTab(tab) && tab.workspace) url.searchParams.set("desktop_workspace", tab.workspace);
+    if (!sessionTab(tab) && tab.workspacePending) url.searchParams.set("desktop_workspace_pending", "1");
+    url.hash = tab.session && (!tab.route || tab.route === "#/")
+      ? "#/s/" + tab.session
+      : typeof tab.route === "string" && tab.route.startsWith("#/")
+        ? tab.route
+        : tab.session ? "#/s/" + tab.session : "#/";
     return url.href;
   };
 
@@ -1198,6 +1218,7 @@
         rows.delete(tab.uid);
         moved = true;
       }
+      normalizeWorkspace(tab);
       const label = labelOf(tab);
       if (frameLabels.get(tab) !== label) {
         frameLabels.set(tab, label);
@@ -1950,7 +1971,7 @@
         : "");
     const fallback =
       workspaceInSourceFrame(source) ||
-      (source && source.workspace) ||
+      (source && !sourceSession && source.workspace) ||
       rememberedWorkspace();
     // Reserve the tab in gesture order. The folder request must not activate
     // it again after the operator has moved on, nor reorder two quick clicks.
@@ -1962,11 +1983,13 @@
     const frame = tab && frameOf.get(tab.uid);
     if (!frame) return "";
     try {
-      const handed =
-        new URL(frame.contentWindow.location.href).searchParams.get(
+      // A draft updates the URL before its folder preview refreshes the chip.
+      if (!sessionTab(tab) && !/^#\/s\//.test(routeOfFrame(frame) || "")) {
+        const handed = new URL(frame.contentWindow.location.href).searchParams.get(
           "desktop_workspace",
-        ) || "";
-      if (handed) return handed;
+        );
+        if (handed) return handed;
+      }
       const chip = frame.contentDocument.querySelector(
         '[data-testid="composer-workspace-chip"]',
       );
@@ -1978,7 +2001,8 @@
 
   function postWorkspaceResolved(tab) {
     const win = frameOf.get(tab.uid)?.contentWindow;
-    if (!win || tab.workspacePending) return;
+    if (!win || tab.workspacePending || sessionTab(tab) ||
+        /^#\/s\//.test(routeOfFrame(frameOf.get(tab.uid)) || "")) return;
     try {
       win.postMessage(
         { channel: "coddy.desktop", type: "workspace-resolved", path: tab.workspace },
@@ -1992,7 +2016,8 @@
   function resolveWorkspace(tab) {
     void workspaceOf(tab).then((cwd) => {
       // An explicit folder or branch pick in the new tab cancels this request.
-      if (!tabs.includes(tab) || !tab.workspacePending) return;
+      if (!tabs.includes(tab) || !tab.workspacePending || sessionTab(tab) ||
+          /^#\/s\//.test(routeOfFrame(frameOf.get(tab.uid)) || "")) return;
       const previous = tab.workspace;
       tab.workspace = cwd || tab.workspace;
       tab.workspacePending = false;
@@ -2705,7 +2730,8 @@
       postWorkspaceResolved(tab);
       return;
     }
-    if (data.type !== "workspace" || typeof data.path !== "string" || tab.session) return;
+    if (data.type !== "workspace" || typeof data.path !== "string" || sessionTab(tab) ||
+        /^#\/s\//.test(routeOfFrame(frameOf.get(tab.uid)) || "")) return;
     tab.workspace = data.path;
     const pickedDuringResolution = data.manual === true && tab.workspacePending;
     if (pickedDuringResolution) {

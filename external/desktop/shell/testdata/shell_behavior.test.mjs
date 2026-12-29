@@ -522,6 +522,8 @@ function workspaceHandoffScenario() {
   });
   const source = shell.api.frameOf.get("source");
   source.contentWindow.location.hash = "#/s/sess_source";
+  source.contentDocument.querySelector = (selector) => selector === '[data-testid="composer-workspace-chip"]'
+    ? { getAttribute: () => "/fallback" } : null;
   source.contentWindow.__coddyFetchShimmed = true;
   source.contentDocument.getElementById("root").appendChild(source.contentDocument.createElement("div"));
   shell.api.openNewChatTab("#/");
@@ -1014,6 +1016,22 @@ test("dragging a tab keeps its chosen workspace without a menu command", async (
   assert.deepEqual([...shell.api.frameOf.keys()], ["a"]);
 });
 
+test("dragging a draft uses the latest folder pick while the chip is stale", async () => {
+  const shell = makeShell({ storedTabs: [{ uid: "a", route: "#/" }, { uid: "b", route: "#/" }] });
+  const frame = mountChat(shell, "b");
+  const chip = frame.contentDocument.createElement("button");
+  chip.setAttribute("data-testid", "composer-workspace-chip");
+  chip.setAttribute("title", "/old");
+  frame.contentDocument.body.appendChild(chip);
+  frame.contentWindow.location.href = "http://desktop.test/?desktop_workspace=%2Fchosen#/";
+  postFromFrame(shell, frame, { type: "workspace", path: "/chosen", manual: true });
+  const children = capturePopup(shell);
+  await shell.settle();
+  dragAway(shell, 1);
+  const child = makeShell({ popup: children[0], local: shell.local });
+  assert.equal(mountChat(child, "b").contentWindow.location.search, "?desktop_workspace=%2Fchosen");
+});
+
 test("drag a chat away and each window keeps its own tabs", async () => {
   const source = makeShell({ storedTabs: [
     { uid: "a", route: "#/" }, { uid: "b", route: "#/s/old", workspace: "/project" },
@@ -1034,7 +1052,7 @@ test("drag a chat away and each window keeps its own tabs", async () => {
   child.api.syncFrameSessions();
   assert.equal(source.api.tabs().length, 2);
   const moved = mountChat(child, "b");
-  assert.equal(moved.contentWindow.location.href, "http://desktop.test/?desktop_workspace=%2Fproject#/s/live?view=files");
+  assert.equal(moved.contentWindow.location.href, "http://desktop.test/#/s/live?view=files");
   await child.settle();
   assert.equal(source.api.tabs().length, 1);
   assert.equal(source.api.frameOf.has("b"), false);
@@ -1262,7 +1280,7 @@ test("move between open strips back to the original window", () => {
   assert.equal(children.length, 0);
   assert.ok(other.api.frameOf.has("b"));
   const moved = mountChat(main, "b");
-  assert.equal(moved.contentWindow.location.href, "http://desktop.test/?desktop_workspace=%2Fwork#/s/chat");
+  assert.equal(moved.contentWindow.location.href, "http://desktop.test/#/s/chat");
   assert.equal(moved.hidden, false);
   assert.equal(main.api.frameOf.get("a"), before);
   assert.deepEqual(Array.from(main.api.tabs(), t => t.uid), ["a", "b", "c"]);
@@ -1758,4 +1776,47 @@ test("frame navigation keeps workspace text and route parameters in separate URL
   assert.equal(url.pathname, "/");
   assert.deepEqual([...url.searchParams], [["desktop_workspace", workspace]]);
   assert.equal(url.hash, route);
+});
+
+test("session tabs discard draft workspace state", async () => {
+  const shell = makeShell({ storedTabs: [
+    { uid: "old", session: "old", route: "#/s/old", workspace: "/stale", workspacePending: true },
+    { uid: "route", session: null, route: "#/s/route", workspace: "/stale", workspacePending: true },
+    { uid: "session", session: "saved", route: "#/", workspace: "/stale", workspacePending: true },
+    { uid: "draft", session: null, route: "#/", workspace: "/draft", workspacePending: true },
+  ] });
+  await shell.settle();
+  for (const tab of shell.api.tabs().slice(0, 3)) {
+    assert.equal(tab.workspace || "", "");
+    assert.equal(Boolean(tab.workspacePending), false);
+    assert.equal(new URL(shell.api.frameOf.get(tab.uid).src).searchParams.has("desktop_workspace"), false);
+  }
+  assert.equal(new URL(shell.api.frameOf.get("session").src).hash, "#/s/saved");
+  const draft = shell.api.tabs()[3];
+  const frame = shell.api.frameOf.get(draft.uid);
+  frame.contentWindow.location.hash = "#/s/new";
+  shell.api.syncFrameSessions();
+  assert.equal(draft.workspace || "", "");
+  assert.equal(Boolean(draft.workspacePending), false);
+  const persisted = JSON.parse(shell.local.get("coddy.desktop.tabs.v1"));
+  assert.equal(persisted[3].workspace || "", "");
+  assert.equal(Boolean(persisted[3].workspacePending), false);
+});
+
+test("a delayed workspace resolution cannot update a session", async () => {
+  const { shell, workspace, tab, frame } = workspaceHandoffScenario();
+  frame.contentWindow.location.hash = "#/s/new";
+  workspace.resolve();
+  await shell.settle();
+  assert.equal(frame.postedMessages.length, 0);
+  tab.workspacePending = false;
+  postFromFrame(shell, frame, { type: "workspace-ready" });
+  postFromFrame(shell, frame, { type: "workspace", path: "/wrong", manual: true });
+  assert.equal(frame.postedMessages.length, 0);
+  assert.notEqual(tab.workspace, "/wrong");
+  shell.api.syncFrameSessions();
+  assert.equal(tab.workspace || "", "");
+  assert.equal(Boolean(tab.workspacePending), false);
+  postFromFrame(shell, frame, { type: "workspace-ready" });
+  assert.equal(frame.postedMessages.length, 0);
 });
