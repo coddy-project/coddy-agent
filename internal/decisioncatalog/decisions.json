@@ -487,10 +487,6 @@
       "api": "systemone",
       "only": true
     },
-    "perplexity/pplx-decider-flash-v1.2": {
-      "api": "systemone",
-      "only": true
-    },
     "perplexity/pplx-decider-flash-v1.3:free": {
       "api": "systemone",
       "only": true
@@ -560,10 +556,6 @@
       "only": true
     },
     "~perplexity/guardian-decider-latest": {
-      "api": "systemone",
-      "only": true
-    },
-    "~perplexity/pplx-decider-flash-latest": {
       "api": "systemone",
       "only": true
     },
@@ -742,10 +734,6 @@
       "only": true
     },
     "parallel/parallel-decisions-fast": {
-      "api": "decisions",
-      "only": true
-    },
-    "perplexity/pplx-decider-flash-v1.2": {
       "api": "decisions",
       "only": true
     },

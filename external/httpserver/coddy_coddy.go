@@ -1610,6 +1610,15 @@ func llmMsgsToCoddyOpenAIForSession(sessionID, assetsDir, cwd string, msgs []llm
 		if m.CompactionBlock {
 			item["compaction_block"] = true
 		}
+		if m.CompactionKeepFirst {
+			item["compaction_keep_first"] = true
+		}
+		if m.CompactionParents != 0 {
+			item["compaction_parents"] = m.CompactionParents
+		}
+		if m.CompactionDepth != 0 {
+			item["compaction_depth"] = m.CompactionDepth
+		}
 		if m.Role == llm.RoleAssistant && m.Truncated {
 			// The text stops partway and the assistant row after it goes on from
 			// its last character: a client draws the two as one text, as the

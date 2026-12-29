@@ -1,7 +1,6 @@
 package session
 
 import (
-	"slices"
 	"strings"
 	"time"
 
@@ -17,13 +16,14 @@ const compactionSummaryPreamble = "The earlier conversation was compacted. Summa
 // the verbatim tail after the last of them begins. Without a summary row the
 // whole transcript is the tail (blocks is nil, tailStart 0).
 //
-// A compaction inserts a block (llm.Message.CompactionBlock) at its boundary
-// and never rewrites what is before it, so each block covers the messages
-// between the previous summary row and itself. The chain is the last summary
-// row that starts one (a row without the block mark: a merge of earlier
-// blocks, or any row written before blocks existed) followed by every block
-// after it. A transcript with several unmarked rows reads only the last: each
-// already retold the one before it.
+// An ordinary block extends the active chain; a merge block replaces its
+// immediately preceding active parents. Both are inserted at the boundary
+// they cover without rewriting earlier transcript rows. A legacy unmarked
+// row starts a new chain, except an anchored row (CompactionKeepFirst),
+// which retains the first active summary of the chain before it.
+//
+// An invalid parent count does not hide any earlier summary rows. This also
+// covers a sparse transcript where too few parents survive to replay a merge.
 func LLMWindow(msgs []llm.Message) (blocks []int, tailStart int) {
 	last := -1
 	for i := len(msgs) - 1; i >= 0; i-- {
@@ -35,37 +35,57 @@ func LLMWindow(msgs []llm.Message) (blocks []int, tailStart int) {
 	if last < 0 {
 		return nil, 0
 	}
-	for i := last; i >= 0; i-- {
-		if !msgs[i].CompactionSummary {
-			continue
-		}
-		blocks = append(blocks, i)
-		if !msgs[i].CompactionBlock {
+	start := last
+	for ; start > 0; start-- {
+		m := &msgs[start]
+		if m.CompactionSummary && !m.CompactionBlock && !m.CompactionKeepFirst {
 			break
 		}
 	}
-	slices.Reverse(blocks)
+	for i := start; i <= last; i++ {
+		m := &msgs[i]
+		if !m.CompactionSummary {
+			continue
+		}
+		if m.CompactionBlock {
+			if n := m.CompactionParents; n >= 2 && n <= len(blocks) {
+				blocks = blocks[:len(blocks)-n]
+			}
+		} else if m.CompactionKeepFirst && len(blocks) > 1 {
+			blocks = blocks[:1]
+		}
+		blocks = append(blocks, i)
+	}
 	return blocks, last + 1
 }
 
 // MessagesForLLM returns the history visible to the LLM: the summary rows of
 // the chain, oldest first, then everything after the last of them (LLMWindow).
 // The messages the summaries cover stay in the persisted transcript for UI
-// replay only. A window with at most one summary row is a slice of msgs; a
-// longer chain is a fresh slice.
+// replay only. A window with at most one non-merge summary is a slice of msgs;
+// otherwise the projected summaries and tail are copied.
 func MessagesForLLM(msgs []llm.Message) []llm.Message {
 	blocks, tailStart := LLMWindow(msgs)
 	switch len(blocks) {
 	case 0:
 		return msgs
 	case 1:
-		return msgs[blocks[0]:]
+		if msgs[blocks[0]].CompactionParents == 0 {
+			return msgs[blocks[0]:]
+		}
 	}
 	out := make([]llm.Message, 0, len(blocks)+len(msgs)-tailStart)
 	for _, i := range blocks {
-		out = append(out, msgs[i])
+		out = append(out, projectedSummary(msgs[i]))
 	}
 	return append(out, msgs[tailStart:]...)
+}
+
+func projectedSummary(m llm.Message) llm.Message {
+	// The parents are absent from this view. Do not replay their replacement
+	// if the caller projects the view again. Depth still describes this row.
+	m.CompactionParents = 0
+	return m
 }
 
 // compactionBlockPreamble prefixes a summary row that continues the chain: the
