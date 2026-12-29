@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/agent"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -332,5 +333,79 @@ func TestToolCallListReadsTheCallsOfAPage(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", q, rec.Code)
 		}
+	}
+}
+
+func TestCutoffToolCallRestoresFromDisk(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_cut","type":"function","function":{"name":"write","arguments":"{"}}]},"finish_reason":"length"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	cwd, home := t.TempDir(), t.TempDir()
+	noRetries := 0
+	cfg := &config.Config{
+		Paths:     config.Paths{Home: home, CWD: cwd},
+		Providers: []config.ProviderConfig{{Name: "stand", Type: "openai", APIBase: upstream.URL, APIKey: "test-key"}},
+		Models:    []config.ModelEntry{{Model: "stand/model", MaxTokens: 4096}},
+		Agent:     config.Agent{Model: "stand/model", LLMRetryMax: &noRetries},
+	}
+	store := &session.FileStore{Root: filepath.Join(home, "sessions")}
+	newManager := func() *session.Manager {
+		return session.NewManager(cfg, noopSender{}, func(ctx context.Context, st *session.State, prompt []acp.ContentBlock, sender acp.UpdateSender) (string, error) {
+			return agent.NewAgent(cfg, st, sender, slog.Default()).Run(ctx, prompt)
+		}, slog.Default(), cwd, store)
+	}
+	mgr := newManager()
+	created, err := mgr.HandleSessionNew(t.Context(), acp.SessionNewParams{CWD: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.SessionID
+	res, err := mgr.HandleSessionPrompt(t.Context(), acp.SessionPromptParams{SessionID: id, Prompt: []acp.ContentBlock{{Type: "text", Text: "Write the module"}}})
+	if err != nil || res == nil || res.StopReason != acp.StopReasonMaxTokens {
+		t.Fatalf("prompt = %+v, %v; want max_tokens", res, err)
+	}
+
+	reloaded := newManager()
+	srv := New(cfg, reloaded, slog.Default(), cwd)
+	get := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/coddy/sessions/"+id+path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		return rec.Body.String()
+	}
+	var transcript struct {
+		Messages []struct {
+			Role       string              `json:"role"`
+			AgentTools []llm.AgentToolCall `json:"agent_tools"`
+			ToolCalls  []json.RawMessage   `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(get("/messages?from=1&to=2")), &transcript); err != nil {
+		t.Fatal(err)
+	}
+	msgs := transcript.Messages
+	if len(msgs) != 1 || msgs[0].Role != "assistant" || len(msgs[0].ToolCalls) != 0 || len(msgs[0].AgentTools) != 1 || msgs[0].AgentTools[0].ID != "call_cut" || msgs[0].AgentTools[0].Status != "failed" {
+		t.Fatalf("reloaded display messages = %+v", msgs)
+	}
+	var rows struct {
+		ToolCalls []coddyToolCallRow `json:"toolCalls"`
+	}
+	if err := json.Unmarshal([]byte(get("/tool-calls?from=1&to=2")), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows.ToolCalls) != 1 {
+		t.Fatalf("reloaded rows = %+v", rows.ToolCalls)
+	}
+	row := rows.ToolCalls[0]
+	if row.ToolCallID != "call_cut" || row.Status != "failed" || string(row.Data) != `{"kind":"max_tokens_tool_cutoff","max_tokens":4096}` || !strings.HasPrefix(row.ResultPreview, "Tool not run: the model hit its max_tokens output limit (4096)") {
+		t.Errorf("reloaded row = %+v", row)
+	}
+	if page := get("/tool-calls?from=0&to=1"); strings.Contains(page, "call_cut") {
+		t.Errorf("row leaked outside its transcript page: %s", page)
 	}
 }

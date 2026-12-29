@@ -35,20 +35,26 @@ type HTTPRequestTiming struct {
 
 // HTTPTraceSnapshot is an independent copy of a collector's bounded records.
 type HTTPTraceSnapshot struct {
-	FirstResponsesEventMS *float64            `json:"first_responses_event_ms,omitempty"`
-	Requests              []HTTPRequestTiming `json:"requests"`
-	TotalRequests         int                 `json:"total_requests"`
-	DroppedRequests       int                 `json:"dropped_requests"`
+	ResponsesEvents        int                 `json:"responses_events,omitempty"`
+	LastResponsesEventMS   float64             `json:"last_responses_event_ms,omitempty"`
+	LastResponsesEventType string              `json:"last_responses_event_type,omitempty"`
+	FirstResponsesEventMS  *float64            `json:"first_responses_event_ms,omitempty"`
+	Requests               []HTTPRequestTiming `json:"requests"`
+	TotalRequests          int                 `json:"total_requests"`
+	DroppedRequests        int                 `json:"dropped_requests"`
 }
 
 // HTTPTrace collects HTTP timing metadata for requests carrying its context.
 // It is safe for concurrent requests, trace callbacks and snapshots.
 type HTTPTrace struct {
-	mu                    sync.Mutex
-	begin                 time.Time
-	requests              []HTTPRequestTiming
-	total                 int
-	firstResponsesEventMS *float64
+	mu                     sync.Mutex
+	begin                  time.Time
+	requests               []HTTPRequestTiming
+	total                  int
+	firstResponsesEventMS  *float64
+	responsesEvents        int
+	lastResponsesEventMS   float64
+	lastResponsesEventType string
 }
 
 // WithHTTPTrace starts a collector scoped to the returned context.
@@ -72,17 +78,31 @@ func (t *HTTPTrace) Snapshot() HTTPTraceSnapshot {
 	}
 	return HTTPTraceSnapshot{
 		Requests: records, TotalRequests: t.total, DroppedRequests: t.total - len(records),
-		FirstResponsesEventMS: copyTimingValue(t.firstResponsesEventMS),
+		FirstResponsesEventMS:  copyTimingValue(t.firstResponsesEventMS),
+		ResponsesEvents:        t.responsesEvents,
+		LastResponsesEventMS:   t.lastResponsesEventMS,
+		LastResponsesEventType: t.lastResponsesEventType,
 	}
 }
 
-// Transport retries share one trace. Only the first decoded event counts.
-func (t *HTTPTrace) noteResponsesEvent() {
+// Count decoded events up to the first output, across transport retries.
+func (t *HTTPTrace) noteResponsesEvent(kind string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.responsesEvents++
+	t.lastResponsesEventMS = timingMS(time.Since(t.begin))
 	if t.firstResponsesEventMS == nil {
-		ms := timingMS(time.Since(t.begin))
-		t.firstResponsesEventMS = &ms
+		t.firstResponsesEventMS = copyTimingValue(&t.lastResponsesEventMS)
+	}
+	// An arbitrary provider string is not safe to log, even in the type field.
+	switch kind {
+	case "response.created", "response.queued", "response.in_progress", "response.output_item.added", "response.output_item.done",
+		"response.content_part.added", "response.content_part.done", "response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
+		"response.reasoning_summary_text.delta", "response.reasoning_summary.delta", "response.reasoning_text.delta", "response.reasoning.delta",
+		"response.function_call_arguments.delta", "response.output_text.delta", "response.completed", "response.incomplete", "response.failed", "error":
+		t.lastResponsesEventType = kind
+	default:
+		t.lastResponsesEventType = "unknown"
 	}
 }
 

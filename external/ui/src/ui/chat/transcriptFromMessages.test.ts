@@ -965,6 +965,50 @@ test("an acp model's calls stand between the runs of the answer they interrupted
   expect(new Set(ids).size).toBe(3);
 });
 
+test("a restored agent_tools row gets its cutoff limit from the tool-calls page", () => {
+  const data = { kind: "max_tokens_tool_cutoff", max_tokens: 4096 };
+  const messages: RawSessionMessage[] = [
+    { role: "user", content: "run it" },
+    {
+      role: "assistant",
+      content: "",
+      agent_tools: [
+        {
+          id: "cutoff-restored",
+          title: "run_command",
+          status: "failed",
+        },
+      ],
+    },
+  ];
+  const { items, toolIndex } = transcriptItemsFromMessages({
+    messages,
+    window: windowAt(messages, 0),
+    uiLog: undefined,
+    newId,
+    reasoningDurations: new Map(),
+  });
+  applyToolCallRows(items, toolIndex, [
+    {
+      toolCallId: "cutoff-restored",
+      name: "run_command",
+      kind: "execute",
+      status: "failed",
+      resultPreview:
+        "Tool not run: the model hit its max_tokens output limit (4096)",
+      data,
+    },
+  ]);
+  expect(items).toContainEqual(
+    expect.objectContaining({
+      type: "tool_call",
+      toolCallId: "cutoff-restored",
+      status: "failed",
+      data,
+    }),
+  );
+});
+
 // The offsets count characters, so an answer in a non-Latin script cuts where
 // the agent stopped writing, not a byte count further back.
 test("the cut of an answer follows characters, not bytes", () => {

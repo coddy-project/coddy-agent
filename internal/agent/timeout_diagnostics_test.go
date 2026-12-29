@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
 
 type timeoutWarning struct {
@@ -35,8 +36,17 @@ func runTimeoutWarnings(t *testing.T, limit, retries int, level slog.Level) []ti
 		if stop != string(acp.StopReasonMaxTurns) || err != nil {
 			t.Errorf("cap: %s %v", stop, err)
 		}
-	} else if stop != string(acp.StopReasonRefused) || err == nil || !strings.Contains(err.Error(), "did not respond") {
+	} else if stop != string(acp.StopReasonRefused) || err == nil || !strings.Contains(err.Error(), "did not respond") || !strings.Contains(err.Error(), "agent.llm_first_token_timeout_ms") {
 		t.Errorf("timeout: %s %v", stop, err)
+	}
+	notices := 0
+	for _, entry := range st.GetUILog() {
+		if entry.Level == session.UILogLevelNotice && strings.Contains(entry.Message, "Retrying this step once") {
+			notices++
+		}
+	}
+	if notices != p.calls-1 {
+		t.Errorf("%d timeout notices for %d attempts", notices, p.calls)
 	}
 	var warnings []timeoutWarning
 	calls := map[uint64]bool{}
@@ -82,4 +92,20 @@ func TestTimeoutWarningWithoutRetry(t *testing.T) {
 	if len(w) != 1 || w[0].Recovery != "refused" {
 		t.Errorf("unexpected replay: %+v", w)
 	}
+}
+
+func TestFirstTokenRetryNoticeUsesTurnLanguage(t *testing.T) {
+	a, st, _ := cutCallAgent(t, &silentLaneProvider{}, llmRetryMax(1))
+	st.SetTurnLang("ru")
+	ms := 100
+	a.cfg.Agent.LLMFirstTokenTimeoutMS = &ms
+	if stop, err := runOutputLimitTurn(a); stop != string(acp.StopReasonRefused) || err == nil {
+		t.Fatalf("stop=%s err=%v", stop, err)
+	}
+	for _, entry := range st.GetUILog() {
+		if entry.Level == session.UILogLevelNotice && strings.Contains(entry.Message, "Повторяю шаг один раз") {
+			return
+		}
+	}
+	t.Error("missing Russian retry notice")
 }

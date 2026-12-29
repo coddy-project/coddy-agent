@@ -81,6 +81,7 @@ func (a *Agent) ResumeAfterPermission(ctx context.Context, toolCallID string, pe
 	}
 	mode := a.state.EffectiveMode()
 	toolEnv := a.buildToolEnv(mode, sd)
+	defer func() { a.transientImage = nil }()
 	if !permission.Approved(perm) {
 		// A refusal needs nothing from the bundle: the gate is cleared and
 		// the denial recorded before anything is read, so an unreadable
@@ -413,6 +414,7 @@ func (a *Agent) buildToolEnv(mode, sessionDir string) *tools.Env {
 	}
 	httpRequestEnv(env, a.cfg)
 	a.wireWorkspaceTool(env)
+	a.wireDesktop(env)
 	a.applySubagentEnv(env, mode)
 	if a.subagent == nil && a.settings() != nil {
 		env.SwitchModel = a.switchModel

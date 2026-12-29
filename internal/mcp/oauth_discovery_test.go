@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/oauth2"
@@ -338,5 +339,73 @@ func TestOAuthMethodNotAllowedFallback(t *testing.T) {
 	})
 	if _, err := (&oauthClient{resource: srv.URL + "/mcp", issuer: "", roots: oauthTestRoots(srv)}).discoverOAuth(t.Context(), oauthChallenge{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOAuthDiscoveryFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		rpcError  string
+		wantCalls int32
+		wantError string
+	}{
+		{"discovery header mismatch", http.StatusBadRequest, `{"code":-32020,"message":"sensitive"}`, 1, "-32020"},
+		{"initialize challenge", http.StatusUnauthorized, "", 2, ""},
+		{"unknown initialize method", http.StatusNotFound, methodNotFoundBody, 2, "-32601"},
+		{"unsupported version", http.StatusBadRequest, `{"code":-32022,"message":"sensitive"}`, 2, "-32022"},
+		{"missing endpoint", http.StatusNotFound, "", 3, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				step := calls.Add(1)
+				if step == 1 {
+					if tc.wantCalls == 1 {
+						serveModernHTTP(t, w, r, 0, "", tc.status, tc.rpcError)
+					} else {
+						serveModernHTTP(t, w, r, 0, "", http.StatusNotFound, methodNotFoundBody)
+					}
+					return
+				}
+				if r.Header.Get("Authorization") != "" || r.Header.Get("Mcp-Protocol-Version") != "" || r.Header.Get("Mcp-Method") != "" {
+					t.Error("expected anonymous legacy probe")
+				}
+				if step == 2 {
+					var rpc modernWireRequest
+					if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Method != "initialize" || rpc.Params.Meta != nil || rpc.Params.ProtocolVersion != latestHandshakeVersion {
+						t.Errorf("expected legacy initialize, got %s %s", r.Method, rpc.Method)
+					}
+					if tc.status != http.StatusUnauthorized {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(tc.status)
+						if tc.rpcError != "" {
+							_ = rpc.reply(w, "error", tc.rpcError)
+						}
+						return
+					}
+				} else if step != 3 || r.Method != http.MethodGet || r.Header.Get("Accept") != "text/event-stream" {
+					t.Errorf("unexpected request %d: %s", step, r.Method)
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer scope="read"`)
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			defer srv.Close()
+			resource, err := parseOAuthURL(srv.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := probeOAuthChallenge(t.Context(), srv.Client(), resource, false)
+			if calls.Load() != tc.wantCalls {
+				t.Errorf("got %d requests, want %d", calls.Load(), tc.wantCalls)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || strings.Contains(err.Error(), "sensitive") {
+					t.Fatalf("expected sanitized %s, got %v", tc.wantError, err)
+				}
+			} else if err != nil || got.Scope != "read" {
+				t.Fatalf("missing challenge: got %+v, error %v", got, err)
+			}
+		})
 	}
 }

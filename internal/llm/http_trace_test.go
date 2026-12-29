@@ -413,7 +413,7 @@ func TestHTTPTraceFirstResponsesEvent(t *testing.T) {
 	if trace.Snapshot().FirstResponsesEventMS != nil {
 		t.Fatal("fabricated event before decoding")
 	}
-	trace.noteResponsesEvent()
+	trace.noteResponsesEvent("response.created")
 	event := trace.Snapshot().FirstResponsesEventMS
 	if event == nil || *event < 0 {
 		t.Fatal("missing first event timing")
@@ -423,8 +423,12 @@ func TestHTTPTraceFirstResponsesEvent(t *testing.T) {
 	if got := trace.Snapshot().FirstResponsesEventMS; got == nil || *got != first {
 		t.Fatal("snapshot aliases trace")
 	}
-	trace.noteResponsesEvent()
-	if got := trace.Snapshot().FirstResponsesEventMS; got == nil || *got != first {
+	trace.noteResponsesEvent("response.in_progress")
+	snap := trace.Snapshot()
+	if snap.ResponsesEvents != 2 || snap.LastResponsesEventMS < first || snap.LastResponsesEventType != "response.in_progress" {
+		t.Fatalf("unexpected progress: %+v", snap)
+	}
+	if got := snap.FirstResponsesEventMS; got == nil || *got != first {
 		t.Fatal("retry replaced first event timing")
 	}
 }

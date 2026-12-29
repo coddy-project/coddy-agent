@@ -228,6 +228,18 @@ GitHub issues are public. You need a GitHub account to post. Do not include pass
 
 *The confirmation on a phone.*
 
+## Settings: computer use
+
+Builds with the `computeruse` tag show **Computer use** in Settings. The **Backend** field depends on the OS of the Coddy server, even if you open the web UI on another machine. With `auto`, `native` or no saved backend, Windows shows Win32 and macOS shows CoreGraphics. The field is read-only in this case. If you brought `wayland` or `xorg` over from Linux, Coddy marks the saved value as invalid. Choose `auto` to use the native driver.
+
+On Linux, choose `auto`, `wayland` or `xorg`. If the saved backend is `native`, Coddy marks it as invalid until you select a Linux backend. The Wayland group appears directly below **Backend** only when you explicitly select `wayland`. Use this group to set the idle timeout for sharing (`computer_use.wayland.idle_timeout_seconds`, default 300 seconds, range 10-3600). When `auto` detects Wayland, Coddy uses the same settings even though the group is hidden.
+
+![Wayland group below the backend selector in Computer use settings](../assets/web-ui/computer-use-wayland-dark-1280.png)
+
+*Select `wayland` to change the idle timeout. Only desktop calls in this chat reset the timer.*
+
+Each chat requests access separately on its first desktop call. Stopping generation does not stop sharing. To stop sharing immediately, revoke access on the desktop. [How to choose a monitor and check input permissions](../features/tool-scripts.md#computer-use).
+
 ## Settings: Responses capabilities
 
 ![Responses API model settings with Dynamic instructions set to Off and Lossless replay set to Inherit](../assets/web-ui/settings-responses-capabilities-dark-1280.png)
@@ -1024,6 +1036,14 @@ On the same 3306-message session at CPU x6 in a phone viewport, the newest messa
 
 ## Prompt history
 
+Press **↑** in the empty composer to copy your last message in this chat. Press **↑** again for older messages or **↓** for newer ones. One more **↓** after the newest message clears the field. If Coddy needs to load older messages, press **↑** again once they appear.
+
+Coddy copies only the text without sending it. Files from the original message stay in the chat. Any files already attached to your draft stay attached. If you edit the text, select part of it or move the cursor away from the end, the arrow keys move the cursor as usual.
+
+![The last message copied into the chat composer](../assets/web-ui/prompt-recall-dark-1280.png)
+
+*After **↑**, the original message stays in the chat. You can edit the copy before sending it.*
+
 While a chat loads, placeholders mark the conversation and the composer. The strip stays hidden until the prompt index is ready. If there are no prompts, the strip does not appear. If the list empties while open, it reads "No prompts yet."
 
 The strip on the right below the chat title shows up to five prompts in chat order. The thicker line marks the current prompt. Swipe over the strip to scroll the chat. Select the strip to open **Prompt history**. The dialog lists your prompts in chat order, oldest first, and skips service turns. Each entry keeps its turn number, so the list can have gaps.
@@ -1451,6 +1471,12 @@ Every other built-in tool that answers in a known shape, and every tool of an MC
 - an MCP server's call shows its server and tool in the bar, its arguments as fields, and its answer by its shape: a JSON object as fields, other JSON indented, Markdown as a document, anything else as monospace text. Numbers and JSON are shown as the server wrote them, never printed back from a parsed value: an id past 2^53 such as `12345678901234567891` is not rounded, a repeated key is a row per value, and an escape such as `\u00e9` stays in the indented JSON (`chat/jsonSource.ts`). The same holds for the arguments and for the JSON body of `http_request`.
 
 A failed or cancelled call, and one whose arguments do not parse, keeps the raw panels. A truncated answer caps the card's body under the same **More…** / **Less** controls, so the bar stays in view.
+
+If the model reaches its output limit before it finishes the arguments, Coddy skips that call. Earlier calls may already have changed files. The card shows `max_tokens` when known. Reasoning can use part of this budget. Raise `models[].max_tokens` in **Settings** or lower the reasoning level, then retry. For a large file, ask the model to write it in parts.
+
+![A tool row cut off at the output limit: the limit and the guidance instead of an error](../assets/web-ui/tool-output-limit-dark-1280.png)
+
+*Coddy skipped a write at the 4096-token limit*
 
 ![Structured cards in the dark transcript: an http request through a proxy, the background task list and a task's output](../assets/web-ui/tool-structured-cards-dark-1280.png)
 

@@ -92,6 +92,12 @@ var ErrResponsesAuxiliaryIncompatible = errors.New("responses auxiliary input is
 // An already dispatched auxiliary call must not fall through to another route.
 var errResponsesAuxiliaryTransformed = fmt.Errorf("provider transformed auxiliary input: %w", ErrResponsesAuxiliaryIncompatible)
 
+// IsResponsesAuxiliaryPreflightError distinguishes a local rejection from
+// a provider that transformed the input after dispatch.
+func IsResponsesAuxiliaryPreflightError(err error) bool {
+	return errors.Is(err, ErrResponsesAuxiliaryIncompatible) && !errors.Is(err, errResponsesAuxiliaryTransformed)
+}
+
 type responsesAuxiliaryRequest struct {
 	proof      ResponsesProjection
 	kind       ResponsesAuxiliaryKind

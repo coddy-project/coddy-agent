@@ -8,12 +8,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
-	"image/png"
-	"net/url"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -21,18 +18,19 @@ import (
 
 type fakeWayland struct {
 	deny    string
-	uri     string
+	devices uint32
+	broken  bool
 	result  portalOptions
 	methods []string
 	events  [][]any
 	failAt  int
-	closed  int
+	closed  atomic.Int32
 }
 
-func (f *fakeWayland) close() { f.closed++ }
+func (f *fakeWayland) close() { f.closed.Add(1) }
 
 func (f *fakeWayland) request(_ context.Context, method string, opts portalOptions, args ...any) (portalOptions, error) {
-	want := map[string]string{remoteDesktop + "CreateSession": "a{sv}", remoteDesktop + "SelectDevices": "oa{sv}", screenCast + "SelectSources": "oa{sv}", remoteDesktop + "Start": "osa{sv}", screenshotPortal: "sa{sv}"}
+	want := map[string]string{remoteDesktop + "CreateSession": "a{sv}", remoteDesktop + "SelectDevices": "oa{sv}", screenCast + "SelectSources": "oa{sv}", remoteDesktop + "Start": "osa{sv}", screenCast + "CreateSession": "a{sv}", screenCast + "Start": "osa{sv}"}
 	if dbus.SignatureOf(append(args, opts)...).String() != want[method] {
 		return nil, errors.New("incorrect request signature")
 	}
@@ -41,12 +39,12 @@ func (f *fakeWayland) request(_ context.Context, method string, opts portalOptio
 		return nil, errors.New("denied")
 	}
 	switch method {
-	case remoteDesktop + "CreateSession":
+	case remoteDesktop + "SelectDevices":
+		f.devices, _ = opts["types"].Value().(uint32)
+	case remoteDesktop + "CreateSession", screenCast + "CreateSession":
 		return portalOptions{"session_handle": dbus.MakeVariant("/test/session")}, nil
-	case remoteDesktop + "Start":
+	case remoteDesktop + "Start", screenCast + "Start":
 		return f.result, nil
-	case screenshotPortal:
-		return portalOptions{"uri": dbus.MakeVariant(f.uri)}, nil
 	}
 	return nil, nil
 }
@@ -101,36 +99,30 @@ func waylandGrant(t *testing.T, x int32, count int) portalOptions {
 func TestWaylandConsentAndGeometry(t *testing.T) {
 	for _, deny := range []string{remoteDesktop + "CreateSession", remoteDesktop + "SelectDevices", screenCast + "SelectSources", remoteDesktop + "Start"} {
 		f := &fakeWayland{deny: deny, result: waylandGrant(t, 0, 1)}
-		if _, _, err := attachWayland(t.Context(), nil, f); err == nil || f.closed != 1 || f.methods[len(f.methods)-1] != deny {
+		if _, _, err := attachWayland(t.Context(), nil, f); err == nil || f.closed.Load() != 1 || f.methods[len(f.methods)-1] != deny {
 			t.Fatalf("continued after %s: %v", deny, f.methods)
 		}
 	}
-	partial := waylandGrant(t, 0, 1)
-	partial["devices"] = dbus.MakeVariant(uint32(1))
-	for _, result := range []portalOptions{nil, partial, waylandGrant(t, 1, 1), waylandGrant(t, 0, 2), waylandGrant(t, 0, 0)} {
+	for _, result := range []portalOptions{nil, waylandGrant(t, 0, 2), waylandGrant(t, 0, 0)} {
 		if _, err := startWayland(t.Context(), &fakeWayland{result: result}); err == nil {
 			t.Fatalf("accepted %v", result)
 		}
 	}
 }
 
-func waylandPNG(t *testing.T) string {
-	t.Helper()
-	f, err := os.CreateTemp(t.TempDir(), "frame *.png")
-	if err != nil {
-		t.Fatal(err)
+func (f *fakeWayland) openFrames(context.Context, dbus.ObjectPath, uint32, image.Point) (waylandFrames, error) {
+	return f, nil
+}
+func (*fakeWayland) stop() {}
+func (f *fakeWayland) frame(context.Context) (*image.RGBA, error) {
+	if f.broken {
+		return nil, errors.New("frame unavailable")
 	}
-	if err := png.Encode(f, image.NewRGBA(image.Rect(0, 0, 8, 6))); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return (&url.URL{Scheme: "file", Path: f.Name()}).String()
+	return image.NewRGBA(image.Rect(0, 0, 8, 6)), nil
 }
 
 func TestWaylandFrameAndInput(t *testing.T) {
-	f := &fakeWayland{result: waylandGrant(t, 0, 1), uri: waylandPNG(t)}
+	f := &fakeWayland{result: waylandGrant(t, 0, 1)}
 	d, err := startWayland(t.Context(), f)
 	if err != nil {
 		t.Fatal(err)
@@ -184,26 +176,6 @@ func TestWaylandEditingShortcutsUsePhysicalKeys(t *testing.T) {
 	}
 }
 
-func TestWaylandRejectsUnsafeScreenshots(t *testing.T) {
-	uri := waylandPNG(t)
-	u, err := url.Parse(uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(t.TempDir(), "link.png")
-	if err = os.Symlink(u.Path, link); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"file://untrusted" + u.Path, "https://example.org/a", "file:relative", "file://" + link, uri + "?crop=1"} {
-		if _, err := waylandScreenshot(path, image.Pt(8, 6)); err == nil {
-			t.Fatalf("accepted %s", path)
-		}
-	}
-	if _, err := waylandScreenshot(uri, image.Pt(4, 3)); err == nil {
-		t.Fatal("accepted scaled frame")
-	}
-}
-
 func TestWaylandPortalResponses(t *testing.T) {
 	for _, body := range [][]any{nil, {uint32(0)}, {uint32(1), portalOptions{}}, {uint32(2), portalOptions{}}, {false, portalOptions{}}, {uint32(0), nil}} {
 		if _, err := portalResult(body); err == nil {
@@ -228,15 +200,15 @@ func TestWaylandRevocation(t *testing.T) {
 }
 
 func TestWaylandLeaseAndCaptureFailure(t *testing.T) {
-	f := &fakeWayland{result: waylandGrant(t, 0, 1), uri: waylandPNG(t)}
+	f := &fakeWayland{result: waylandGrant(t, 0, 1)}
 	ctx, release, err := Acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
 		release()
-		if f.closed != 1 {
-			t.Errorf("closed %d times", f.closed)
+		if f.closed.Load() != 1 {
+			t.Errorf("closed %d times", f.closed.Load())
 		}
 	}()
 	l := ctx.Value(leaseKey{}).(*lease)
@@ -248,16 +220,16 @@ func TestWaylandLeaseAndCaptureFailure(t *testing.T) {
 	d := first.(*waylandDriver)
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "disabled")
 	reused, closeDriver, err := openWayland(ctx)
-	if err != nil || reused != d || len(f.methods) != 4 || f.closed != 0 {
+	if err != nil || reused != d || len(f.methods) != 4 || f.closed.Load() != 0 {
 		t.Fatalf("lease not reused: %v", err)
 	}
 	closeDriver()
 	const click = `{"action":"click","x":1,"y":1}`
-	f.deny = screenshotPortal
+	f.broken = true
 	if _, _, err := run(ctx, d, click); err == nil || len(f.events) != 0 {
-		t.Fatal("input after denied screenshot")
+		t.Fatal("input after frame failure")
 	}
-	f.deny = ""
+	f.broken = false
 	d.bounds.Max.X++
 	if _, _, err := run(ctx, d, click); err == nil || len(f.events) != 0 {
 		t.Fatal("input with mismatched geometry")
@@ -312,5 +284,44 @@ func TestWaylandPortableText(t *testing.T) {
 	}
 	if err := send(strings.Repeat("a", 256)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWaylandRequestedDevices(t *testing.T) {
+	for _, mask := range []uint32{0, 1, 2, 3} {
+		opts := DefaultOptions()
+		opts.AllowKeyboard = mask&1 != 0
+		opts.AllowMouse = mask&2 != 0
+		f := &fakeWayland{result: waylandGrant(t, -10, 1)}
+		f.result["devices"] = dbus.MakeVariant(mask)
+		d, err := startWayland(context.WithValue(t.Context(), optionsKey{}, opts), f)
+		if err != nil || f.devices != mask || mask == 0 && (len(f.methods) != 3 || f.methods[0] != screenCast+"CreateSession") {
+			t.Fatalf("mask %d: %#v, %v", mask, f.methods, err)
+		}
+		for bit, a := range map[uint32]action{1: {Name: "key", Key: "a"}, 2: {Name: "move"}} {
+			_, err = d.input(t.Context(), target{}, a, image.Point{}, image.Point{})
+			if (err == nil) != (mask&bit != 0) {
+				t.Fatalf("mask %d, %s: %v", mask, a.Name, err)
+			}
+		}
+	}
+}
+func TestWaylandRelativeCoordinates(t *testing.T) {
+	for _, pos := range [][2]int32{{-1920, 0}, {0, -1080}, {1920, 0}, {0, 1080}} {
+		grant := waylandGrant(t, pos[0], 1)
+		props := grant["streams"].Value().([][]any)[0][1].(portalOptions)
+		props["position"] = dbus.MakeVariant(struct{ X, Y int32 }{pos[0], pos[1]})
+		f := &fakeWayland{result: grant}
+		d, err := startWayland(t.Context(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := DefaultOptions()
+		opts.SettleTimeoutMS = 0
+		x, y := 2, 1
+		_, _, err = performConfigured(t.Context(), d, action{Name: "click", Region: &region{X: &x, Y: &y, Width: 5, Height: 4}, X: &x, Y: &y}, opts)
+		if err != nil || len(f.events) != 3 || !reflect.DeepEqual(f.events[0], []any{"NotifyPointerMotionAbsolute", uint32(42), float64(4), float64(2)}) {
+			t.Fatalf("%v: %v, %v", pos, f.events, err)
+		}
 	}
 }

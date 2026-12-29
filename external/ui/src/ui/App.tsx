@@ -759,16 +759,15 @@ export function App() {
     homePath: string;
     ctx: WorkspaceContext;
   } | null>(null);
-  // Never offer a previous chat's worktree while home is loading.
+  // A previous chat or home preview cannot stand in for a loading session.
   const workspaceCtx =
-    !sessionId && workspaceSnapshot?.sid
-      ? null
-      : (workspaceSnapshot?.ctx ?? null);
+    workspaceSnapshot?.sid === sessionId ? workspaceSnapshot.ctx : null;
   // The worktree checkbox is this browser's choice for every folder (cookie).
   const [worktreePref, setWorktreePref] = useState(() => readWorktreePref());
-  const [desktopWorkspaceHandoff, setDesktopWorkspaceHandoff] = useState(() =>
-    takeDesktopWorkspaceHandoff(),
-  );
+  const [storedHandoff, setDesktopWorkspaceHandoff] = useState<ReturnType<
+    typeof takeDesktopWorkspaceHandoff
+  > | null>(takeDesktopWorkspaceHandoff);
+  const desktopWorkspaceHandoff = sessionId ? null : storedHandoff;
   const desktopWorkspaceHandoffAvailableRef = useRef(true);
   const desktopWorkspaceWaitRef = useRef<DesktopWorkspaceWait | null>(null);
   const desktopFolderPickRef = useRef(0);
@@ -795,7 +794,8 @@ export function App() {
       manual = false,
     ) => {
       explicitWorkspaceRef.current = manual;
-      publishWorkspaceToDesktop(next?.path ?? "", manual);
+      if (!viewedSessionIdRef.current)
+        publishWorkspaceToDesktop(next?.path ?? "", manual);
       pendingWorkspaceRef.current = next;
       setPendingWorkspacePath(next?.path ?? "");
     },
@@ -2432,11 +2432,9 @@ export function App() {
       ? raw.slice(prefix.length).trim()
       : raw;
   })();
-  // The chips can hold their previous answer while loading; the tab must not
-  // name that workspace for a different session or a different home pick.
+  // The tab also waits for the current home folder's preview.
   const titleWorkspace =
-    workspaceSnapshot?.sid === sessionId &&
-    (sessionId || workspaceSnapshot.homePath === pendingWorkspacePath)
+    sessionId || workspaceSnapshot?.homePath === pendingWorkspacePath
       ? workspaceCtx
       : null;
   const projectPath = titleWorkspace?.path || "";
@@ -2735,10 +2733,15 @@ export function App() {
   // answer arrives in place, without reloading the composer or losing its
   // draft; a folder picked by the operator supersedes that answer.
   useEffect(() => {
-    if (!desktopWorkspaceHandoff.pending || sessionId) return undefined;
+    if (!desktopWorkspaceHandoff?.pending) return undefined;
     const pick = desktopFolderPickRef.current;
     const wait = waitForDesktopWorkspace((path) => {
-      if (pick !== desktopFolderPickRef.current) return;
+      if (
+        desktopWorkspaceWaitRef.current !== wait ||
+        viewedSessionIdRef.current ||
+        pick !== desktopFolderPickRef.current
+      )
+        return;
       setPendingWorkspace(
         path ? { ...(pendingWorkspaceRef.current || {}), path } : null,
       );
@@ -2748,14 +2751,10 @@ export function App() {
     return () => {
       if (desktopWorkspaceWaitRef.current === wait) {
         desktopWorkspaceWaitRef.current = null;
+        wait.finish();
       }
-      wait.finish();
     };
-  }, [
-    desktopWorkspaceHandoff.pending,
-    refreshHomeWorkspace,
-    setPendingWorkspace,
-  ]);
+  }, [desktopWorkspaceHandoff, refreshHomeWorkspace, setPendingWorkspace]);
 
   /**
    * Fetches the remotes of the folder the branch list is about - the session's,
@@ -2836,11 +2835,21 @@ export function App() {
   // It replaces the default probe rather than running beside it - two context
   // fetches in flight would be decided by whichever answered last.
   useEffect(() => {
+    if (sessionId) {
+      // A desktop handoff belongs only to a new chat. History can leave its
+      // fallback in the address and its resolution in flight on this mount.
+      desktopWorkspaceHandoffAvailableRef.current = false;
+      setDesktopWorkspaceHandoff(null);
+      takeDesktopWorkspaceHandoff();
+      setPendingWorkspace(null);
+      void refreshWorkspaceContext(sessionId);
+      return;
+    }
     const wanted =
       newChatWorkspaceRef.current ??
       (activeDraft?.cwd ? { path: activeDraft.cwd } : null);
     const locked = boundWorkspace() ?? homeTabWorkspace;
-    if (!sessionId && locked) {
+    if (locked) {
       newChatWorkspaceRef.current = null;
       desktopWorkspaceHandoffAvailableRef.current = false;
       void switchWorkspace({ path: locked });
@@ -2854,26 +2863,25 @@ export function App() {
     }
     const desktopHandoff = desktopWorkspaceHandoffAvailableRef.current
       ? desktopWorkspaceHandoff
-      : { path: "", pending: false };
+      : null;
     desktopWorkspaceHandoffAvailableRef.current = false;
-    if (desktopHandoff.path) {
+    if (desktopHandoff?.path) {
       setPendingWorkspace({ path: desktopHandoff.path });
       void refreshHomeWorkspace();
       return;
     }
-    if (!sessionId && pendingWorkspaceRef.current?.path) {
+    if (pendingWorkspaceRef.current?.path) {
       void refreshHomeWorkspace();
       return;
     }
-    const remembered = sessionId ? "" : readLastWorkspaceDir();
+    const remembered = readLastWorkspaceDir();
     if (remembered) {
       setPendingWorkspace({ path: remembered });
       void refreshHomeWorkspace();
       return;
     }
     setPendingWorkspace(null);
-    if (sessionId) void refreshWorkspaceContext(sessionId);
-    else void refreshHomeWorkspace();
+    void refreshHomeWorkspace();
   }, [
     sessionId,
     refreshWorkspaceContext,
@@ -3567,7 +3575,14 @@ export function App() {
   }, [afterFilesDraw, applyLocationHash]);
 
   const openSessionFromRoute = useCallback(
-    (id: string, opts?: { historySidebar?: boolean; tasksOpen?: boolean }) => {
+    (
+      id: string,
+      opts?: {
+        historySidebar?: boolean;
+        tasksOpen?: boolean;
+        deferHash?: boolean;
+      },
+    ) => {
       afterFilesDraw(() => {
         setActiveDraftId("");
         setSchedulerOpen(false);
@@ -3577,7 +3592,7 @@ export function App() {
         viewedSessionIdRef.current = id.trim();
         if (keepTasksOpen) {
           setSessionTasksHash(id, null, opts);
-        } else {
+        } else if (!opts?.deferHash) {
           setSessionHashInLocation(id, opts);
         }
         setSessionId(id);
@@ -6970,6 +6985,13 @@ export function App() {
       postAbortBySidRef.current.get(postSessionKey) === abortCtl;
 
     try {
+      const desktopWorkspaceWait = isNewChatFirstSend
+        ? desktopWorkspaceWaitRef.current
+        : null;
+      const draftHash =
+        desktopWorkspaceWait && !desktopWorkspaceWait.isSettled()
+          ? window.location.hash
+          : null;
       let sid = sessionId;
       if (!sid) {
         sid = randomSessionId();
@@ -6979,7 +7001,8 @@ export function App() {
         // settled below, with the message already on screen.
         migrateWorkspaceAtRecents(WORKSPACE_AT_RECENTS_NO_SESSION_KEY, sid);
         composerDrafts.beginFirstSend();
-        openSessionFromRoute(sid);
+        // The shell stops resolving a draft once its frame names a session.
+        openSessionFromRoute(sid, { deferHash: draftHash !== null });
       }
       sidEffective = sid;
       let latestPreviewSid = sid;
@@ -7022,22 +7045,31 @@ export function App() {
         }
       };
 
-      const desktopWorkspaceWait = isNewChatFirstSend
-        ? desktopWorkspaceWaitRef.current
-        : null;
-      if (desktopWorkspaceWait && !desktopWorkspaceWait.isSettled()) {
-        // The fallback is safe to draw, never safe to send into while the
-        // desktop shell still owes this tab its authoritative folder.
-        await desktopWorkspaceWait.done;
-      }
-
-      const firstPick = activeTab
+      let firstPick = activeTab
         ? { path: activeTab.workspace }
         : pendingWorkspaceRef.current;
-      const firstLookup =
+      let firstLookup =
         activeTab || explicitWorkspaceRef.current
           ? null
           : homeLookupRef.current;
+      if (desktopWorkspaceWait && draftHash !== null) {
+        // The provisional session opens before the shell replies. The send
+        // owns this wait now, independent of the folder shown in the UI.
+        desktopWorkspaceWaitRef.current = null;
+        const path = await desktopWorkspaceWait.done;
+        if (
+          viewedSessionIdRef.current === sid &&
+          window.location.hash === draftHash
+        ) {
+          setSessionHashInLocation(sid);
+        }
+        if (!activeTab && path !== undefined) {
+          firstPick = path ? { ...firstPick, path } : null;
+          firstLookup = firstPick?.branch
+            ? null
+            : { path, result: resolveHomeWorkspace(path, false) };
+        }
+      }
 
       let firstGroup = activeTab
         ? undefined
@@ -7158,6 +7190,7 @@ export function App() {
         type: "user_message",
         content: text,
         createdAtUtc: new Date().toISOString(),
+        optimistic: true,
         ...(opts?.files && opts.files.length > 0
           ? { files: optimisticUserFiles(opts.files) }
           : {}),
@@ -9708,7 +9741,7 @@ export function App() {
   } | null>(null);
   useLayoutEffect(() =>
     attachWorkspace({
-      path: workspaceCtx?.path || pendingWorkspacePath,
+      path: chatWorkspace,
       session: sessionId,
       open: goHome,
       pick: (path, signal) =>

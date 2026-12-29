@@ -26,10 +26,14 @@ import (
 // last word.
 const outputLimitContinueNudge = "Your previous reply hit the output limit (max_tokens) and stopped partway through. Continue exactly where it stopped, without repeating what you already wrote, and keep this step short: split a large file write or edit into several smaller tool calls."
 
-// cutOffToolCallResult is what the row of a tool call the output limit cut off
-// says, and what the call's record in the tool-call store holds. The call is
-// not part of the conversation, so this text never reaches the model.
-const cutOffToolCallResult = "not run: the call was cut off at the model's output limit (max_tokens) before its arguments were complete"
+// cutOffToolCallResult is for display only, not for LLM history.
+func cutOffToolCallResult(maxTokens int) string {
+	limit := "max_tokens output limit"
+	if maxTokens > 0 {
+		limit += fmt.Sprintf(" (%d)", maxTokens)
+	}
+	return "Tool not run: the model hit its " + limit + " before it finished writing the tool arguments. Reasoning can use part of that budget. This call made no changes. Raise models[].max_tokens or lower reasoning and retry. For a large write, ask the model to write in parts."
+}
 
 // cutOffToolCallNudge is injected after a step whose last tool call the output
 // limit cut off. The call is not in the history (a provider that parses the
@@ -109,12 +113,13 @@ func outputLimitStepNudge(content string, cutCall *llm.ToolCall) string {
 // record; neither may stay pending for a call that will never run. The call
 // itself is left out of the assistant message the loop stores, so it never
 // takes part in the tool-call pairing of the transcript.
-func (a *Agent) dropCutOffToolCall(tc llm.ToolCall) {
+func (a *Agent) dropCutOffToolCall(tc llm.ToolCall, maxTokens int) {
 	sessionDir := ""
 	if st := sessionStatePtr(a.state); st != nil {
 		sessionDir = strings.TrimSpace(st.GetPersistedSessionDir())
 	}
-	a.finishDiscardedToolCall(sessionDir, a.state.GetID(), tc, cutOffToolCallResult)
+	data := json.RawMessage(fmt.Sprintf(`{"kind":"max_tokens_tool_cutoff","max_tokens":%d}`, maxTokens))
+	a.finishToolCallWithDisplay(sessionDir, a.state.GetID(), tc, cutOffToolCallResult(maxTokens), nil, "failed", nil, data)
 }
 
 // stopsPartway says whether a step's text stops partway because the output limit

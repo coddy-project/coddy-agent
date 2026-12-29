@@ -18,10 +18,14 @@ import (
 func TestRequestLatencyResponsesEventBeforeTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name, frame string
-		wantEvent   bool
+		events      int
+		last        string
+		level       slog.Level
 	}{
-		{"created", `data: {"type":"response.created","response":{"id":"PRIVATE_SENTINEL","status":"in_progress"}}`, true},
-		{"comment only", ": ping PRIVATE_SENTINEL", false},
+		{"created", `data: {"type":"response.created","response":{"id":"PRIVATE_SENTINEL","status":"in_progress"}}`, 1, "response.created", slog.LevelDebug},
+		{"comment only", ": ping PRIVATE_SENTINEL", 0, "", slog.LevelDebug},
+		{"unknown", `data: {"type":"response.created"}` + "\n\n" + `data: {"type":"response.PRIVATE_SENTINEL","delta":"PRIVATE_SENTINEL"}`, 2, "unknown", slog.LevelWarn},
+		{"no delta", `data: {"type":"response.reasoning.delta","delta":""}` + "\n\n" + `data: {"type":"response.output_item.added","item":{"type":"reasoning","id":"PRIVATE_SENTINEL"}}`, 2, "response.output_item.added", slog.LevelWarn},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +50,7 @@ func TestRequestLatencyResponsesEventBeforeTimeout(t *testing.T) {
 			ms := 1000
 			a.cfg.Agent.LLMFirstTokenTimeoutMS = &ms
 			var buf bytes.Buffer
-			a.log = slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			a.log = slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: tc.level}))
 			stop, err := runOutputLimitTurn(a)
 			if stop != string(acp.StopReasonRefused) || err == nil {
 				t.Fatalf("stop=%s err=%v", stop, err)
@@ -71,12 +75,18 @@ func TestRequestLatencyResponsesEventBeforeTimeout(t *testing.T) {
 					warning = r
 				}
 			}
+			if warning["http_status"] != float64(200) || warning["first_byte_ms"] == nil || warning["sse_events"] != float64(tc.events) || (warning["last_event_ms"] != nil) != (tc.events > 0) || tc.events > 0 && warning["last_event_type"] != tc.last {
+				t.Fatalf("missing or incorrect timeout metadata: %v", warning)
+			}
+			if tc.level == slog.LevelWarn {
+				return
+			}
 			if transport["status_code"] != float64(200) || summary["first_meaningful_ms"] != nil || warning == nil || warning["call_id"] != summary["call_id"] {
 				t.Fatalf("expected timeout after headers without model output: %v / %v / %v", transport, summary, warning)
 			}
 			event, present := summary["first_responses_event_ms"]
-			if present != tc.wantEvent {
-				t.Fatalf("event present=%t, want %t: %v", present, tc.wantEvent, summary)
+			if present != (tc.events > 0) {
+				t.Fatalf("event present=%t, want %t: %v", present, (tc.events > 0), summary)
 			}
 			if value, ok := event.(float64); present && (!ok || value < 0) {
 				t.Fatalf("invalid event timing: %v", event)

@@ -148,6 +148,36 @@ func (d *requestLatency) finish(ctx context.Context) {
 	}
 }
 
+// A timeout is a warning even when the per-stage debug logs are disabled.
+func (d *requestLatency) timeoutTrace(ctx context.Context) (context.Context, *llm.HTTPTrace) {
+	if d != nil && d.http != nil {
+		return ctx, d.http
+	}
+	return llm.WithHTTPTrace(ctx)
+}
+
+func firstTokenHTTPAttrs(trace *llm.HTTPTrace) []any {
+	if trace == nil {
+		return nil
+	}
+	snap := trace.Snapshot()
+	attrs := []any{"sse_events", snap.ResponsesEvents}
+	if snap.ResponsesEvents > 0 {
+		attrs = append(attrs, "last_event_ms", snap.LastResponsesEventMS, "last_event_type", snap.LastResponsesEventType)
+	}
+	// Do not attribute an earlier request's status to a dropped attempt.
+	if len(snap.Requests) > 0 && snap.DroppedRequests == 0 {
+		r := snap.Requests[len(snap.Requests)-1]
+		if r.StatusCode > 0 {
+			attrs = append(attrs, "http_status", r.StatusCode)
+		}
+		if r.FirstByteMS != nil {
+			attrs = append(attrs, "first_byte_ms", *r.FirstByteMS)
+		}
+	}
+	return attrs
+}
+
 type requestLatencyDispatchKey struct{}
 
 func (d *requestLatency) dispatchContext(ctx context.Context) context.Context {

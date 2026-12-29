@@ -252,7 +252,7 @@ agent:
                                # at" / "retry in Ns" body phrases) overrides the backoff,
                                # capped at 60s
   llm_min_interval_ms: 0       # min gap between consecutive LLM calls, retries included; e.g. 12000 on strict free tiers
-  llm_first_token_timeout_ms: 90000  # cancel a silent streamed LLM call after this long (0 disables the guard)
+  # llm_first_token_timeout_ms: 90000  # без этого ключа 90000 мс, для Codex high/xhigh/max/Persistent 300000 мс; 0 отключает проверку
   llm_stream_idle_timeout_ms: 300000 # cut a streamed answer that sends nothing for this long after its first bytes,
                                      # keeping the text already delivered (0 disables the guard; blocking models are never guarded)
   wait_for_limit_reset: false        # wait for a hit usage limit to lift and re-issue the call (off: the turn ends with the error)

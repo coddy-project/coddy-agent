@@ -314,6 +314,22 @@ test("completed todo calls keep the plan snapshot sent with their status update"
   expect(call?.todoPlan).toEqual(todoPlan);
 });
 
+test("failed tool calls retain max_tokens cutoff metadata from live SSE", async () => {
+  const data = { kind: "max_tokens_tool_cutoff", max_tokens: 4096 };
+  const sse =
+    `event: tool_call\ndata: ${JSON.stringify({ toolCallId: "cutoff-live", title: "run_command", kind: "execute", status: "pending", arguments: "{}" })}\n\n` +
+    `event: tool_call_update\ndata: ${JSON.stringify({ toolCallId: "cutoff-live", status: "failed", content: [{ content: { text: "Tool not run: the model hit its max_tokens output limit (4096)" } }], _meta: { coddy: { data } } })}\n\n` +
+    `data: [DONE]\n\n`;
+
+  const items = await drive(sse);
+  const call = items.find(
+    (item): item is Extract<TranscriptItem, { type: "tool_call" }> =>
+      item.type === "tool_call" && item.toolCallId === "cutoff-live",
+  );
+  expect(call?.status).toBe("failed");
+  expect(call?.data).toEqual(data);
+});
+
 test("a completed read keeps the pictures its call showed the model", async () => {
   const images = [
     {

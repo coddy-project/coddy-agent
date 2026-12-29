@@ -216,6 +216,30 @@
   padding: 2px 0;
 }
 
+.tool-cutoff-row {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  color: mix-text(48%);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.tool-cutoff-info {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.tool-cutoff-info p {
+  margin: 0;
+}
+
+.tool-cutoff-info p + p {
+  margin-top: 4px;
+}
+
 .thinking-left {
   position: relative;
   display: inline-flex;

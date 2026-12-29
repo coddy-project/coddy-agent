@@ -35,26 +35,28 @@ func TestChainMergeCount(t *testing.T) {
 			msgs: concatMsgs(turn(1), []llm.Message{b("b1")}, turn(2), []llm.Message{b("b2")}, turn(3)),
 		},
 		{
-			name: "an outgrown chain merges its earliest rows down to the aim",
-			// Six rows of ~2000: 12000 > 9900; merging five leaves ~2000 and a
-			// merged row counted as long as the longest it retells, 4000 <= 4950.
+			name: "an outgrown chain keeps the anchor and newest row",
+			// Six rows exceed the share; only the four between the anchor and newest can be merged.
 			msgs: concatMsgs(
 				turn(1), []llm.Message{b("b1")}, turn(2), []llm.Message{b("b2")}, turn(3), []llm.Message{b("b3")},
 				turn(4), []llm.Message{b("b4")}, turn(5), []llm.Message{b("b5")}, turn(6), []llm.Message{b("b6")}, turn(7)),
-			wantK: 5, ok: true,
+			wantK: 4, ok: true,
 		},
 		{
 			name: "the rows of the turn in progress go last, when the earlier ones are not enough",
 			// The turn's prompt was folded by an in-turn fold: q4 is before b4, so
-			// b4..b6 are the turn's. Merging b1..b3 would leave 6000 and the merged
-			// row; b4 and b5 go as well, the newest row stays.
+			// b4..b6 are the turn's. The anchor and newest remain untouched.
 			msgs: concatMsgs(
 				turn(1), []llm.Message{b("b1")}, turn(2), []llm.Message{b("b2")}, turn(3), []llm.Message{b("b3")},
 				[]llm.Message{userText("q4"), {Role: llm.RoleAssistant, Content: "step"}}, []llm.Message{b("b4")},
 				[]llm.Message{{Role: llm.RoleAssistant, Content: "step"}}, []llm.Message{b("b5")},
 				[]llm.Message{{Role: llm.RoleAssistant, Content: "step"}}, []llm.Message{b("b6")},
 				[]llm.Message{{Role: llm.RoleAssistant, Content: "step"}}),
-			wantK: 5, ok: true,
+			wantK: 4, ok: true,
+		},
+		{
+			name: "three oversized rows are not enough",
+			msgs: []llm.Message{chainBlock("b1", 6000), chainBlock("b2", 6000), chainBlock("b3", 6000)},
 		},
 		{
 			name: "one row that may go is no merge",
@@ -68,6 +70,9 @@ func TestChainMergeCount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			plan, ok := planChainMerge(tc.msgs, window)
 			k := len(plan.blocks)
+			if ok && (plan.blocks[0] == 0 || !strings.Contains(tc.msgs[plan.blocks[0]].Content, "b2 ")) {
+				t.Fatalf("merge did not start at B2: %v", plan.blocks)
+			}
 			if k != tc.wantK || ok != tc.ok {
 				t.Fatalf("planChainMerge = %d, %v; want %d, %v", k, ok, tc.wantK, tc.ok)
 			}
@@ -75,8 +80,41 @@ func TestChainMergeCount(t *testing.T) {
 	}
 }
 
-// A compaction that leaves the chain over its share merges the earliest rows
-// into one row that starts the chain: inserted after the last row it retells,
+func TestChainMergeSelectsEarliestEqualDepthRun(t *testing.T) {
+	block := func(name string, depth int) llm.Message {
+		m := chainBlock(name, 3000)
+		m.CompactionDepth = depth
+		return m
+	}
+	for _, tc := range []struct {
+		name   string
+		depths []int
+		want   []int
+	}{
+		{"first run wins over later run", []int{0, 1, 0, 0, 1, 1, 0}, []int{2, 3}},
+		{"no adjacent equal depths defers", []int{0, 1, 0, 1, 0}, nil},
+		{"newest cannot complete a pair", []int{0, 1, 0, 0}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := make([]llm.Message, len(tc.depths))
+			for i, d := range tc.depths {
+				msgs[i] = block(fmt.Sprintf("b%d", i), d)
+			}
+			plan, ok := planChainMerge(msgs, 30000)
+			if ok != (tc.want != nil) || len(plan.blocks) != len(tc.want) {
+				t.Fatalf("plan=%v ok=%v, want %v", plan.blocks, ok, tc.want)
+			}
+			for i, idx := range tc.want {
+				if plan.blocks[i] != idx {
+					t.Fatalf("plan=%v, want %v", plan.blocks, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// A compaction that leaves the chain over its share keeps the first row and
+// merges the following rows: inserted after the last row it retells,
 // with the rows after it and the new block untouched, and the transcript
 // keeping every row it replaced.
 func TestCompactSessionMergesAnOutgrownChain(t *testing.T) {
@@ -100,8 +138,7 @@ func TestCompactSessionMergesAnOutgrownChain(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Five rows of ~2000 and the new one of a few tokens against a share of
-	// 9900: merging four leaves ~2000, and with a merged row as long as one of
-	// them ~4000, under the aim of 4950.
+	// 9900: the first row stays as the anchor, and the next four are merged.
 	if res.MergedSummaries != 4 {
 		t.Fatalf("merged %d rows, want 4", res.MergedSummaries)
 	}
@@ -110,30 +147,33 @@ func TestCompactSessionMergesAnOutgrownChain(t *testing.T) {
 	}
 	merge := provider.requests[1][1].Content
 	for i := 1; i <= 5; i++ {
-		if in, want := strings.Contains(merge, fmt.Sprintf("B%d ", i)), i <= 4; in != want {
+		if in, want := strings.Contains(merge, fmt.Sprintf("B%d ", i)), i >= 2; in != want {
 			t.Fatalf("row B%d in the merge request = %v, want %v", i, in, want)
 		}
 	}
 
 	window := windowOf(st)
-	if !window[0].CompactionSummary || window[0].CompactionBlock {
-		t.Fatalf("the window does not open with the merged row: %+v", window[0])
+	if !strings.Contains(window[0].Content, "B1 ") {
+		t.Fatalf("anchor changed: %q", firstChars(window[0].Content, 120))
 	}
-	if !strings.Contains(window[1].Content, "B5 ") {
-		t.Fatalf("the row after the merge is not B5: %q", firstChars(window[1].Content, 120))
+	if !window[1].CompactionSummary || !window[1].CompactionBlock || window[1].CompactionKeepFirst || window[1].CompactionDepth != 1 {
+		t.Fatalf("wrong merged row: %+v", window[1])
 	}
 	if !window[2].CompactionBlock || !strings.HasSuffix(window[2].Content, "SUMMARY") {
-		t.Fatalf("the new block is not after B5: %+v", window[2])
+		t.Fatalf("the newest block is not after the merge: %+v", window[2])
 	}
 	if got := summaryRowsOf(st); got != 7 {
 		t.Fatalf("the transcript holds %d summary rows, want the 5 before, the new block and the merge", got)
 	}
-	// The merged row sits right after B4 in the transcript.
+	// The merged row sits right after B5 in the transcript.
 	msgs := st.GetMessages()
 	for i, m := range msgs {
-		if m.CompactionSummary && !m.CompactionBlock {
-			if !strings.Contains(msgs[i-1].Content, "B4 ") {
-				t.Fatalf("the merged row follows %q, want B4", firstChars(msgs[i-1].Content, 60))
+		if m.CompactionParents > 0 {
+			if !m.CompactionBlock || m.CompactionKeepFirst || m.CompactionParents != 4 || m.CompactionDepth != 1 {
+				t.Fatalf("wrong raw merge metadata: %+v", m)
+			}
+			if !strings.Contains(msgs[i-1].Content, "B5 ") {
+				t.Fatalf("the merged row follows %q, want B5", firstChars(msgs[i-1].Content, 60))
 			}
 		}
 	}
@@ -214,7 +254,7 @@ func chainTokens(st *session.State) int {
 
 // One long turn folded again and again keeps its chain within its share of the
 // window. Its own folds are all it has to merge, so they are merged too, into a
-// row that keeps the turn's prompt in front: the model still reads the prompt
+// chain whose anchor keeps the turn's prompt in front: the model still reads the prompt
 // exactly once, and the turn can go on folding on a small window (#490).
 func TestALongTurnFoldedManyTimesKeepsItsChainWithinItsShare(t *testing.T) {
 	const prompt = "UNIQUE-REQUEST-TEXT: audit every module and report."
@@ -324,30 +364,32 @@ func TestAChainLargerThanANewWindowIsMergedAfterTheCompaction(t *testing.T) {
 	}
 }
 
-// The merged row is counted when a merge decides how many rows to retell, so a
-// summarizer that writes it as long as the rows it was given still brings the
-// chain down to the aim, half of its share: the room the next blocks take
-// before the next merge, during which the prefix the provider cached holds.
-// The merge request asks for no more than that length.
+// Every accepted merge shortens the chain even when the equal-depth run cannot
+// bring the whole chain down to the aim in one step. The request asks the
+// summarizer for no more than the longest input summary.
 func TestAMergeLeavesRoomForTheNextBlocks(t *testing.T) {
 	st := seededCompactState(t, 2)
 	keep := 1
-	provider := &compactCannedProvider{t: t, summary: "S " + strings.Repeat("x", 2000*3)}
+	provider := &compactCannedProvider{t: t, summary: "S " + strings.Repeat("x", 1000*3)}
 	ag := compactTestAgent(t, st, config.Compaction{KeepRecentTurns: &keep}, provider)
 	const window = 30000
 	ag.cfg.Models[0].MaxContextTokens = window
 	aim := window * compactionChainSharePercent / 100 * compactionChainAimPercent / 100
 
 	var merges []int
-	for i := 1; i <= 14; i++ {
+	belowAim := false
+	for i := 1; i <= 25; i++ {
+		before := chainTokens(st)
 		res, err := ag.CompactSession(context.Background(), CompactOptions{})
 		if err != nil {
 			t.Fatalf("compaction %d: %v", i, err)
 		}
 		if res.MergedSummaries > 0 {
-			if got := chainTokens(st); got > aim {
-				t.Fatalf("compaction %d merged the chain down to %d tokens, over the aim of %d", i, got, aim)
+			added := session.EstimateContextTokens(session.NewCompactionBlockMessage(provider.summary, "", true).Content)
+			if got := chainTokens(st); got >= before+added {
+				t.Fatalf("compaction %d did not shorten the chain: got %d, before merge %d", i, got, before+added)
 			}
+			belowAim = belowAim || chainTokens(st) <= aim
 			merges = append(merges, i)
 			if req := transcriptText(provider.requests[len(provider.requests)-1]); !strings.Contains(req, "no longer than the longest") {
 				t.Fatalf("the merge request does not bound the merged row:\n%s", firstChars(req, 400))
@@ -357,14 +399,15 @@ func TestAMergeLeavesRoomForTheNextBlocks(t *testing.T) {
 		st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: "answer"})
 	}
 	if len(merges) < 2 {
-		t.Fatalf("merges at compactions %v, want the chain merged more than once over 14 compactions", merges)
+		t.Fatalf("merges at compactions %v, want the chain merged more than once over 25 compactions", merges)
+	}
+	if !belowAim {
+		t.Fatalf("no merge reached the chain aim of %d", aim)
 	}
 }
 
-// A merge that takes the row carrying the turn's prompt writes the prompt in
-// front of the merged row, so the prompt is counted on top of the merged
-// summary when the merge decides how many rows to retell: with a long prompt
-// the merge still brings the chain down to the aim.
+// The anchor carries the turn's prompt unchanged and its full size is charged
+// to the merge budget, so a long prompt still leaves the chain within the aim.
 func TestAMergeOfTheTurnsRowsCountsItsPrompt(t *testing.T) {
 	prompt := "AUDIT-REQUEST " + strings.Repeat("p", 2500*3)
 	first := session.NewInTurnCompactionSummaryMessage(prompt, "first steps "+strings.Repeat("s", 100*3), "m")
@@ -395,5 +438,28 @@ func TestAMergeOfTheTurnsRowsCountsItsPrompt(t *testing.T) {
 	}
 	if got := strings.Count(transcriptText(windowOf(st)), "AUDIT-REQUEST"); got != 1 {
 		t.Fatalf("the window holds the prompt %d times, want once", got)
+	}
+}
+
+func TestMergeKeepsAnchorAndNewestOfFour(t *testing.T) {
+	rows := []llm.Message{chainBlock("B1", 4000), chainBlock("B2", 4000), chainBlock("B3", 4000), chainBlock("B4", 1000)}
+	st := stateOf(t, rows)
+	provider := &compactCannedProvider{t: t, summary: "M23"}
+	ag := compactTestAgent(t, st, config.Compaction{}, provider)
+	ag.cfg.Models[0].MaxContextTokens = 30000
+	chain, err := ag.compactionChain("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := ag.mergeChain(t.Context(), chain, "", "", nil)
+	if err != nil || k != 2 {
+		t.Fatalf("merge = %d, %v; want two rows", k, err)
+	}
+	window := windowOf(st)
+	if len(window) != 3 || window[0].Content != rows[0].Content || window[2].Content != rows[3].Content || window[1].CompactionKeepFirst || !window[1].CompactionBlock || window[1].CompactionDepth != 1 || !strings.HasSuffix(window[1].Content, "M23") {
+		t.Fatalf("unexpected active chain of %d rows", len(window))
+	}
+	if raw := st.GetMessages(); raw[3].CompactionParents != 2 || raw[3].CompactionDepth != 1 {
+		t.Fatalf("wrong raw merge metadata: %+v", raw[3])
 	}
 }

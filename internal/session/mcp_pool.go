@@ -77,11 +77,12 @@ func (m *Manager) syncGlobalMCPServers() {
 	m.mcpPool.Keep(keep)
 }
 
-// CloseMCP stops every MCP server of the manager's pool, the kept global ones
-// included, and waits a bounded time for the stdio ones to exit. It is for a
+// CloseMCP closes desktop sessions and all pooled MCP servers, including the
+// kept global ones. It waits a bounded time for stdio servers to exit. It is for a
 // process on its way out: the sessions keep their leases, and the calls they
 // make through them fail from then on.
 func (m *Manager) CloseMCP() {
+	m.desktops.close(m)
 	m.consoleFiling.close()
 	m.mcpWatchMu.Lock()
 	if m.mcpWatchStop != nil {

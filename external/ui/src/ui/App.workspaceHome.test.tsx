@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import * as workspace from "./extensions/workspace";
 import { ConfirmProvider } from "./components/useConfirm";
 import { initLocale } from "./i18n/i18n";
 import { isClientDraftSessionId } from "./sessions/draftSessions";
@@ -68,6 +69,7 @@ vi.mock("./chat/ChatScreen", () => ({
     attachedFiles?: File[];
     onAttachedFilesChange?: (files: File[]) => void;
     workspaceGroupControl?: React.ReactNode;
+    chatWorkspacePath?: string;
     workspaceCtx?: { path?: string; branch?: string } | null;
     worktreePref?: boolean;
     onWorktreeToggle?: () => void;
@@ -79,6 +81,7 @@ vi.mock("./chat/ChatScreen", () => ({
     <>
       <output
         data-testid="workspace-state"
+        data-chat-path={props.chatWorkspacePath}
         data-branch={props.workspaceCtx?.branch || ""}
         data-worktree={String(props.worktreePref === true)}
         data-remote={(
@@ -644,6 +647,114 @@ test("creating a branch on home switches immediately in the selected folder", as
     fetchMock.mockImplementation(passthrough);
   }
 });
+
+test.each([
+  "desktop_workspace=%2Fprojects%2Fdesktop",
+  "desktop_workspace=%2Fprojects%2Fdesktop&desktop_workspace_pending=1",
+  "desktop_workspace=",
+  "desktop_workspace_pending=0",
+])("a session discards the desktop folder on mount (%s)", async (params) => {
+  history.replaceState(null, "", `/?lang=en&${params}#/s/sess_active`);
+  mountApp();
+  expect(window.location.search).toBe("?lang=en");
+  expect(window.location.hash).toBe("#/s/sess_active");
+  const requests = fetchMock.mock.calls.filter(([url]) =>
+    String(url).startsWith("/coddy/workspace/context"),
+  );
+  expect(requests.length).toBeGreaterThan(0);
+  for (const [url, init] of requests) {
+    expect(url).toBe("/coddy/workspace/context");
+    expect(new Headers(init?.headers).get("X-Coddy-Session-ID")).toBe(
+      "sess_active",
+    );
+  }
+  await waitFor(() =>
+    expect(state().textContent).toBe(`sess_active:${ACTIVE_WORKSPACE}`),
+  );
+  expect(state().dataset.chatPath).toBe(ACTIVE_WORKSPACE);
+  const posted = vi.spyOn(window, "postMessage").mockImplementation(() => {});
+  try {
+    fireEvent.click(screen.getByTestId("new-chat"));
+    await waitFor(() =>
+      expect(state().textContent).toBe(`home:${DEFAULT_WORKSPACE}`),
+    );
+    expect(posted).not.toHaveBeenCalledWith(
+      { channel: "coddy.desktop", type: "workspace-ready" },
+      window.location.origin,
+    );
+  } finally {
+    posted.mockRestore();
+  }
+});
+
+test.each([
+  [
+    "/?desktop_workspace=%2Fprojects%2Fdesktop&desktop_workspace_pending=1#/?history=1",
+    "home:/projects/desktop",
+  ],
+  ["/#/s/sess_active?history=1", `sess_active:${ACTIVE_WORKSPACE}`],
+])(
+  "History isolates the session while its context loads from %s",
+  async (url, initial) => {
+    const attached = vi.spyOn(workspace, "attachWorkspace");
+    const passthrough = fetchMock.getMockImplementation()!;
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fetchMock.mockImplementation(async (input, init) => {
+      if (
+        input === "/coddy/workspace/context" &&
+        new Headers(init?.headers).get("X-Coddy-Session-ID") === "sess_wt"
+      )
+        await pending;
+      return passthrough(input, init);
+    });
+    try {
+      history.replaceState(null, "", url);
+      mountApp();
+      await waitFor(() => expect(state().textContent).toBe(initial));
+      fireEvent.click(screen.getByRole("button", { name: "Open other chat" }));
+      await waitFor(() => expect(state().textContent).toMatch(/^sess_wt:/));
+      expect.soft(state().textContent).toBe("sess_wt:");
+      expect.soft(state().dataset.branch).toBe("");
+      expect.soft(state().dataset.chatPath).toBe("");
+      const sessionHosts = attached.mock.calls.filter(
+        ([host]) => host.session === "sess_wt",
+      );
+      expect(sessionHosts.length).toBeGreaterThan(0);
+      for (const [host] of sessionHosts) expect.soft(host.path).toBe("");
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: window.location.origin,
+            source: window.parent,
+            data: {
+              channel: "coddy.desktop",
+              type: "workspace-resolved",
+              path: "/late",
+            },
+          }),
+        );
+      });
+      expect(
+        fetchMock.mock.calls.some(([url]) =>
+          String(url).includes("?path=%2Flate"),
+        ),
+      ).toBe(false);
+      await act(async () => release());
+      await waitFor(() =>
+        expect(state().textContent).toBe(`sess_wt:${LINKED_WORKTREE}`),
+      );
+      expect(state().dataset.chatPath).toBe(LINKED_WORKTREE);
+      expect(attached.mock.lastCall?.[0].path).toBe(LINKED_WORKTREE);
+    } finally {
+      release();
+      fetchMock.mockImplementation(passthrough);
+      attached.mockRestore();
+    }
+  },
+);
 
 test("a desktop new-chat handoff wins over the shared last-picked folder once", async () => {
   writeLastWorkspaceDir(PICKED);
