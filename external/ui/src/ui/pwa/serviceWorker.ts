@@ -9,7 +9,13 @@
  *
  * Contract: DESIGN.md, "Installable app and notifications".
  */
-import { SW_OPEN, adoptServiceWorker, emitOpen } from "./notifications";
+import { SW_OPEN, emitOpen } from "./notifications";
+import {
+  SW_PLAY_SOUND,
+  activeServiceWorker,
+  adoptServiceWorker,
+  playAwaySound,
+} from "./attentionState";
 
 let started = false;
 
@@ -28,7 +34,12 @@ export function registerServiceWorker(): void {
       | { type?: unknown; sessionId?: unknown; env?: unknown }
       | null
       | undefined;
-    if (!data || data.type !== SW_OPEN) {
+    if (data?.type === SW_PLAY_SOUND) {
+      if (event.source && event.source === activeServiceWorker())
+        playAwaySound();
+      return;
+    }
+    if (data?.type !== SW_OPEN) {
       return;
     }
     emitOpen(

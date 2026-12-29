@@ -15,3 +15,6 @@ Feature: Long prompts, quotes and moving around a conversation in the web UI
 
   Scenario: Another conversation opens on its newest message
     Then a conversation opened after the reader scrolled up in another one lands on its newest message
+
+  Scenario: Navigate sent prompts from the keyboard
+    Then Alt Up and Down move between sent prompts without changing the draft

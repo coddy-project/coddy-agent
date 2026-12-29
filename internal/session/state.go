@@ -736,6 +736,10 @@ type SubagentMeta struct {
 	Role string
 	// Tools is the effective tool set the child may call. Not persisted.
 	Tools []string
+	// SkillPolicy is recalculated from the current parent and definition on every run.
+	SkillPolicy skills.Policy
+	// SkillsOverride is persisted, including an explicit empty list.
+	SkillsOverride []string
 	// ProjectMCPTools is non-nil on delegated projects, even if no server is allowed.
 	ProjectMCPTools []string
 	// Spawns is the spawn allowlist the child's definition declared: the
@@ -761,6 +765,17 @@ type SubagentMeta struct {
 	// was triggered. Persisted, so a transcript read from disk still says
 	// which job it was.
 	Scheduler *SchedulerRunMeta
+}
+
+// EffectiveSkills leaves root sessions unrestricted and denies all skills to system children.
+func (m *SubagentMeta) EffectiveSkills() skills.Policy {
+	if m == nil {
+		return skills.Policy{}
+	}
+	if m.Kind != "" {
+		return skills.None()
+	}
+	return m.SkillPolicy
 }
 
 // SchedulerRunMeta is the origin of a scheduled run.
@@ -801,6 +816,7 @@ const SubagentKindGoalVerifier = "goal-verifier"
 // itself: the manager saves the state right after building it.
 func (s *State) SetSubagentMeta(meta SubagentMeta) {
 	meta.Tools = append([]string(nil), meta.Tools...)
+	meta.SkillsOverride = slices.Clone(meta.SkillsOverride)
 	meta.ProjectMCPTools = slices.Clone(meta.ProjectMCPTools)
 	meta.Spawns = append([]string(nil), meta.Spawns...)
 	meta.FallbackModels = append([]string(nil), meta.FallbackModels...)
@@ -832,6 +848,7 @@ func (s *State) Subagent() *SubagentMeta {
 	}
 	out := *s.subagent
 	out.Tools = append([]string(nil), s.subagent.Tools...)
+	out.SkillsOverride = slices.Clone(s.subagent.SkillsOverride)
 	out.ProjectMCPTools = slices.Clone(s.subagent.ProjectMCPTools)
 	out.Spawns = append([]string(nil), s.subagent.Spawns...)
 	out.FallbackModels = append([]string(nil), s.subagent.FallbackModels...)
@@ -2483,11 +2500,17 @@ func (s *State) RestoreToolsetWithoutPersist(name string) {
 	s.mu.Unlock()
 }
 
+func (s *State) skipsSkillLoading() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.subagent.EffectiveSkills().Empty()
+}
+
 // ReplaceSkills replaces loaded skills without touching disk (used when rebuilding session).
 func (s *State) ReplaceSkills(sk []*skills.Skill) {
 	s.mu.Lock()
-	s.Skills = sk
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	s.Skills = s.subagent.EffectiveSkills().Filter(sk)
 }
 
 // GetRulesCatalog returns discovered rules.

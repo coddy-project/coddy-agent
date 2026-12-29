@@ -321,13 +321,21 @@ test("draft editing and composer controls keep their keys", () => {
   for (const init of [
     { shiftKey: true },
     { ctrlKey: true },
-    { altKey: true },
     { metaKey: true },
     { isComposing: true },
   ]) {
     expect(press("ArrowUp", init)).toBe(true);
     expect(field.value).toBe("");
   }
+  // Alt navigates the transcript from an empty field without recalling text.
+  field.focus();
+  expect(press("ArrowUp", { altKey: true })).toBe(false);
+  expect(field.value).toBe("");
+  expect(document.activeElement?.closest("[data-row-id]")).toHaveAttribute(
+    "data-row-id",
+    "1",
+  );
+  field.focus();
   const cancelled = new KeyboardEvent("keydown", {
     key: "ArrowUp",
     bubbles: true,

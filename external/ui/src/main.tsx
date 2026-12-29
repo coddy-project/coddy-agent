@@ -22,6 +22,7 @@ import { bootstrapEngineTier } from "./ui/extensions/compat";
 import { initTelegramMiniApp } from "./ui/telegram/miniApp";
 import { telegramLaunch } from "./ui/telegram/launch";
 import { registerServiceWorker } from "./ui/pwa/serviceWorker";
+import { installNotificationAudioActivation } from "./ui/pwa/notificationSounds";
 import { followThemeColor } from "./ui/pwa/themeColor";
 import {
   applyServerThemeDefaults,
@@ -92,5 +93,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
 
 // Installable app and notifications (ui/pwa/): the service worker caches
 // nothing, so it is registered once the page is up and never stands between
-// the page and the server.
+// the page and the server. Trusted gestures unlock Web Audio only when
+// notification sounds are turned on.
 registerServiceWorker();
+installNotificationAudioActivation();

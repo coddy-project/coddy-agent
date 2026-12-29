@@ -32,3 +32,8 @@ Feature: The web UI installs as an app and notifies from the background
   Scenario: The tabs of one browser show one notification
     Then the service worker shows the same tag once when several tabs heard the event
     And it shows nothing while another window of the app has the focus
+
+  Scenario: One chime while away
+    Then sound starts off and can be enabled without system notifications
+    And only the first background event chimes until the user returns
+    And the service worker grants one chime across tabs until the user returns

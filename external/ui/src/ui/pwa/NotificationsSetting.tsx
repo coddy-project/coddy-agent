@@ -16,6 +16,11 @@ import {
   subscribeTabBlinkState,
   readTabBlinkCookie,
 } from "./tabBlink";
+import {
+  readNotificationSoundsPreference,
+  setNotificationSounds,
+  subscribeNotificationSoundsState,
+} from "./notificationSounds";
 
 /** Whether the block is drawn (not in the Telegram Mini App); search reads it too. */
 export function notificationsShown(): boolean {
@@ -49,6 +54,11 @@ export function NotificationsSetting() {
   const blinkOn = useSyncExternalStore(
     subscribeTabBlinkState,
     readTabBlinkCookie,
+    () => false,
+  );
+  const soundsOn = useSyncExternalStore(
+    subscribeNotificationSoundsState,
+    readNotificationSoundsPreference,
     () => false,
   );
   const [busy, setBusy] = useState(false);
@@ -108,6 +118,13 @@ export function NotificationsSetting() {
         label={t("appearance.notifications.blinkToggle")}
         description={t("appearance.notifications.blinkHint")}
         dataTestId="appearance-tab-blink-switch"
+      />
+      <SwitchField
+        checked={soundsOn}
+        onChange={setNotificationSounds}
+        label={t("appearance.notifications.soundsToggle")}
+        description={t("appearance.notifications.soundsHint")}
+        dataTestId="appearance-notification-sounds-switch"
       />
     </div>
   );

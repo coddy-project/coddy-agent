@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/604d01bb-b730-4ca5-9955-a7a593891054
 - **Simplified mode:** a switch under the theme grid (**`data-testid="appearance-simple-switch"`**) for a slow machine: solid-colour panels in every theme, with no shadows, blur, decorative gradients or animation. A selected wallpaper stays visible with its dimming. The (i) beside it says what it turns off. The choice is the cookie **`coddy_ui_simple`**, client-side only like the theme, and it applies before the first paint. The changing word on the start screen follows the theme accent in normal and simplified mode.
 - **Wallpaper:** below the simplified-mode switch and above the language picker (**`data-testid="appearance-wallpaper"`**): two built-in space scenes and a compact server gallery with upload and delete controls; this browser remembers its selected background and dimming ([Wallpaper](#wallpaper)).
 - **Language picker:** one native select **under the wallpaper block** (**`data-testid="appearance-language-select"`**) with **Auto** (resolves from **`navigator.language`**, stores no cookie) followed by every locale registered in **`locales.ts`**. The current registry renders **English** and **Русский**; changing the select applies the locale immediately.
-- **Notifications:** below the language picker, turn on system notifications and [chat status on the tab icon](#notifications) independently.
+- **Notifications:** below the language picker, turn on system notifications, [notification sounds](#notifications) and chat status on the tab icon independently.
 - **Language cookie:** **`coddy_ui_lang`** stores a registered locale id (currently **`en`** or **`ru`**), with the same flags as the theme cookie. Choosing **Auto** clears it. Resolution order on load: **`?lang=<registered-id>`** in the URL (also persisted to the cookie) > cookie > **`navigator.language`**. Switching sets **`document.documentElement.lang`** and re-renders without a reload. The documentation follows it: the reader asks for its pages in that language (**`lang=`** on **`/coddy/docs*`**) and every turn names it (**`metadata.lang`**), so the agent reads and attaches Coddy's documentation in it too ([Built-in documentation](../features/built-in-docs.md#languages)). Nothing is written to the config.
 - **i18n engine:** **`external/ui/src/ui/i18n/`** (**`translate`/`t`**, locale store, **`I18nProvider`** + **`useT()`**). **`locales.ts`** is the single registry for supported ids, picker labels, and dictionaries; picker generation, locale validation, bootstrap, and parity tests derive from it. **`main.tsx`** wraps the app plus shared confirmation provider in **`I18nProvider`**. **`useT()` falls back to `translate` outside a provider**, so components render in tests without wrapping; default-English values match the former hardcoded literals exactly.
 - **Locale maintenance:** adding a locale requires its dictionary plus one **`locales.ts`** entry. Every registered dictionary must add or change the same key and interpolation tokens in one patch; **`messagesParity.test.ts`** enforces both.
@@ -428,9 +428,9 @@ The installed app is the same page. It talks to the server that served it, keeps
 
 ## Notifications
 
-![The two notification switches below the language picker](../assets/web-ui/notifications-setting-dark-1280.png)
+![The three notification switches below the language picker](../assets/web-ui/notifications-setting-dark-1280.png)
 
-*Turn on either or both switches in Settings → Appearance → Notifications.*
+*Turn on any of the three switches independently in Settings → Appearance → Notifications.*
 
 **Chat status on the tab icon** needs no browser permission and works over plain HTTP. When the tab is in the background or you have another chat open, a lilac dot marks a finished turn and a red exclamation mark signals an error. A question mark pulses between light and dark when the agent needs an answer or permission. It stays still with reduced motion. The browser may slow the pulse in a background tab.
 
@@ -457,9 +457,15 @@ Limits of system notifications:
 - The browser's permission decides. While the browser blocks notifications for the site the switch stays off and says where to allow them (the site settings of the browser). Turning the switch off stops the notifications and leaves the permission as it is.
 - A tab of Coddy has to be open, in the background or minimized. With every tab closed nothing is announced: notifications that reach a closed browser (Web Push) are not planned for now, and the design a contribution can follow is [docs/plans/pwa-push-notifications.md](../plans/pwa-push-notifications.md).
 - Safari on iPhone and iPad shows notifications only to Coddy added to the home screen and opened from it.
-- Inside the [Telegram Mini App](gateway.md#mini-app) neither switch is drawn: Telegram shows a Mini App's page no notifications, and it has no tab strip for the icon.
+- Inside the [Telegram Mini App](gateway.md#mini-app) none of the three switches is drawn: Telegram shows a Mini App's page no notifications and has no tab strip for the icon, so the whole **Notifications** block stays hidden.
 
-The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `tabBlink.ts` shows chat status on the tab icon, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
+**Notification sounds** are off by default. Turn them on to hear one short chime for the first event while Coddy is in the background. Further events stay quiet until you return to Coddy. To see which chats need attention without desktop banners, turn on **Chat status on the tab icon** and leave **System notifications** off.
+
+The browser remembers your choice. Sounds need no notification permission. Keep a tab open. After a reload, your browser may require a click before it allows audio.
+
+Without an active service worker, each tab checks its own focus. If several tabs are open, you may hear an extra chime.
+
+The code is `external/ui/src/ui/pwa/` (`notificationSounds.ts` plays the chime, `attentionState.ts` coordinates tabs, `notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `tabBlink.ts` shows chat status on the tab icon, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
 
 ## Wallpaper
 
@@ -1029,6 +1035,8 @@ A session can grow to thousands of messages, and the web UI used to read, map an
 On the same 3306-message session at CPU x6 in a phone viewport, the newest message is now on screen in 2.8 s, page load included, the longest task takes 0.9 s, and the page holds about 600 elements and 6 MB of heap; flicking up through the whole history keeps half the frames under 50 ms. **`npm run check:transcript`** measures it (see **Checking a long transcript** below).
 
 ## Prompt history
+
+Press **Alt+↑** or **Alt+↓** (**Option+↑** or **Option+↓** on macOS) in the conversation or an empty composer to jump to the previous or next prompt. The draft stays unchanged. If the prompt is on an older page, **Prompt history** opens while Coddy loads it.
 
 Press **↑** in the empty composer to copy your last message in this chat. Press **↑** again for older messages or **↓** for newer ones. One more **↓** after the newest message clears the field. If Coddy needs to load older messages, press **↑** again once they appear.
 
@@ -1641,9 +1649,9 @@ Automated checks:
 
 **Settings > Subagents** is a hybrid tab like Skills (section kind `subagents` in `settingsSections.ts`, `SubagentsSection.tsx`): the schema-driven form of the `subagents` config section (`enable`, `dirs`, `project_trust`, `max_concurrent`, `max_depth`, `default_timeout_seconds`, `max_turns`; labels from `settings.schema.subagents.*`) is saved with the rest of the document, and below it a **Definitions** fieldset lists the catalog of `GET /coddy/subagents` for the workspace of the chat on screen (`chatWorkspacePath` from `App.tsx`: the session's folder, or the folder picked before the first message; without one the server answers for its default workspace). The tab does not print that path.
 
-- Each row reuses the MCP list chrome: the name, a scope badge (`built in` / `yours` / `from the project`), `hidden`, the description as plain text and the file.
+- Each row reuses the MCP list chrome: the name, a scope badge (`built in`, `global` for user definitions or `local` for project definitions), `hidden`, the description as plain text and the file.
 - Under `project_trust: ask` a project definition carries the shield of the MCP tab (`subagent-trust-<name>`): amber while it is not approved, plain once it is. Clicking it approves the file for that workspace with `POST /coddy/subagents/{name}/trust`, naming the `digest` the row showed, so a file the checkout rewrote since is refused (409) and the error is shown above the list; clicking an approved one withdraws the receipt. The list is read again after either. A definition still awaiting a receipt also carries an amber `needs approval` badge whose tooltip names the shield and `coddy agents trust <name>`. Built-in and user definitions, and every definition under `allow` or `deny`, have no shield.
-- **Declared bounds**, collapsed on every row (`subagentDeclaredFacts` in `settings/subagentCatalog.ts`): model, mode, permissions, tools, denies, timeout, max turns, runs detached and instructions size, with every undeclared bound shown as inherited. Long paths and tool lists wrap inside the panel (`.settings-subagents-section` rules) instead of widening it.
+- **Declared bounds**, collapsed on every row (`subagentDeclaredFacts` in `settings/subagentCatalog.ts`): model, mode, permissions, allowed and denied tools and skills, timeout, max turns, runs detached and instructions size, with every undeclared bound shown as inherited. Long paths and tool lists wrap inside the panel (`.settings-subagents-section` rules) instead of widening it.
 
 ![Settings Subagents catalog](../assets/subagents/settings-subagents-catalog-dark-1280.png)
 

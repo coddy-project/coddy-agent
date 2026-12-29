@@ -509,6 +509,9 @@ export const messagesEn: Record<string, string> = {
   "appearance.notifications.blinkToggle": "Chat status on the tab icon",
   "appearance.notifications.blinkHint":
     "A lilac dot means the turn finished. A red exclamation mark means it failed. A question mark pulses when the agent needs an answer or permission. With reduced motion it stays still. No browser permission needed.",
+  "appearance.notifications.soundsToggle": "Notification sounds",
+  "appearance.notifications.soundsHint":
+    "Play one sound for the first background event, then stay silent until you return to Coddy. No OS permission needed.",
   "appearance.notifications.denied":
     "The browser blocks notifications for this site. Allow them in the browser's site settings, then turn the switch on.",
   "appearance.notifications.insecure":
@@ -2087,8 +2090,8 @@ export const messagesEn: Record<string, string> = {
   "subagents.error.load": "Could not load the subagent catalog.",
   "subagents.error.network": "the server could not be reached",
   "subagents.scope.builtin": "built in",
-  "subagents.scope.user": "yours",
-  "subagents.scope.project": "from the project",
+  "settings.scope.global": "global",
+  "settings.scope.local": "local",
   "subagents.badge.hidden": "hidden",
   "subagents.badge.needsApproval": "needs approval",
   "subagents.badge.needsApprovalTitle":
@@ -2110,6 +2113,10 @@ export const messagesEn: Record<string, string> = {
   "subagents.fact.tools": "tools",
   "subagents.fact.toolsAll": "everything the spawning session can call",
   "subagents.fact.denies": "denies",
+  "subagents.fact.allowedSkills": "allowed skills",
+  "subagents.fact.deniedSkills": "denied skills",
+  "subagents.fact.skillsAll": "all available",
+  "subagents.fact.skillsNone": "none",
   "subagents.fact.timeout": "timeout",
   "subagents.fact.timeoutDefault": "the configured default",
   "subagents.fact.maxTurns": "max turns",

@@ -21,7 +21,7 @@ func TestProjectSkillsSkipsFIFOs(t *testing.T) {
 
 	done := make(chan map[string]*Skill, 1)
 	go func() {
-		done <- ProjectSkills([]string{"healthy", "pipe"}, cwd, "", "")
+		done <- (Policy{}).ProjectSkills([]string{"healthy", "pipe"}, cwd, "", "")
 	}()
 	select {
 	case skills := <-done:

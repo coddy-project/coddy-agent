@@ -19,9 +19,12 @@ const (
 	maxProjectSkillTotalBytes = 4 << 20
 )
 
-// ProjectSkills is the separate catalog a parent can query by project name.
+// ProjectSkills checks the run's policy before reading any skill body.
 // Never follow a project link out to a user or another project's skill.
-func ProjectSkills(dirs []string, cwd, home, managed string) map[string]*Skill {
+func (p Policy) ProjectSkills(dirs []string, cwd, home, managed string) map[string]*Skill {
+	if p.Empty() {
+		return nil
+	}
 	out := make(map[string]*Skill)
 	root, err := os.OpenRoot(cwd)
 	if err != nil {
@@ -69,7 +72,7 @@ func ProjectSkills(dirs []string, cwd, home, managed string) map[string]*Skill {
 			}
 			path := filepath.Join(cwd, file)
 			name := CanonicalCommandName(&Skill{FilePath: path})
-			if name == "" || out[name] != nil || IsDisabled(disabled, name) {
+			if name == "" || !p.allows(name) || out[name] != nil || IsDisabled(disabled, name) {
 				continue
 			}
 			data, ok := readProjectSkill(root, file, min(maxProjectSkillBytes, remaining))

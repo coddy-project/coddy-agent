@@ -14,7 +14,7 @@ func TestProjectSkillsSkipsOversizedDirectory(t *testing.T) {
 	}
 	writeProjectSkillFixture(t, cwd, "healthy/wanted/SKILL.md", []byte("healthy"))
 
-	skills := ProjectSkills([]string{"healthy", "crowded"}, cwd, "", "")
+	skills := (Policy{}).ProjectSkills([]string{"healthy", "crowded"}, cwd, "", "")
 	if len(skills) != 1 || skills["wanted"] == nil || skills["wanted"].Content != "healthy" {
 		t.Fatalf("got %d skills, wanted only the skill from the healthy root", len(skills))
 	}
@@ -34,7 +34,7 @@ func TestProjectSkillsBoundsReads(t *testing.T) {
 		writeProjectSkillFixture(t, cwd, fmt.Sprintf("low/%02d.md", i), body)
 	}
 
-	skills := ProjectSkills([]string{"low", "high"}, cwd, "", "")
+	skills := (Policy{}).ProjectSkills([]string{"low", "high"}, cwd, "", "")
 	if sk := skills["shared"]; sk == nil || sk.Content != "higher priority" {
 		t.Fatalf("higher priority skill did not win: %v", sk)
 	}
@@ -44,6 +44,11 @@ func TestProjectSkillsBoundsReads(t *testing.T) {
 	var total int
 	for _, sk := range skills {
 		total += len(sk.Content)
+	}
+	// Blocked files must not spend the read budget before an allowed file.
+	limited := (Policy{}).Narrow([]string{"00"}, nil).ProjectSkills([]string{"low", "high"}, cwd, "", "")
+	if len(limited) != 1 || limited["00"] == nil {
+		t.Fatalf("allowed file missing after filtering: %v", limited)
 	}
 	if total > 4<<20 {
 		t.Fatalf("read %d bytes of project skill content, want at most 4 MiB", total)

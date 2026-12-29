@@ -152,6 +152,14 @@ func agentsTrust(w io.Writer, cfg *config.Config, cwd, name string) error {
 	if len(def.DisallowedTools) > 0 {
 		_, _ = fmt.Fprintf(w, "  disallowed:      %s\n", strings.Join(def.DisallowedTools, ", "))
 	}
+	if def.Skills == nil {
+		_, _ = fmt.Fprintln(w, "  skills:            all available")
+	} else {
+		_, _ = fmt.Fprintf(w, "  skills:            %q\n", def.Skills)
+	}
+	if len(def.DisallowedSkills) != 0 {
+		_, _ = fmt.Fprintf(w, "  disallowed_skills: %q\n", def.DisallowedSkills)
+	}
 	if err := store.Approve(subagents.CanonicalWorkspace(cwd), def); err != nil {
 		return err
 	}

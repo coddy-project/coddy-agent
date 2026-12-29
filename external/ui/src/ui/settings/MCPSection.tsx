@@ -626,7 +626,7 @@ export function MCPSection(props: {
                             origin: originLabel(row.origin, row.source_path),
                           })}
                         >
-                          {row.source}
+                          {t(`settings.scope.${row.source}`)}
                         </span>
                         {row.transport !== "stdio" ? (
                           <span className="skills-list-item-badge mcp-badge-transport">

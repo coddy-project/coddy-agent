@@ -4648,6 +4648,14 @@ func openAPISpec() map[string]interface{} {
 							"type": "array", "items": map[string]string{"type": "string"},
 							"description": "Allowlist from the frontmatter (exact names, a bare * or prefix* patterns); absent means everything the spawning session can call.",
 						},
+						"skills": map[string]interface{}{
+							"type": "array", "items": map[string]string{"type": "string"},
+							"description": "Allowed skill names. Omitted means no additional limit; [] allows none. A spawn can only narrow the set.",
+						},
+						"disallowed_skills": map[string]interface{}{
+							"type": "array", "items": map[string]string{"type": "string"},
+							"description": "Skill names excluded even when listed in skills. Both lists are visible before approval.",
+						},
 						"disallowed_tools": map[string]interface{}{
 							"type": "array", "items": map[string]string{"type": "string"},
 							"description": "Denylist from the frontmatter; it wins over tools.",

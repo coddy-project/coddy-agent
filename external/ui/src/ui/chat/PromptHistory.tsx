@@ -2,6 +2,7 @@ import {
   type RefObject,
   useMemo,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -52,7 +53,8 @@ function windowStart(index: number, count: number) {
 
 export function PromptHistory(props: HistoryProps) {
   const { t } = useT();
-  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<{ target: number | null } | null>(null);
+  const open = dialog !== null;
   const button = useRef<HTMLButtonElement>(null);
   const title = t("chat.prompts.title");
   const { sessionId, base, items, scroller } = props;
@@ -116,6 +118,64 @@ export function PromptHistory(props: HistoryProps) {
   }, [items, base, index]);
   const { active, select } = useActivePrompt(scroller, entries, items);
   const pending = needsIndex && !index && !failed;
+  const [smooth, setSmooth] = useHistoryValue(
+    "coddy.promptHistory.smooth",
+    "localStorage",
+    "1",
+  );
+  function jump(id: string) {
+    if (!props.jump(id, smooth === "1")) return false;
+    select(id, smooth === "1");
+    return true;
+  }
+  const navigate = useEffectEvent((e: KeyboardEvent) => {
+    if (open || pending || entries.length < 2) return;
+    if (
+      !e.altKey ||
+      (e.key !== "ArrowUp" && e.key !== "ArrowDown") ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.shiftKey ||
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.keyCode === 229
+    )
+      return;
+    const focus = document.activeElement;
+    if (
+      focus !== document.body &&
+      !scroller.current?.closest("main")?.contains(focus)
+    )
+      return;
+    if (
+      focus?.closest(
+        'input,textarea,select,[role="textbox"],[contenteditable]',
+      ) &&
+      !(
+        focus instanceof HTMLTextAreaElement &&
+        focus.id === "composer" &&
+        !focus.value
+      )
+    )
+      return;
+    if (
+      document.querySelector('[aria-modal="true"],[role="menu"],dialog[open]')
+    )
+      return;
+    const next = entries[active + (e.key === "ArrowUp" ? -1 : 1)];
+    if (!next) return;
+    e.preventDefault();
+    if (next.id) jump(next.id);
+    else {
+      // Reuse the dialog's paging, progress and retry UI for older prompts.
+      setDialog({ target: next.turn });
+      if (props.olderLoad === "error") props.loadOlder();
+    }
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", navigate);
+    return () => window.removeEventListener("keydown", navigate);
+  }, []);
   const start = Math.max(
     0,
     Math.min(active - Math.floor(MARKS / 2), entries.length - MARKS),
@@ -139,7 +199,7 @@ export function PromptHistory(props: HistoryProps) {
           aria-haspopup="dialog"
           aria-expanded={open}
           ref={button}
-          onClick={() => setOpen(!open)}
+          onClick={() => setDialog(open ? null : { target: null })}
         >
           {entries.slice(start, start + MARKS).map(({ turn, text }) => (
             <span
@@ -162,18 +222,17 @@ export function PromptHistory(props: HistoryProps) {
         createPortal(
           <HistoryDialog
             {...props}
-            jump={(id, smooth) => {
-              if (!props.jump(id, smooth)) return false;
-              select(id, smooth);
-              return true;
-            }}
+            jump={jump}
+            initialTarget={dialog.target}
+            smooth={smooth}
+            setSmooth={setSmooth}
             entries={entries}
             current={entries[active]?.turn}
             failed={failed}
             retry={() => retry((n) => n + 1)}
             loading={pending}
             close={(restoreFocus = true) => {
-              setOpen(false);
+              setDialog(null);
               if (restoreFocus) button.current?.focus({ preventScroll: true });
             }}
           />,
@@ -211,6 +270,9 @@ function useHistoryValue(
 function HistoryDialog({
   sessionId,
   entries: all,
+  initialTarget,
+  smooth,
+  setSmooth,
   current,
   retry,
   failed,
@@ -222,6 +284,9 @@ function HistoryDialog({
   close,
 }: HistoryProps & {
   entries: Entry[];
+  initialTarget: number | null;
+  smooth: string;
+  setSmooth: (value: string) => void;
   current: number | undefined;
   retry: () => void;
   failed: boolean;
@@ -237,7 +302,7 @@ function HistoryDialog({
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [jumpFailed, setJumpFailed] = useState(false);
-  const [target, setTarget] = useState<number | null>(null);
+  const [target, setTarget] = useState(initialTarget);
 
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -261,11 +326,6 @@ function HistoryDialog({
 
   const [time, setTime] = useHistoryValue(
     "coddy.promptHistory.time",
-    "localStorage",
-    "1",
-  );
-  const [smooth, setSmooth] = useHistoryValue(
-    "coddy.promptHistory.smooth",
     "localStorage",
     "1",
   );
@@ -392,8 +452,8 @@ function HistoryDialog({
         const el = dialog.current;
         if (stacked) el?.close?.();
         setTarget(null);
-        if (jump(targetId, smooth === "1")) {
-          if (stacked) close(false);
+        if (jump(targetId)) {
+          if (stacked || initialTarget !== null) close(false);
         } else {
           setJumpFailed(true);
           if (stacked) el?.showModal?.();
@@ -411,7 +471,7 @@ function HistoryDialog({
     close,
     jump,
     stacked,
-    smooth,
+    initialTarget,
   ]);
   const error =
     jumpFailed ||
