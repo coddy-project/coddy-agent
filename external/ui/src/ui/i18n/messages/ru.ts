@@ -3504,6 +3504,13 @@ export const messagesRu: Record<string, string> = {
   "messages.toolDetailsAriaLabel": "Детали вызова инструмента",
   "messages.toolResultAriaLabel": "Результат инструмента",
   "messages.toolFailedMarker": "(ошибка)",
+  "messages.toolCutoff.limit":
+    "Инструмент не запущен: модель достигла лимита max_tokens ({maxTokens}), не завершив аргументы вызова. Рассуждение тоже расходует бюджет вывода.",
+  "messages.toolCutoff.unknownLimit":
+    "Инструмент не запущен: модель не завершила аргументы вызова до достижения лимита вывода.",
+  "messages.toolCutoff.unchanged": "Этот вызов ничего не изменил.",
+  "messages.toolCutoff.guidance":
+    "Увеличьте models[].max_tokens в настройках или снизьте уровень рассуждений, затем повторите попытку. Для большого файла попросите модель записать его частями.",
   "messages.webSearchEngineBlocked": "заблокирован",
   "messages.webSearchEngineError": "ошибка",
   "messages.toolLoading": "Загрузка…",

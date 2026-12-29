@@ -656,6 +656,7 @@ func TestPromptCacheMergeRepeatsTheCachedPrefix(t *testing.T) {
 		[]llm.Message{userText("question 6"), {Role: llm.RoleAssistant, Content: "answer 6"}},
 		[]llm.Message{userText("question 7"), {Role: llm.RoleAssistant, Content: "answer 7"}})
 	st := stateOf(t, parts...)
+	before := windowOf(st)
 	pcRecordTurnSend(st, "fake/model")
 	keep := 1
 	provider := &compactCannedProvider{t: t, summary: "SUMMARY"}
@@ -680,10 +681,13 @@ func TestPromptCacheMergeRepeatsTheCachedPrefix(t *testing.T) {
 		t.Fatalf("the merge does not end with the summarization instruction")
 	}
 	rows := merge[1 : len(merge)-1]
-	if len(rows) != 4 {
-		t.Fatalf("the merge carries %d message(s) between them, want the four rows it retells", len(rows))
+	if len(rows) != 5 {
+		t.Fatalf("the merge carries %d message(s) between them, want the anchor and four retold rows", len(rows))
 	}
 	for i, m := range rows {
+		if !reflect.DeepEqual(m, before[i]) {
+			t.Fatalf("cached row %d differs from the accepted window", i)
+		}
 		if !m.CompactionSummary {
 			t.Fatalf("message %d of the merge is no summary row: %+v", i, m)
 		}

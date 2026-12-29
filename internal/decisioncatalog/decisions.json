@@ -737,10 +737,6 @@
       "api": "decisions",
       "only": true
     },
-    "perplexity/pplx-decider-flash-v1.2": {
-      "api": "decisions",
-      "only": true
-    },
     "perplexity/pplx-decider-flash-v1.3": {
       "api": "decisions",
       "only": true

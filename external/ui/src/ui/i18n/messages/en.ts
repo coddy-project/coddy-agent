@@ -3384,6 +3384,13 @@ export const messagesEn: Record<string, string> = {
   "messages.toolDetailsAriaLabel": "Tool call details",
   "messages.toolResultAriaLabel": "Tool result",
   "messages.toolFailedMarker": "(failed)",
+  "messages.toolCutoff.limit":
+    "Tool not run: the model hit its max_tokens output limit ({maxTokens}) before it finished the tool arguments. Reasoning also uses this output budget.",
+  "messages.toolCutoff.unknownLimit":
+    "Tool not run: the model did not finish the tool arguments before its output limit.",
+  "messages.toolCutoff.unchanged": "No changes were made by this call.",
+  "messages.toolCutoff.guidance":
+    "Raise models[].max_tokens in Settings or lower the reasoning level, then retry. For a large file, ask the model to split the write into parts.",
   "messages.webSearchEngineBlocked": "blocked",
   "messages.webSearchEngineError": "error",
   "messages.toolLoading": "Loading…",

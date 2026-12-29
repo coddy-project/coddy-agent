@@ -536,53 +536,64 @@ test("an explicit worktree survives focus and the first send", async () => {
   }
 });
 
-test("a fast first send waits for the desktop workspace instead of using its fallback", async () => {
-  history.replaceState(
-    null,
-    "",
-    "/?desktop_workspace=%2Fprojects%2Fdefault&desktop_workspace_pending=1#/",
-  );
-  render(
-    <ConfirmProvider>
-      <App />
-    </ConfirmProvider>,
-  );
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(([input]) =>
-        String(input).startsWith("/coddy/workspace/context"),
-      ),
-    ).toBe(true),
-  );
-  fireEvent.click(screen.getByTestId("send"));
-  await waitFor(() =>
-    expect(screen.getByTestId("generating").textContent).toBe("yes"),
-  );
-
-  expect(workspacePosts()).toHaveLength(0);
-  expect(responsesPosted).toBe(0);
-
-  act(() => {
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: {
-          channel: "coddy.desktop",
-          type: "workspace-resolved",
-          path: DATA_WORKSPACE,
-        },
-        origin: window.location.origin,
-        source: window.parent,
-      }),
+test.each([false, true])(
+  "a fast first send keeps the draft route until desktop resolution (navigate away: %s)",
+  async (navigateAway) => {
+    history.replaceState(
+      null,
+      "",
+      "/?desktop_workspace=%2Fprojects%2Fdefault&desktop_workspace_pending=1#/",
     );
-  });
+    render(
+      <ConfirmProvider>
+        <App />
+      </ConfirmProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) =>
+          String(input).startsWith("/coddy/workspace/context"),
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByTestId("send"));
+    await waitFor(() =>
+      expect(screen.getByTestId("generating").textContent).toBe("yes"),
+    );
 
-  await waitFor(() => expect(workspacePosts()).toHaveLength(1));
-  expect(JSON.parse(String(workspacePosts()[0]?.[1]?.body ?? "{}"))).toEqual({
-    path: DATA_WORKSPACE,
-  });
-  answerWorkspace(ctx(DATA_WORKSPACE));
-  await waitFor(() => expect(responsesPosted).toBe(1));
-});
+    expect(workspacePosts()).toHaveLength(0);
+    expect(responsesPosted).toBe(0);
+    const sid = screen.getByTestId("session").textContent;
+    expect(sid).toMatch(/^sess_/);
+    // The shell discards a pending handoff as soon as the frame names a session.
+    expect(window.location.hash).toBe("#/");
+    if (navigateAway) goTo("#/history");
+
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            channel: "coddy.desktop",
+            type: "workspace-resolved",
+            path: DATA_WORKSPACE,
+          },
+          origin: window.location.origin,
+          source: window.parent,
+        }),
+      );
+    });
+
+    await waitFor(() => expect(workspacePosts()).toHaveLength(1));
+    expect(window.location.hash).toBe(
+      navigateAway ? "#/history" : `#/s/${sid}`,
+    );
+    expect(JSON.parse(String(workspacePosts()[0]?.[1]?.body ?? "{}"))).toEqual({
+      path: DATA_WORKSPACE,
+    });
+    answerWorkspace(ctx(DATA_WORKSPACE));
+    await waitFor(() => expect(responsesPosted).toBe(1));
+  },
+);
 
 test("a draft route applies the desktop folder written into its address", async () => {
   history.replaceState(null, "", "/#/");
