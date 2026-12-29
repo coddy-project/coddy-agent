@@ -1305,7 +1305,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 		Title:               label,
 		Role:                def.Role,
 		Tools:               effective,
-		AllowSkills:         def.AllowSkills,
+		SkillPolicy:         a.subagent.EffectiveSkills().Narrow(def.Skills, def.DisallowedSkills),
 		SkillsOverride:      req.Skills,
 		Spawns:              childSpawns,
 		Depth:               childDepth,

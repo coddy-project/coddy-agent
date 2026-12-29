@@ -17,11 +17,34 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
+func TestSubagentSkillsResumeRequiresFreshApproval(t *testing.T) {
+	rig := newSubagentRig(t, nil)
+	writeSubagentTestSkill(t, rig.cwd, "lint", "")
+	rig.approvedDefinition("worker", "skills: [lint]\n")
+	req := spawnReq("worker")
+	req.Skills = []string{"lint"}
+	first := parseSubagentEnvelope(t, mustSpawn(t, rig.parentAgent(), req))
+	rig.writeDefinition("worker", "skills: [lint]\ndisallowed_skills: [lint]\n")
+	req.Resume = first.Session
+	if _, err := rig.parentAgent().spawnSubagent(t.Context(), req); err == nil || !strings.Contains(err.Error(), "not approved") {
+		t.Fatalf("resume after a policy change: %v", err)
+	}
+	rig.approve("worker")
+	req.Skills = nil
+	mustSpawn(t, rig.parentAgent(), req)
+	p := rig.childProviderOf(rig.childByDepth(1))
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.requests) != 2 || !strings.Contains(p.requests[0][0].Content, "DESC_lint") || strings.Contains(p.requests[1][0].Content, "DESC_lint") {
+		t.Fatal("resume did not apply the newly approved denylist to the saved selection")
+	}
+}
+
 func TestSubagentSkillsInvocation(t *testing.T) {
 	rig := newSubagentRig(t, func(cfg *config.Config) {
 		cfg.Models = append(cfg.Models, config.ModelEntry{Model: "fake/other", MaxTokens: 100})
 	})
-	rig.approvedDefinition("worker", "allowskills: [visible]\n")
+	rig.approvedDefinition("worker", "skills: [visible, hidden]\ndisallowed_skills: [hidden]\n")
 	writeSubagentTestSkill(t, rig.cwd, "visible", "")
 	writeSubagentTestSkill(t, rig.cwd, "hidden", "model: fake/other\n")
 	rig.setChildProvider(func(*session.State) llm.Provider {
@@ -85,7 +108,7 @@ func TestSubagentSkillsSelectedProjectCWD(t *testing.T) {
 	if err := rig.mgr.ApplyWorkspaceGroup(t.Context(), rig.parent, group); err != nil {
 		t.Fatal(err)
 	}
-	rig.userDefinition("worker", "allowskills: [common]\n")
+	rig.userDefinition("worker", "skills: [common]\n")
 	rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })
 	req := spawnReq("worker")
 	req.Project = "app"
@@ -111,22 +134,24 @@ func TestSubagentSkillsAttachedProject(t *testing.T) {
 	writeSubagentTestSkill(t, project, "visible", "")
 	writeSubagentTestSkill(t, project, "hidden", "")
 	writeSubagentTestSkill(t, project, "disabled", "")
+	// The definition trims skill names; a padded file stem must not evade a denial.
+	mustWrite(t, filepath.Join(project, ".coddy", "skills", "hidden .md"), "---\ndescription: PADDED_DESCRIPTION\n---\npadded body\n")
 	if err := skills.DisableSkill(cfg.Skills.ManagedDir(home), "disabled"); err != nil {
 		t.Fatal(err)
 	}
 	child := &session.State{CWD: main}
-	child.SetSubagentMeta(session.SubagentMeta{AllowSkills: []string{"visible", "disabled"}, Tools: []string{loadSkillToolName}})
+	child.SetSubagentMeta(session.SubagentMeta{SkillPolicy: (skills.Policy{}).Narrow(nil, []string{"hidden"}), Tools: []string{loadSkillToolName}})
 	ag := NewAgent(cfg, child, nil, nil)
 	group := workspace.Group{Folders: []workspace.Folder{{Name: "app", Path: project, Access: "workspace"}}}
 	ag.state = &groupRulesTestState{child, group}
 	catalog := ag.renderWorkspaceGroup(main, group)
-	if !strings.Contains(catalog, "DESC_visible") || strings.Contains(catalog, "DESC_hidden") || strings.Contains(catalog, "DESC_disabled") {
+	if strings.Contains(catalog, "PADDED_DESCRIPTION") || !strings.Contains(catalog, "DESC_visible") || strings.Contains(catalog, "DESC_hidden") || strings.Contains(catalog, "DESC_disabled") {
 		t.Fatalf("project catalog = %s", catalog)
 	}
 	if body, err := ag.loadProjectSkill("app", "visible"); err != nil || !strings.Contains(body, "BODY_visible") {
 		t.Fatalf("allowed project skill = %q, %v", body, err)
 	}
-	for _, name := range []string{"hidden", "disabled", "alias-visible"} {
+	for _, name := range []string{"hidden", "hidden ", "disabled", "alias-visible"} {
 		if body, err := ag.loadProjectSkill("app", name); err == nil || body != "" {
 			t.Fatalf("project skill %s = %q, %v", name, body, err)
 		}
@@ -190,8 +215,10 @@ func TestSubagentSkillsNestedAndScheduled(t *testing.T) {
 	rig := newSubagentRig(t, func(cfg *config.Config) { cfg.Subagents.MaxDepth = new(2) })
 	writeSubagentTestSkill(t, rig.cwd, "middle-only", "")
 	writeSubagentTestSkill(t, rig.cwd, "leaf-only", "")
-	rig.approvedDefinition("middle", "allowskills: [middle-only]\n")
-	rig.approvedDefinition("leaf", "allowskills: [leaf-only]\n")
+	rig.approvedDefinition("middle", "skills: [middle-only, shared, denied]\ndisallowed_skills: [denied]\n")
+	writeSubagentTestSkill(t, rig.cwd, "shared", "")
+	writeSubagentTestSkill(t, rig.cwd, "denied", "")
+	rig.approvedDefinition("leaf", "skills: [leaf-only, shared, denied]\n")
 	rig.setChildProvider(func(st *session.State) llm.Provider {
 		if st.Subagent().Name == "middle" {
 			return scripted(toolStep(spawnCall("nested", "leaf", false)), answerStep("REPORT: middle"))
@@ -199,12 +226,12 @@ func TestSubagentSkillsNestedAndScheduled(t *testing.T) {
 		return scripted(answerStep("REPORT: leaf"))
 	})
 	mustSpawn(t, rig.parentAgent(), spawnReq("middle"))
-	for depth, name := range map[int]string{1: "middle-only", 2: "leaf-only"} {
-		if got := subagentSkillNames(rig.childByDepth(depth)); !slices.Equal(got, []string{name}) {
-			t.Fatalf("depth %d skill catalog = %v, want %s", depth, got, name)
+	for depth, want := range map[int][]string{1: {"middle-only", "shared"}, 2: {"shared"}} {
+		if got := subagentSkillNames(rig.childByDepth(depth)); !slices.Equal(got, want) {
+			t.Fatalf("depth %d skill catalog = %v, want %v", depth, got, want)
 		}
 	}
-	def, err := subagents.Parse("worker.md", []byte("---\ndescription: Check the build\nallowskills: [leaf-only]\n---\nCheck it.\n"))
+	def, err := subagents.Parse("worker.md", []byte("---\ndescription: Check the build\nskills: [leaf-only, shared]\ndisallowed_skills: [shared]\n---\nCheck it.\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,11 +264,13 @@ func TestSubagentSkillsProviderContext(t *testing.T) {
 		want         []string
 	}{
 		{"all", "", nil, []string{"alpha", "beta", "gamma"}},
-		{"only", "allowskills: [alpha]\n", nil, []string{"alpha"}},
-		{"none", "allowskills: null\n", nil, nil},
-		{"replacement", "allowskills: null\n", []string{"beta"}, []string{"beta"}},
-		{"empty override", "allowskills: [alpha]\n", []string{}, nil},
-		{"no match", "allowskills: [alias-alpha, missing]\n", nil, nil},
+		{"only", "skills: [alpha]\n", nil, []string{"alpha"}},
+		{"none", "skills: null\n", nil, nil},
+		{"none cannot be widened", "skills: null\n", []string{"beta"}, nil},
+		{"deny wins", "skills: [alpha, beta]\ndisallowed_skills: [beta]\n", []string{"alpha", "beta", "gamma"}, []string{"alpha"}},
+		{"deny only", "disallowed_skills: [beta]\n", []string{"beta", "gamma"}, []string{"gamma"}},
+		{"empty override", "skills: [alpha]\n", []string{}, nil},
+		{"no match", "skills: [alias-alpha, missing]\n", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig.approvedDefinition("worker", tc.header)
@@ -335,7 +364,7 @@ func TestSubagentSkillsWithoutDiscoveryTool(t *testing.T) {
 			rig := newSubagentRig(t, func(cfg *config.Config) { cfg.Skills.AutoDiscovery = &tc.discovery })
 			writeSubagentTestSkill(t, rig.cwd, "alpha", "")
 			writeSubagentTestSkill(t, rig.cwd, "beta", "")
-			rig.approvedDefinition("worker", tc.tools+"allowskills: [alpha]\n")
+			rig.approvedDefinition("worker", tc.tools+"skills: [alpha]\n")
 			mustSpawn(t, rig.parentAgent(), spawnReq("worker"))
 			p := rig.childProviderOf(rig.childByDepth(1))
 			prompt, ok := p.firstSystemPrompt()

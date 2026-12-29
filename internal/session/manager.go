@@ -1148,7 +1148,7 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 			ParentSessionID: snap.Meta.ParentSessionID,
 			TaskID:          snap.Meta.SubagentTaskID,
 			Depth:           snap.Meta.SubagentDepth,
-			AllowSkills:     []string{}, // A transcript load does not resolve a new runtime policy.
+			SkillPolicy:     skills.None(), // A transcript load does not resolve a new runtime policy.
 			SkillsOverride:  snap.Meta.SubagentSkillsOverride,
 			Scheduler:       schedulerRunMetaFromSnapshot(snap.Meta),
 		})
@@ -1477,7 +1477,7 @@ func (m *Manager) PreviewHTTPSession(sessionID string) (*State, error) {
 			ParentSessionID: snap.Meta.ParentSessionID,
 			TaskID:          snap.Meta.SubagentTaskID,
 			Depth:           snap.Meta.SubagentDepth,
-			AllowSkills:     []string{}, // A transcript load does not resolve a new runtime policy.
+			SkillPolicy:     skills.None(), // A transcript load does not resolve a new runtime policy.
 			SkillsOverride:  snap.Meta.SubagentSkillsOverride,
 			Scheduler:       schedulerRunMetaFromSnapshot(snap.Meta),
 		})

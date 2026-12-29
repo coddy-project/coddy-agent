@@ -117,7 +117,7 @@ func TestSpawnAgentSchemaDescribesSkills(t *testing.T) {
 		t.Fatal("skills items schema must not enumerate available skill names")
 	}
 	desc, _ := skills["description"].(string)
-	for _, want := range []string{"allowskills", "[]", "omit", "resume"} {
+	for _, want := range []string{"narrow", "[]", "omit", "resume"} {
 		if !strings.Contains(desc, want) {
 			t.Errorf("skills description does not mention %q: %q", want, desc)
 		}

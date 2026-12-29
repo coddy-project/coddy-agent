@@ -53,8 +53,8 @@ func SpawnAgentTool() *tooling.Tool {
 					"skills": map[string]interface{}{
 						"type":  "array",
 						"items": map[string]interface{}{"type": "string"},
-						"description": "Slash command names without /, replacing allowskills. [] selects none. Unavailable names are skipped. " +
-							"If omitted, use the definition's default (all if unset). On resume, omission keeps the last explicit list, including [].",
+						"description": "Slash command names without /. Can only narrow the skills allowed by the parent and definition. [] selects none. Other names are skipped. " +
+							"On resume, omit to reuse the last explicit list within current limits.",
 					},
 					"background": map[string]interface{}{
 						"type":        "boolean",
@@ -173,7 +173,7 @@ func parseSpawnSkills(raw json.RawMessage) ([]string, error) {
 		return nil, fmt.Errorf("skills must be an array of skill names")
 	}
 	if names == nil {
-		return nil, fmt.Errorf("skills must be an array of skill names, not null; omit it to use the definition's allowskills")
+		return nil, fmt.Errorf("skills must be an array of skill names, not null; omit it to keep the current selection")
 	}
 	return subagents.NormalizeSkillNames(names)
 }

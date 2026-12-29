@@ -17,7 +17,7 @@ func BenchmarkFilterAllowed(b *testing.B) {
 			b.Run(fmt.Sprintf("catalog=%d/selected=%d", n, count), func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					if got := FilterAllowed(catalog, names[:count]); len(got) != count {
+					if got := (Policy{}).Narrow(names[:count], nil).Filter(catalog); len(got) != count {
 						b.Fatalf("got %d skills, want %d", len(got), count)
 					}
 				}

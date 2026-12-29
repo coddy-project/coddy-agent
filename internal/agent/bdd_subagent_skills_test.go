@@ -73,25 +73,27 @@ func TestSubagentSkillsFeature(t *testing.T) {
 	}
 	suite := godog.TestSuite{
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
-			sc.Given(`^a frontend subagent with only the UI review skill by default$`, func() {
+			sc.Given(`^a frontend subagent allowed to use only the UI review skill$`, func() {
 				baselineTools = nil
 				rig = newSubagentRig(t, nil)
-				rig.approvedDefinition("frontend", "allowskills: [ui-review]\n")
+				rig.approvedDefinition("frontend", "skills: [ui-review]\n")
 				writeSubagentTestSkill(t, rig.cwd, "ui-review", "")
 				writeSubagentTestSkill(t, rig.cwd, "api-contract", "")
 				rig.setChildProvider(func(*session.State) llm.Provider { return scripted(answerStep("REPORT: done")) })
 			})
 			sc.When(`^the parent delegates to frontend without selecting skills$`, func() error { return spawn(nil, false) })
-			sc.When(`^the parent delegates to frontend with the "([^"]+)" skill$`, func(name string) error { return spawn([]string{name}, false) })
+			sc.When(`^the parent asks frontend for both the UI review and API contract skills$`, func() error {
+				return spawn([]string{"ui-review", "api-contract"}, false)
+			})
 			sc.When(`^the parent delegates to frontend with an empty skill list$`, func() error { return spawn([]string{}, false) })
 			sc.When(`^the parent resumes frontend without selecting skills$`, func() error { return spawn(nil, true) })
 			sc.When(`^the parent resumes frontend with the "([^"]+)" skill$`, func(name string) error { return spawn([]string{name}, true) })
-			sc.Then(`^the latest request advertises (no skills|only the "api-contract" skill)$`, func(selection string) error {
+			sc.Then(`^the latest request advertises (no skills|only the "ui-review" skill)$`, func(selection string) error {
 				p := rig.childProviderOf(child)
 				p.mu.Lock()
 				defer p.mu.Unlock()
 				prompt := p.requests[len(p.requests)-1][0].Content
-				if strings.Contains(prompt, "DESC_ui-review") || strings.Contains(prompt, "DESC_api-contract") != (selection != "no skills") {
+				if strings.Contains(prompt, "DESC_api-contract") || strings.Contains(prompt, "DESC_ui-review") != (selection != "no skills") || strings.Contains(prompt, loadSkillHint) != (selection != "no skills") {
 					return fmt.Errorf("expected %s in the latest system prompt", selection)
 				}
 				return nil
@@ -116,7 +118,7 @@ func TestSubagentSkillsFeature(t *testing.T) {
 				if baselineTools == nil {
 					baselineTools = child.Subagent().Tools
 				} else if !slices.Equal(baselineTools, child.Subagent().Tools) {
-					return fmt.Errorf("the override changed the tool set")
+					return fmt.Errorf("the selection changed the tool set")
 				}
 				return nil
 			})

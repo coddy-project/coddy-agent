@@ -22,8 +22,9 @@ export type SubagentCatalogEntry = {
   trust: "trusted" | "needs_approval";
   trusted: boolean;
   needs_approval: boolean;
-  /** Trusted definitions only: omitted means all available, [] means none. */
-  allowskills?: string[];
+  /** Omitted means all available, [] means none. */
+  skills?: string[];
+  disallowed_skills?: string[];
   /** Declared bounds. An absent field means "inherits", never "empty". */
   tools?: string[];
   disallowed_tools?: string[];
@@ -84,14 +85,14 @@ export function subagentDeclaredFacts(
   if (entry.disallowed_tools && entry.disallowed_tools.length > 0) {
     push("subagents.fact.denies", entry.disallowed_tools.join(", "));
   }
-  if (entry.trusted) {
-    push(
-      "subagents.fact.defaultSkills",
-      entry.allowskills === undefined
-        ? translate("subagents.fact.skillsAll")
-        : entry.allowskills.join(", ") ||
-            translate("subagents.fact.skillsNone"),
-    );
+  push(
+    "subagents.fact.allowedSkills",
+    entry.skills === undefined
+      ? translate("subagents.fact.skillsAll")
+      : entry.skills.join(", ") || translate("subagents.fact.skillsNone"),
+  );
+  if (entry.disallowed_skills && entry.disallowed_skills.length > 0) {
+    push("subagents.fact.deniedSkills", entry.disallowed_skills.join(", "));
   }
   push(
     "subagents.fact.timeout",
@@ -139,5 +140,6 @@ function formatBytes(bytes: number): string {
 
 /** i18n key of the scope badge. */
 export function scopeBadgeKey(scope: SubagentScope): string {
-  return `subagents.scope.${scope}`;
+  if (scope === "builtin") return "subagents.scope.builtin";
+  return scope === "project" ? "settings.scope.local" : "settings.scope.global";
 }

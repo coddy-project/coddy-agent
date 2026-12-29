@@ -6,11 +6,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { initLocale } from "../i18n/i18n";
 import { MCPSection } from "./MCPSection";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  initLocale("en");
 });
 
 const listResponse = {
@@ -102,6 +104,19 @@ test("a draft chat lists the server's default workspace, without a session heade
 
   await waitFor(() => expect(screen.getByTestId("mcp-list")).toBeTruthy());
   expect(calls[0]).toEqual({ url: "/coddy/mcp", headers: undefined });
+});
+
+test("localizes the MCP scope without replacing the file tooltip", async () => {
+  initLocale("ru");
+  stubFetch();
+  render(<MCPSection />);
+  await screen.findByTestId("mcp-list");
+  expect(screen.getByTitle("Определено в ./.coddy/mcp.json")).toHaveTextContent(
+    "локальный",
+  );
+  const global = screen.getAllByTitle("Определено в ~/.coddy/mcp.json");
+  expect(global).toHaveLength(2);
+  for (const badge of global) expect(badge).toHaveTextContent("глобальный");
 });
 
 test("renders merged servers with scope badges, every one editable", async () => {

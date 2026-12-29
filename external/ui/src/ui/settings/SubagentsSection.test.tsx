@@ -106,7 +106,7 @@ test("lists every definition of the session workspace with its scope, descriptio
   expect(general).toHaveTextContent("built in");
   expect(general).toHaveTextContent("General-purpose worker.");
   const reviewer = screen.getByTestId("subagent-row-reviewer");
-  expect(reviewer).toHaveTextContent("from the project");
+  expect(reviewer).toHaveTextContent("local");
   expect(reviewer).toHaveTextContent("Reviews a diff for correctness.");
   expect(screen.getByTestId("subagent-file-reviewer")).toHaveTextContent(
     "/work/repo/.coddy/agents/reviewer.md",
@@ -307,7 +307,9 @@ test("no shield where approving means nothing: allow, deny, a built-in or a file
       ],
     });
     renderSection("/work/repo");
-    await screen.findByTestId("subagent-row-mine");
+    expect(await screen.findByTestId("subagent-row-mine")).toHaveTextContent(
+      "global",
+    );
     expect(screen.queryByTestId("subagent-trust-reviewer")).toBeNull();
     expect(screen.queryByTestId("subagent-trust-mine")).toBeNull();
     expect(screen.queryByTestId("subagent-trust-general")).toBeNull();
@@ -390,7 +392,7 @@ test("the catalog reads in Russian", async () => {
     await screen.findByTestId("subagent-pending-reviewer"),
   ).toHaveTextContent("нужно одобрение");
   expect(screen.getByTestId("subagent-row-reviewer")).toHaveTextContent(
-    "из проекта",
+    "локальный",
   );
   expect(screen.getByTestId("subagent-toggle-reviewer")).toHaveAttribute(
     "title",
@@ -436,4 +438,25 @@ test("a save of the settings reads the catalog again", async () => {
     noteSettingsConfigSaved({ subagents: { project_trust: "allow" } });
   });
   await waitFor(() => expect(urls).toHaveLength(2));
+});
+
+test("shows pending skill bounds as plain text before approval", async () => {
+  const unsafe = "<img src=x onerror=alert(1)>";
+  stubFetch({
+    ...listResponse,
+    items: listResponse.items.map((item) =>
+      item.name === "reviewer"
+        ? { ...item, skills: [unsafe], disallowed_skills: ["blocked"] }
+        : item,
+    ),
+  });
+  renderSection("/work/repo");
+  fireEvent.click(await screen.findByTestId("subagent-toggle-reviewer"));
+  const facts = screen.getByTestId("subagent-declared-reviewer");
+  expect(facts).toHaveTextContent("allowed skills");
+  expect(facts).toHaveTextContent(unsafe);
+  expect(facts).toHaveTextContent("denied skills");
+  expect(facts).toHaveTextContent("blocked");
+  expect(facts.querySelector("img")).toBeNull();
+  expect(screen.getByTestId("subagent-pending-reviewer")).toBeInTheDocument();
 });

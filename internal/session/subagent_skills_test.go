@@ -89,7 +89,7 @@ func TestSubagentSkillsReplaceAndReload(t *testing.T) {
 	}
 	allow := []string{"visible", "hot", "disabled", "alias-hidden"}
 	child, err := m.CreateSubagentSession(t.Context(), session.SubagentSpec{
-		ID: session.NewSessionID(), ParentSessionID: parent.ID, Name: "worker", CWD: root, AllowSkills: allow,
+		ID: session.NewSessionID(), ParentSessionID: parent.ID, Name: "worker", CWD: root, SkillPolicy: (skills.Policy{}).Narrow(allow, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestSubagentSkillsReplaceAndReload(t *testing.T) {
 	check("creation", "visible")
 	// Neither an input slice nor a copy of the metadata can widen the policy.
 	allow[0] = "hidden"
-	child.Subagent().AllowSkills[0] = "hidden"
+	child.Subagent().SkillPolicy = skills.Policy{}
 	child.ReplaceSkills(parent.GetSkills())
 	check("catalog replacement from root", "visible")
 	m.ReloadSessionWorkspace(t.Context(), child)
@@ -134,7 +134,7 @@ func TestSubagentSkillsResumeOverride(t *testing.T) {
 	}{
 		{"old bundle without override", nil, []string{"beta"}, ""},
 		{"keep empty override", []string{}, nil, "[]"},
-		{"keep named override", []string{"alpha"}, []string{"alpha"}, `["alpha"]`},
+		{"recheck named selection", []string{"alpha"}, nil, `["alpha"]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, store, root := newSubagentTestManager(t)
@@ -143,7 +143,7 @@ func TestSubagentSkillsResumeOverride(t *testing.T) {
 			parent := newParent(t, m, root)
 			spec := session.SubagentSpec{
 				ID: session.NewSessionID(), ParentSessionID: parent.ID, Name: "worker", CWD: root,
-				AllowSkills: []string{"alpha"}, SkillsOverride: tc.initial,
+				SkillPolicy: (skills.Policy{}).Narrow([]string{"alpha"}, nil), SkillsOverride: tc.initial,
 			}
 			if _, err := m.CreateSubagentSession(t.Context(), spec); err != nil {
 				t.Fatal(err)
@@ -185,7 +185,7 @@ func TestSubagentSkillsResumeOverride(t *testing.T) {
 			assertOverride(tc.wantJSON)
 			checkResume := func(override, want []string) {
 				t.Helper()
-				spec.Resume, spec.SkillsOverride, spec.AllowSkills = true, override, []string{"beta"}
+				spec.Resume, spec.SkillsOverride, spec.SkillPolicy = true, override, (skills.Policy{}).Narrow([]string{"beta"}, nil)
 				child, err := m.CreateSubagentSession(t.Context(), spec)
 				if err != nil {
 					t.Fatal(err)

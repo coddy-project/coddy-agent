@@ -16,7 +16,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
-	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
+	"github.com/EvilFreelancer/coddy-agent/internal/skills"
 )
 
 // ErrSubagentReadOnly is returned for any prompt against a child session that
@@ -154,8 +154,8 @@ type SubagentSpec struct {
 	Role string
 	// Tools is the effective tool set the child may call.
 	Tools []string
-	// AllowSkills is the definition's default; nil admits all enabled skills.
-	AllowSkills []string
+	// SkillPolicy combines the parent's limits with the definition's.
+	SkillPolicy skills.Policy
 	// SkillsOverride is the caller's explicit choice, including an empty
 	// list. On resume, nil keeps any explicit choice saved in the bundle.
 	SkillsOverride []string
@@ -282,7 +282,7 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 	if override == nil && prior != nil {
 		override = prior.Meta.SubagentSkillsOverride
 	}
-	allowSkills := subagents.EffectiveSkills(spec.AllowSkills, override)
+	policy := spec.SkillPolicy.Narrow(override, nil)
 
 	mode := ModeAgent
 	switch strings.ToLower(strings.TrimSpace(spec.Mode)) {
@@ -321,7 +321,7 @@ func (m *Manager) CreateSubagentSession(ctx context.Context, spec SubagentSpec) 
 		MaxTurns:        spec.MaxTurns,
 		Role:            spec.Role,
 		Tools:           spec.Tools,
-		AllowSkills:     allowSkills,
+		SkillPolicy:     policy,
 		SkillsOverride:  override,
 		ProjectMCPTools: spec.ProjectMCPTools,
 		Spawns:          spec.Spawns,

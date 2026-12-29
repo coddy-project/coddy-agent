@@ -65,21 +65,7 @@ func (a *Agent) renderWorkspaceGroup(cwd string, group workspace.Group) string {
 }
 
 func (a *Agent) projectSkills(folder workspace.Folder) map[string]*skills.Skill {
-	allowlist := a.subagent.SkillAllowlist()
-	if allowlist != nil && len(allowlist) == 0 {
-		return nil
-	}
-	catalog := skills.ProjectSkills(a.cfg.Skills.SearchDirs(), folder.Path, a.cfg.Paths.Home, a.managedSkillsDir())
-	if allowlist == nil || len(catalog) == 0 {
-		return catalog
-	}
-	visible := make(map[string]*skills.Skill, min(len(allowlist), len(catalog)))
-	for _, name := range allowlist {
-		if sk := catalog[name]; sk != nil {
-			visible[name] = sk
-		}
-	}
-	return visible
+	return a.subagent.EffectiveSkills().ProjectSkills(a.cfg.Skills.SearchDirs(), folder.Path, a.cfg.Paths.Home, a.managedSkillsDir())
 }
 
 func (a *Agent) loadProjectSkill(project, name string) (string, error) {

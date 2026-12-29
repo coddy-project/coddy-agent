@@ -1,7 +1,6 @@
 package subagents
 
 import (
-	"slices"
 	"sort"
 	"strings"
 )
@@ -89,15 +88,6 @@ func EffectiveTools(parent []string, modeSet []string, def *Definition, exclusio
 	}
 	sort.Strings(out)
 	return out
-}
-
-// EffectiveSkills copies the requested list or, if omitted, the definition's
-// default. Nil allows all available skills; an explicit empty list allows none.
-func EffectiveSkills(defined, requested []string) []string {
-	if requested == nil {
-		requested = defined
-	}
-	return slices.Clone(requested)
 }
 
 // Timeout resolution mirrors the background pool: an explicit limit wins, an
