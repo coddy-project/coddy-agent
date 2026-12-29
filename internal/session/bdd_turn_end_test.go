@@ -262,7 +262,7 @@ func (s *turnEndState) userSendsPrompt() error {
 		s.state = st
 		return agent.NewAgent(s.cfg, st, snd, log).Run(ctx, prompt)
 	}
-	mgr := session.NewManager(s.cfg, noopSender{}, runner, log, s.cwd, nil)
+	mgr := session.NewManager(s.cfg, noopSender{}, runner, log, s.cwd, &session.FileStore{Root: filepath.Join(s.home, "sessions")})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	newRes, err := mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: s.cwd})
@@ -666,6 +666,62 @@ func initializeTurnEndScenario(sc *godog.ScenarioContext) {
 	sc.Step(`^the file the cut-off call was writing does not exist$`, s.cutOffFileDoesNotExist)
 	sc.Step(`^the second request asked the model to make the call again in smaller pieces$`, s.secondRequestAskedForSmallerPieces)
 	sc.Step(`^the second request carries no half-written call$`, s.secondRequestHoldsNoCall)
+	sc.Step(`^the model's output limit is (\d+)$`, func(limit int) { s.cfg.Models[0].MaxTokens = limit })
+	sc.Step(`^the cut-off call was saved as failed with output limit (\d+)$`, s.cutoffSaved)
+	sc.Step(`^no request after the cutoff carries the failed call or its display text$`, s.noCutoffDisplayInRequests)
+}
+
+func (s *turnEndState) cutoffSaved(limit int) error {
+	calls := s.stub.calls()
+	if len(calls) == 0 {
+		return fmt.Errorf("the model was not called")
+	}
+	var request struct {
+		MaxTokens int `json:"max_tokens"`
+	}
+	if err := json.Unmarshal(calls[0], &request); err != nil {
+		return err
+	}
+	if request.MaxTokens != limit {
+		return fmt.Errorf("request max_tokens = %d, want %d", request.MaxTokens, limit)
+	}
+	dir := s.state.GetPersistedSessionDir()
+	meta, err := session.ReadToolCallMeta(dir, "call_write")
+	if err != nil {
+		return err
+	}
+	var data struct {
+		Kind      string `json:"kind"`
+		MaxTokens int    `json:"max_tokens"`
+	}
+	if err := json.Unmarshal(meta.Data, &data); err != nil {
+		return fmt.Errorf("decode cutoff data: %w", err)
+	}
+	if meta.Status != "failed" || data.Kind != "max_tokens_tool_cutoff" || data.MaxTokens != limit {
+		return fmt.Errorf("status = %s, data = %s, want failed cutoff with max_tokens %d", meta.Status, meta.Data, limit)
+	}
+	result, err := session.ReadToolCallResult(dir, "call_write")
+	if err != nil {
+		return err
+	}
+	prefix := fmt.Sprintf("Tool not run: the model hit its max_tokens output limit (%d)", limit)
+	if !strings.HasPrefix(result, prefix) {
+		return fmt.Errorf("result = %q, want prefix %q", result, prefix)
+	}
+	return nil
+}
+
+func (s *turnEndState) noCutoffDisplayInRequests() error {
+	calls := s.stub.calls()
+	if len(calls) != 3 {
+		return fmt.Errorf("got %d requests, want first, retry and later turn", len(calls))
+	}
+	for _, call := range calls[1:] {
+		if strings.Contains(string(call), "call_write") || strings.Contains(string(call), "Tool not run:") || strings.Contains(string(call), "max_tokens_tool_cutoff") {
+			return fmt.Errorf("request carries display-only cutoff: %s", call)
+		}
+	}
+	return nil
 }
 
 func TestTurnEndReasonsFeature(t *testing.T) {
@@ -674,7 +730,7 @@ func TestTurnEndReasonsFeature(t *testing.T) {
 		ScenarioInitializer: initializeTurnEndScenario,
 		Options: &godog.Options{
 			Format:   "pretty",
-			Paths:    []string{"../../features/turn_end_reasons.feature"},
+			Paths:    []string{"../../features/turn_end_reasons.feature", "../../features/output_limit_tool_cutoff.feature"},
 			TestingT: t,
 			Strict:   true,
 		},

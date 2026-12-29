@@ -1766,6 +1766,76 @@ test("a failed call says so next to its label instead of in the output panel", (
   expect(container.querySelector(".tool-call-result-head")).toBeNull();
 });
 
+test("a max_tokens tool cutoff is shown as neutral guidance with the limit", () => {
+  const { container } = render(
+    <ToolCallMessage
+      toolCallId="tc-cutoff"
+      title="run_command"
+      kind="execute"
+      status="failed"
+      argsText={JSON.stringify({ command: "make test" })}
+      resultText="Tool not run: the model hit its max_tokens output limit (4096)"
+      data={{ kind: "max_tokens_tool_cutoff", max_tokens: 4096 }}
+    />,
+  );
+
+  expect(screen.queryByTestId("tool-failed-marker")).toBeNull();
+  const info = screen.getByTestId("tool-cutoff-info");
+  expect(screen.getByTestId("tool-cutoff-row")).toBeInTheDocument();
+  expect(container.querySelector("details")).toBeNull();
+  expect(screen.getByText("running a command")).toBeInTheDocument();
+  expect(info).toHaveTextContent("Tool not run");
+  expect(info).toHaveTextContent("4096");
+  expect(info).toHaveTextContent("No changes were made by this call");
+  expect(info).toHaveTextContent("Settings");
+  expect(info).toHaveTextContent("split the write into parts");
+  expect(container.querySelector(".tool-call-result-card")).toBeNull();
+  expect(container.querySelector(".tool-call-result-card--failed")).toBeNull();
+});
+
+test("legacy cutoff text is recognized while an ordinary failed call stays an error", () => {
+  const { rerender } = render(
+    <ToolCallMessage
+      toolCallId="tc-legacy-cutoff"
+      title="run_command"
+      kind="execute"
+      status="failed"
+      resultText="not run: the call was cut off at the model's output limit (max_tokens) before its arguments were complete"
+    />,
+  );
+  expect(screen.queryByTestId("tool-failed-marker")).toBeNull();
+  expect(screen.getByTestId("tool-cutoff-info")).toBeInTheDocument();
+
+  rerender(
+    <ToolCallMessage
+      toolCallId="tc-unknown-cutoff"
+      title="run_command"
+      kind="execute"
+      status="failed"
+      data={{ kind: "max_tokens_tool_cutoff" }}
+      resultText="legacy raw output must not be shown"
+    />,
+  );
+  expect(screen.getByTestId("tool-cutoff-info")).toHaveTextContent(
+    "did not finish the tool arguments",
+  );
+  expect(screen.queryByText("legacy raw output must not be shown")).toBeNull();
+
+  rerender(
+    <ToolCallMessage
+      toolCallId="tc-ordinary-failed"
+      title="run_command"
+      kind="execute"
+      status="failed"
+      resultText="permission denied"
+    />,
+  );
+  expect(screen.getByTestId("tool-failed-marker")).toHaveTextContent(
+    "(failed)",
+  );
+  expect(screen.queryByTestId("tool-cutoff-info")).toBeNull();
+});
+
 test("the failure marker is localized and absent when the call succeeded", () => {
   const { rerender } = render(
     <ToolCallMessage

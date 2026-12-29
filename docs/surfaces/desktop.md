@@ -146,6 +146,9 @@ start screen. On restart Coddy restores the main window's tabs, including open r
 A new tab shows its start screen immediately while that folder is resolved. If a chat does not
 finish loading, the window tries its address again twice before leaving it for `Ctrl`+`R`.
 
+When you restore a tab or move it to another window, an existing chat uses its session's folder
+or worktree. Only a new chat or a draft inherits a folder from the tab.
+
 Each window has its own tabs. On X11, drag the empty part of the strip. If the window has a
 system title bar, drag that instead. You can put windows side by side, move one to another monitor
 or virtual desktop, and detach another tab from any window.
