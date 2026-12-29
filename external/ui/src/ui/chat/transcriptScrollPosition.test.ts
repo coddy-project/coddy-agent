@@ -8,6 +8,7 @@ import {
   elementScrollBottom,
   elementTranscriptMetrics,
   isTranscriptAtBottom,
+  isTranscriptAtTop,
   keyboardInset,
   transcriptDistanceFromBottom,
   transcriptJumpDurationMs,
@@ -181,5 +182,24 @@ test("the keyboard inset is the part of the layout viewport the keyboard covers"
   // A pinch zoom shrinks the visual viewport too, and is not a keyboard.
   expect(keyboardInset(view({ height: 422, offsetTop: 100, scale: 2 }))).toBe(
     0,
+  );
+});
+
+test("top proximity checks reachable scrollTop without visualViewport panning", () => {
+  const view = {
+    scrollY: 0,
+    innerHeight: 844,
+    visualViewport: { height: 500, offsetTop: 200, scale: 1 },
+    document: {
+      body: { scrollHeight: 1800 },
+      documentElement: { scrollHeight: 1800 },
+    },
+  } as unknown as Window;
+  // Bottom metrics still account for visualViewport panning.
+  expect(documentTranscriptMetrics(view).scrollTop).toBe(200);
+  // Reachable start uses layout scrollY directly so offsetTop alone never hides at-top.
+  expect(isTranscriptAtTop({ scrollTop: view.scrollY })).toBe(true);
+  expect(isTranscriptAtTop({ scrollTop: TRANSCRIPT_BOTTOM_THRESHOLD_PX })).toBe(
+    false,
   );
 });

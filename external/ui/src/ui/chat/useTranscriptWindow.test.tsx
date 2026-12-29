@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { useRef } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { TranscriptList, type TranscriptListHandle } from "./TranscriptList";
 import { INITIAL_ROWS, MAX_ROWS } from "./transcriptRenderWindow";
@@ -323,4 +329,54 @@ test("a jump crossing the prepend threshold does not start a smooth scroll", () 
     top: -300,
     behavior: "instant",
   });
+});
+
+test("changing transcriptGeneration invalidates pending attachToHead and attachToTail callbacks", () => {
+  setup(true);
+  const onHead = vi.fn();
+  const onTail = vi.fn();
+  const handle = { current: null as TranscriptListHandle | null };
+  function GenHarness({ gen }: { gen: number }) {
+    const scrollerRef = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={scrollerRef}>
+        <TranscriptList
+          items={items}
+          sessionId="s"
+          transcriptGeneration={gen}
+          scrollerRef={scrollerRef}
+          docScroll={false}
+          stickToBottomRef={stick}
+          hasOlder={false}
+          olderLoad="idle"
+          onLoadOlder={() => {}}
+          handleRef={handle}
+          onAttachedChange={() => {}}
+          messageList={{ onEdit: () => {} }}
+        />
+      </div>
+    );
+  }
+  const { rerender } = render(<GenHarness gen={1} />);
+  expect(handle.current?.atHead).toBe(false);
+
+  // Queue attachToHead and bump generation in the same batch: stale head callback must not fire.
+  act(() => {
+    handle.current?.attachToHead(onHead);
+    rerender(<GenHarness gen={2} />);
+  });
+  expect(onHead).not.toHaveBeenCalled();
+  expect(handle.current?.attached).toBe(true);
+
+  // Move cleanly to head on generation 2, then queue attachToTail and bump generation.
+  act(() => {
+    handle.current?.attachToHead();
+  });
+  expect(handle.current?.attached).toBe(false);
+  act(() => {
+    handle.current?.attachToTail(onTail);
+    rerender(<GenHarness gen={3} />);
+  });
+  expect(onTail).not.toHaveBeenCalled();
+  expect(handle.current?.attached).toBe(true);
 });

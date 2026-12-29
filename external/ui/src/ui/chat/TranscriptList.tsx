@@ -41,6 +41,7 @@ export type TranscriptListHandle = {
 export function TranscriptList(props: {
   items: TranscriptItem[];
   sessionId: string;
+  transcriptGeneration?: number;
   scrollerRef: RefObject<HTMLElement | null>;
   docScroll: boolean;
   stickToBottomRef: RefObject<boolean>;
@@ -72,7 +73,7 @@ export function TranscriptList(props: {
   onLoadOlderRef.current = props.onLoadOlder;
   const win = useTranscriptWindow({
     items: props.items,
-    resetKey: props.sessionId,
+    resetKey: `${props.sessionId}:${props.transcriptGeneration ?? 0}`,
     enabled,
     listRef,
     scrollerRef: props.scrollerRef,

@@ -1734,6 +1734,30 @@ test("stacked document scroll uses window scroll for the jump to the first messa
     });
     expect(scrollTopButtonShown()).toBe(false);
     expect(scrollButtonShown()).toBe(true);
+
+    // Panning visualViewport.offsetTop while layout scrollY is 0 must not show a useless up arrow.
+    const vv = { height: 500, offsetTop: 200, scale: 1 };
+    Object.defineProperty(window, "visualViewport", {
+      value: vv,
+      configurable: true,
+    });
+    try {
+      y = 0;
+      fireEvent.scroll(window);
+      expect(scrollTopButtonShown()).toBe(false);
+      expect(scrollButtonShown()).toBe(true);
+
+      // Bottom metrics still account for visualViewport.offsetTop (700 + 200 + 500 === 1400).
+      y = 700;
+      fireEvent.scroll(window);
+      expect(scrollButtonShown()).toBe(false);
+      expect(scrollTopButtonShown()).toBe(true);
+    } finally {
+      Object.defineProperty(window, "visualViewport", {
+        value: undefined,
+        configurable: true,
+      });
+    }
   } finally {
     cleanup();
     scrollTo.mockRestore();
@@ -1751,6 +1775,283 @@ test("stacked document scroll uses window scroll for the jump to the first messa
       delete (document.documentElement as { scrollHeight?: unknown })
         .scrollHeight;
     vi.unstubAllGlobals();
+  }
+});
+
+test("scroll-to-top continues across invisible pages via transcriptOffset and stops without spinning on no progress", () => {
+  const onLoadOlder = vi.fn();
+  const visiblePage: TranscriptItem[] = [
+    { type: "user_message", id: "m81", content: "visible" },
+    { type: "assistant_message", id: "m82", content: "latest" },
+  ];
+  const firstPage: TranscriptItem[] = [
+    { type: "assistant_message", id: "m0", content: "first" },
+    ...visiblePage,
+  ];
+  const frames = fakeFrameClock();
+  try {
+    const { viewport, update } = renderScrollChat({
+      items: visiblePage,
+      transcriptHasOlder: true,
+      transcriptOffset: 81,
+      olderTranscriptLoad: "idle",
+      onLoadOlderTranscript: onLoadOlder,
+    });
+    viewport.scrollTop = 800;
+    fireEvent.scroll(viewport);
+
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    // Older page of system rows maps no new visible items, but raw offset advances 81 -> 1.
+    update({ olderTranscriptLoad: "loading" });
+    update({
+      items: visiblePage,
+      transcriptOffset: 1,
+      transcriptHasOlder: true,
+      olderTranscriptLoad: "idle",
+    });
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+
+    // If a subsequent load returns to idle without advancing offset, stop instead of spinning.
+    update({ olderTranscriptLoad: "loading" });
+    update({
+      items: visiblePage,
+      transcriptOffset: 1,
+      transcriptHasOlder: true,
+      olderTranscriptLoad: "idle",
+    });
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+
+    // Explicit click resumes and lands once offset reaches 0.
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(3);
+    update({ olderTranscriptLoad: "loading" });
+    update({
+      items: firstPage,
+      transcriptOffset: 0,
+      transcriptHasOlder: false,
+      olderTranscriptLoad: "idle",
+    });
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(0);
+    expect(scrollTopButtonShown()).toBe(false);
+  } finally {
+    frames.restore();
+  }
+});
+
+test("scroll-to-top on a fitting transcript retains the first page without reporting tail or showing arrows", () => {
+  const onLoadOlder = vi.fn();
+  const onAtTail = vi.fn();
+  const firstRow: TranscriptItem = {
+    type: "assistant_message",
+    id: "m0",
+    content: "first note",
+  };
+  const frames = fakeFrameClock();
+  try {
+    const { viewport, update } = renderScrollChat(
+      {
+        items: firstTurn,
+        transcriptHasOlder: true,
+        transcriptOffset: 1,
+        olderTranscriptLoad: "idle",
+        onLoadOlderTranscript: onLoadOlder,
+        onReaderAtTailChange: onAtTail,
+      },
+      { scrollHeight: 300, clientHeight: 400 },
+    );
+    viewport.scrollTop = 0;
+    fireEvent.scroll(viewport);
+    onAtTail.mockClear();
+
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onAtTail).toHaveBeenCalledWith(false);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    // Final page arrives; all three rows still fit in the viewport so top and bottom bands overlap.
+    update({ olderTranscriptLoad: "loading" });
+    update({
+      items: [firstRow, ...firstTurn],
+      transcriptOffset: 0,
+      transcriptHasOlder: false,
+      olderTranscriptLoad: "idle",
+    });
+    fireEvent.scroll(viewport);
+
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+    expect(scrollTopButtonShown()).toBe(false);
+    expect(scrollButtonShown()).toBe(false);
+
+    // Streaming growth past the viewport does not re-enable following, and reveals the down arrow.
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 1200,
+      configurable: true,
+    });
+    update({
+      items: [
+        firstRow,
+        ...firstTurn,
+        { type: "assistant_message", id: "a2", content: "more output" },
+      ],
+    });
+    expect(viewport.scrollTop).toBe(0);
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+    expect(scrollButtonShown()).toBe(true);
+    expect(scrollTopButtonShown()).toBe(false);
+
+    // Explicit jump down re-attaches to tail and resumes following.
+    fireEvent.click(screen.getByTestId("chat-scroll-bottom"));
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(800);
+    expect(onAtTail).toHaveBeenLastCalledWith(true);
+    expect(scrollButtonShown()).toBe(false);
+  } finally {
+    frames.restore();
+  }
+});
+
+test("keyboard scroll keys and touchmove on the up button cancel held jumps while preserving button activation and editable controls", () => {
+  const onLoadOlder = vi.fn();
+  const page2: TranscriptItem[] = [
+    { type: "user_message", id: "m100", content: "page 2" },
+    ...firstTurn,
+  ];
+  const frames = fakeFrameClock();
+  try {
+    const { viewport, update } = renderScrollChat({
+      items: firstTurn,
+      transcriptHasOlder: true,
+      transcriptOffset: 197,
+      olderTranscriptLoad: "idle",
+      onLoadOlderTranscript: onLoadOlder,
+    });
+    viewport.scrollTop = 800;
+    fireEvent.scroll(viewport);
+    const up = screen.getByTestId("chat-scroll-top");
+    const composer = screen.getByRole("textbox");
+
+    for (const trigger of [
+      () => {
+        up.focus();
+        fireEvent.keyDown(up, { key: "PageUp" });
+      },
+      () => {
+        up.focus();
+        fireEvent.keyDown(up, { key: "Home" });
+      },
+      () => {
+        fireEvent.touchStart(up);
+        fireEvent.touchMove(up);
+      },
+    ]) {
+      onLoadOlder.mockClear();
+      update({
+        items: firstTurn,
+        transcriptOffset: 197,
+        transcriptHasOlder: true,
+        olderTranscriptLoad: "idle",
+      });
+      fireEvent.click(up);
+      expect(onLoadOlder).toHaveBeenCalledTimes(1);
+      update({ olderTranscriptLoad: "loading" });
+
+      trigger();
+
+      // Resolving the held request must not issue another page or snap scrollTop to 0.
+      update({
+        items: page2,
+        transcriptOffset: 117,
+        transcriptHasOlder: true,
+        olderTranscriptLoad: "idle",
+      });
+      frames.advance(460);
+      expect(onLoadOlder).toHaveBeenCalledTimes(1);
+      expect(viewport.scrollTop).toBe(800);
+    }
+
+    // Space/Enter on the button, a tap (touchStart without touchMove), and PageUp inside the composer do not cancel.
+    onLoadOlder.mockClear();
+    update({
+      items: firstTurn,
+      transcriptOffset: 197,
+      transcriptHasOlder: true,
+      olderTranscriptLoad: "idle",
+    });
+    fireEvent.click(up);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    update({ olderTranscriptLoad: "loading" });
+
+    fireEvent.keyDown(up, { key: " " });
+    fireEvent.keyDown(up, { key: "Enter" });
+    fireEvent.touchStart(up);
+    fireEvent.keyDown(composer, { key: "PageUp" });
+
+    update({
+      items: page2,
+      transcriptOffset: 117,
+      transcriptHasOlder: true,
+      olderTranscriptLoad: "idle",
+    });
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+  } finally {
+    frames.restore();
+  }
+});
+
+test("scroll-to-top failure after content grew syncs down-button visibility while keeping offset and retry", () => {
+  const onLoadOlder = vi.fn();
+  const onAtTail = vi.fn();
+  const frames = fakeFrameClock();
+  try {
+    const { viewport, update } = renderScrollChat({
+      items: firstTurn,
+      transcriptHasOlder: true,
+      transcriptOffset: 80,
+      olderTranscriptLoad: "idle",
+      onLoadOlderTranscript: onLoadOlder,
+      onReaderAtTailChange: onAtTail,
+    });
+    viewport.scrollTop = 800;
+    fireEvent.scroll(viewport);
+    expect(scrollButtonShown()).toBe(false);
+    onAtTail.mockClear();
+
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    expect(onAtTail).toHaveBeenLastCalledWith(false);
+    update({ olderTranscriptLoad: "loading" });
+
+    // Content grows while the older page request is in flight.
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 2000,
+      configurable: true,
+    });
+    update({
+      items: [
+        ...firstTurn,
+        { type: "assistant_message", id: "a2", content: "grew while loading" },
+      ],
+    });
+
+    // Request fails: keep scrollTop, sync down-button visibility, keep error banner, no tail release or retry loop.
+    update({ olderTranscriptLoad: "error" });
+    expect(viewport.scrollTop).toBe(800);
+    expect(scrollButtonShown()).toBe(true);
+    expect(scrollTopButtonShown()).toBe(true);
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    const retry = within(screen.getByTestId("chat-scroll-top-error")).getByRole(
+      "button",
+      { name: "Retry" },
+    );
+    fireEvent.click(retry);
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("chat-scroll-top-error")).toBeNull();
+  } finally {
+    frames.restore();
   }
 });
 

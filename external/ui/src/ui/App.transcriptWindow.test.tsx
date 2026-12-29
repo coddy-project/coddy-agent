@@ -14,15 +14,16 @@ import { initLocale } from "./i18n/i18n";
  */
 
 const SID = "sess_long";
+const SID_B = "sess_other";
 const TURNS = 60;
 
 type Msg = Record<string, unknown>;
 
 /** Sixty turns of a prompt, a tool step and an answer: 240 messages. */
-function buildHistory(): Msg[] {
+function buildHistory(label = "prompt"): Msg[] {
   const out: Msg[] = [];
   for (let i = 1; i <= TURNS; i++) {
-    out.push({ role: "user", content: `prompt ${i}` });
+    out.push({ role: "user", content: `${label} ${i}` });
     out.push({
       role: "assistant",
       content: "",
@@ -41,12 +42,16 @@ function buildHistory(): Msg[] {
 }
 
 let msgs: Msg[] = buildHistory();
+let msgsB: Msg[] = buildHistory("other");
 
 /** The window a query names, as session.PageMessages computes it. */
-function pageOf(query: URLSearchParams): { offset: number; end: number } {
-  const total = msgs.length;
+function pageOf(
+  query: URLSearchParams,
+  source: Msg[] = msgs,
+): { offset: number; end: number } {
+  const total = source.length;
   const stepStart = (i: number) => {
-    while (i > 0 && i < total && msgs[i]!.role === "tool") i--;
+    while (i > 0 && i < total && source[i]!.role === "tool") i--;
     return i;
   };
   const before = query.has("before") ? Number(query.get("before")) : -1;
@@ -59,7 +64,7 @@ function pageOf(query: URLSearchParams): { offset: number; end: number } {
   const cut = end - limit;
   if (cut <= 0) return { offset: 0, end };
   for (let i = cut; i >= 0 && i >= cut - Math.floor(limit / 2); i--) {
-    if (msgs[i]!.role === "user") return { offset: i, end };
+    if (source[i]!.role === "user") return { offset: i, end };
   }
   return { offset: stepStart(cut), end };
 }
@@ -71,7 +76,8 @@ const json = (body: unknown, status = 200) =>
   });
 
 const reads: string[] = [];
-/** A read held back until a test lets it through, keyed by its query. */
+const readsBySid = new Map<string, string[]>();
+/** A read held back until a test lets it through, keyed by its query (or `sid:query`). */
 const held = new Map<string, () => void>();
 let holdQuery: string | null = null;
 
@@ -84,49 +90,68 @@ const fetchMock = vi.fn(
         headers: { "Content-Type": "text/event-stream" },
       });
     if (path === "/v1/models") return json({ data: [] });
-    if (path.startsWith("/coddy/sessions") && !path.includes(SID))
-      return json({ sessions: [{ id: SID, title: "Long" }] });
-    if (path === `/coddy/sessions/${SID}/messages`) {
-      reads.push(url.search);
-      if (holdQuery !== null && url.search === holdQuery) {
-        await new Promise<void>((resolve) => held.set(url.search, resolve));
+    if (
+      path.startsWith("/coddy/sessions") &&
+      !path.includes(SID) &&
+      !path.includes(SID_B)
+    )
+      return json({
+        sessions: [
+          { id: SID, title: "Long" },
+          { id: SID_B, title: "Other" },
+        ],
+      });
+    const sessionMatch = /^\/coddy\/sessions\/([^/]+)\/(.+)$/.exec(path);
+    const reqSid = sessionMatch?.[1];
+    const sub = sessionMatch?.[2];
+    if (reqSid && (reqSid === SID || reqSid === SID_B)) {
+      const source = reqSid === SID ? msgs : msgsB;
+      if (sub === "messages") {
+        if (reqSid === SID) reads.push(url.search);
+        const list = readsBySid.get(reqSid) ?? [];
+        list.push(url.search);
+        readsBySid.set(reqSid, list);
+        if (holdQuery !== null && url.search === holdQuery) {
+          await new Promise<void>((resolve) => {
+            if (reqSid === SID) held.set(url.search, resolve);
+            held.set(`${reqSid}:${url.search}`, resolve);
+          });
+        }
+        const { offset, end } = pageOf(url.searchParams, source);
+        let turnsBefore = 0;
+        for (const m of source.slice(0, offset))
+          if (m.role === "user") turnsBefore++;
+        return json({
+          messages: source.slice(offset, end),
+          window: {
+            offset,
+            total: source.length,
+            turnsBefore,
+            userRowsBefore: turnsBefore,
+          },
+        });
       }
-      const { offset, end } = pageOf(url.searchParams);
-      let turnsBefore = 0;
-      for (const m of msgs.slice(0, offset))
-        if (m.role === "user") turnsBefore++;
-      return json({
-        messages: msgs.slice(offset, end),
-        window: {
-          offset,
-          total: msgs.length,
-          turnsBefore,
-          userRowsBefore: turnsBefore,
-        },
-      });
+      if (sub === "tool-calls") return json({ toolCalls: [] });
+      if (sub === "rewind" && reqSid === SID) {
+        // Cut the history at the prompt named, the way the server does.
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        let seen = -1;
+        const at = msgs.findIndex(
+          (m) => m.role === "user" && ++seen === body.userMessageIndex,
+        );
+        if (at >= 0) msgs = msgs.slice(0, at);
+        return json({
+          object: "coddy.session_rewound",
+          sessionId: SID,
+          messagesRev: 2,
+        });
+      }
+      if (sub === "activity")
+        return json({ sessionId: reqSid, turnActive: false });
+      if (sub === "background-tasks") return json({ data: [], running: 0 });
+      if (sub === "stats") return json({ stats: {} });
+      if (sub === "queue") return json({ messages: [] });
     }
-    if (path === `/coddy/sessions/${SID}/tool-calls`)
-      return json({ toolCalls: [] });
-    if (path === `/coddy/sessions/${SID}/rewind`) {
-      // Cut the history at the prompt named, the way the server does.
-      const body = JSON.parse(String(init?.body ?? "{}"));
-      let seen = -1;
-      const at = msgs.findIndex(
-        (m) => m.role === "user" && ++seen === body.userMessageIndex,
-      );
-      if (at >= 0) msgs = msgs.slice(0, at);
-      return json({
-        object: "coddy.session_rewound",
-        sessionId: SID,
-        messagesRev: 2,
-      });
-    }
-    if (path === `/coddy/sessions/${SID}/activity`)
-      return json({ sessionId: SID, turnActive: false });
-    if (path === `/coddy/sessions/${SID}/background-tasks`)
-      return json({ data: [], running: 0 });
-    if (path === `/coddy/sessions/${SID}/stats`) return json({ stats: {} });
-    if (path === `/coddy/sessions/${SID}/queue`) return json({ messages: [] });
     if (path === "/coddy/workspace/context")
       return json({ cwd: "/workspace", is_git_repo: false });
     return json({});
@@ -138,6 +163,7 @@ type ChatProps = {
   items: TranscriptItem[];
   userMsgIndexBase?: number;
   transcriptHasOlder?: boolean;
+  transcriptOffset?: number;
   olderTranscriptLoad?: string;
   onLoadOlderTranscript?: () => void;
   onReaderAtTailChange?: (atTail: boolean) => void;
@@ -162,7 +188,9 @@ beforeEach(() => {
   initLocale("en");
   localStorage.clear();
   msgs = buildHistory();
+  msgsB = buildHistory("other");
   reads.length = 0;
+  readsBySid.clear();
   held.clear();
   holdQuery = null;
   chat = null;
@@ -191,6 +219,7 @@ test("a long session opens on its newest page, numbered as the whole history", a
   expect(prompts()[0]).toBe("prompt 46");
   expect(prompts().at(-1)).toBe(`prompt ${TURNS}`);
   expect(chat?.transcriptHasOlder).toBe(true);
+  expect(chat?.transcriptOffset).toBe(180);
   // An edit of "prompt 46" rewinds the 46th prompt: index 45.
   expect(chat?.userMsgIndexBase).toBe(45);
   expect(
@@ -205,6 +234,7 @@ test("the page above arrives in front, and returning to the newest message lets 
   await act(async () => chat!.onLoadOlderTranscript!());
   await waitFor(() => expect(prompts()[0]).toBe("prompt 26"));
   expect(reads).toContain("?limit=80&before=180");
+  expect(chat?.transcriptOffset).toBe(100);
   expect(prompts()).toHaveLength(35);
   expect(chat?.userMsgIndexBase).toBe(25);
   expect(new Set(chat!.items.map((it) => it.id)).size).toBe(chat!.items.length);
@@ -213,11 +243,13 @@ test("the page above arrives in front, and returning to the newest message lets 
   await act(async () => chat!.onLoadOlderTranscript!());
   await waitFor(() => expect(prompts()[0]).toBe("prompt 6"));
   expect(reads).toContain("?limit=80&before=100");
+  expect(chat?.transcriptOffset).toBe(20);
 
   await act(async () => chat!.onReaderAtTailChange!(true));
   await waitFor(() => expect(prompts()[0]).toBe("prompt 46"));
   expect(chat?.userMsgIndexBase).toBe(45);
   expect(chat?.transcriptHasOlder).toBe(true);
+  expect(chat?.transcriptOffset).toBe(180);
 });
 
 test("a window started over while a page above was read does not take that page", async () => {
@@ -288,4 +320,63 @@ test("a page above that a rewind made moot leaves the control ready, not loading
   });
   await waitFor(() => expect(chat?.olderTranscriptLoad).toBe("idle"));
   expect(prompts()).not.toContain("prompt 26");
+});
+
+test("a held older-page read in one session does not block or corrupt the next session", async () => {
+  await openLongSession();
+  holdQuery = "?limit=80&before=180";
+  let loadA: Promise<void> | undefined;
+  act(() => {
+    loadA = Promise.resolve(chat!.onLoadOlderTranscript!());
+  });
+  await waitFor(() =>
+    expect(held.has(`${SID}:?limit=80&before=180`)).toBe(true),
+  );
+  await waitFor(() => expect(chat?.olderTranscriptLoad).toBe("loading"));
+  // Same session and generation stays single-flight.
+  act(() => {
+    chat!.onLoadOlderTranscript!();
+  });
+  expect(
+    (readsBySid.get(SID) ?? []).filter((q) => q === "?limit=80&before=180"),
+  ).toHaveLength(1);
+
+  // Switch to session B while A's read is still held.
+  await act(async () => {
+    history.replaceState(null, "", `/#/s/${SID_B}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(chat?.sessionId).toBe(SID_B));
+  await waitFor(() => expect(prompts()[0]).toBe("other 46"));
+  expect(chat?.olderTranscriptLoad).toBe("idle");
+  expect(chat?.transcriptOffset).toBe(180);
+
+  // B's first press starts immediately instead of waiting on A.
+  let loadB: Promise<void> | undefined;
+  act(() => {
+    loadB = Promise.resolve(chat!.onLoadOlderTranscript!());
+  });
+  await waitFor(() =>
+    expect(held.has(`${SID_B}:?limit=80&before=180`)).toBe(true),
+  );
+  await waitFor(() => expect(chat?.olderTranscriptLoad).toBe("loading"));
+
+  // Settling stale A must not clear B's loading state or mutate B's rows.
+  held.get(`${SID}:?limit=80&before=180`)!();
+  await act(async () => {
+    await loadA;
+  });
+  expect(chat?.sessionId).toBe(SID_B);
+  expect(chat?.olderTranscriptLoad).toBe("loading");
+  expect(chat?.transcriptOffset).toBe(180);
+  expect(prompts()[0]).toBe("other 46");
+
+  // B's own read completes cleanly and advances B's cursor.
+  held.get(`${SID_B}:?limit=80&before=180`)!();
+  await act(async () => {
+    await loadB;
+  });
+  await waitFor(() => expect(prompts()[0]).toBe("other 26"));
+  expect(chat?.olderTranscriptLoad).toBe("idle");
+  expect(chat?.transcriptOffset).toBe(100);
 });
