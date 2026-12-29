@@ -1,7 +1,7 @@
 ---
 name: run-evals
 metadata:
-  version: 1.6.1
+  version: 1.6.2
 description: "Use before writing a run_evals_tool script to automate tools offered on this turn, including webfetch, http_request, other built-ins, extensions, MCP tools and MCP resources. Batch or chain calls and summarize results without a model step per item. Use a direct tool for a single simple call."
 ---
 
@@ -40,7 +40,9 @@ Budget every desktop call with `max_actions` (1-10, default 1; the operator can 
 
 Use `computer.drag(x,y,toX,toY)`, `scroll(x,y,steps)`, `rightClick(x,y)`, `doubleClick(x,y)`, `type(text)`, `press("ctrl+a")` or `waitForChange(ms)` on the same object. After `computer.zoom(x,y,width,height)`, use `computer.region(x,y,width,height).click(localX,localY)` with the same crop in the next script.
 
-If the native Windows tool offers `windows`, prefer a specific target. Use `return await computer.windows()`, then `const app = computer.window(id)` with the returned ID. Use `await app.focus()` to bring it forward if requested. Use `app.screenshot()`, `app.controls()` and `app.click({ref})` for standard child controls or click by window-relative coordinates. Windows accepts Unicode. On Linux, printable ASCII goes in as keystrokes and text with other characters is inserted into the focused editable control through AT-SPI where the application allows it, failing with an error rather than typing wrong characters; Unicode input is not guaranteed. On Wayland the insertion runs only after the keyboard permission of the portal session is confirmed. Check the typed result on the next frame. Window actions are Windows-only. On Wayland, portal consent is requested per script and screenshots can need separate approval. The cursor position is unknown (`-1`), and input takes one after-snapshot rather than repeated polls.
+If the native Windows tool offers `windows`, prefer a specific target. Use `return await computer.windows()`, then `const app = computer.window(id)` with the returned ID. Use `await app.focus()` to bring it forward if requested. Use `app.screenshot()`, `app.controls()` and `app.click({ref})` for standard child controls or click by window-relative coordinates. Windows accepts Unicode. On Linux, printable ASCII goes in as keystrokes and text with other characters is inserted into the focused editable control through AT-SPI where the application allows it, failing with an error rather than typing wrong characters; Unicode input is not guaranteed. Check the typed result on the next frame. Window actions are Windows-only.
+
+On Wayland, each chat requests portal consent on its first desktop call and reuses the stream across scripts and replies until sharing ends. Use coordinates relative to the selected monitor at 100% scale. Check focus before typing: keys can go to another monitor. Coddy requests only enabled input devices. If none are enabled or the portal grants only part of the requested access, the session is view-only: do not attempt input, including AT-SPI insertion. The cursor position is unknown (`-1`), and input takes one after-snapshot rather than repeated polls.
 
 ## Count lines in a text result
 

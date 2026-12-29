@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Wayland sharing in one chat</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      body { padding-block: 92px; }
+      .note { margin-bottom: 0; }
+      .cols { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .box { min-height: 82px; }
+    </style>
+  </head>
+  <body style="--width: 1200px">
+    <h1>Wayland sharing in one chat</h1>
+    <p class="lead">The first desktop call opens a portal session. Scripts and replies reuse it. Each chat needs separate consent.</p>
+    <div class="cols">
+      <section>
+        <h2>1. Ask for access</h2>
+        <div class="box amber" id="consent">ScreenCast: one monitor at 100%<br />RemoteDesktop: request only enabled input devices</div>
+        <p class="note">No devices enabled? Skip SelectDevices. If any requested device is denied, all input stays off, including AT-SPI.</p>
+      </section>
+      <section>
+        <h2>2. Keep the stream open</h2>
+        <div class="box green" id="stream">PipeWire → GStreamer → RGBA<br />Up to 5 frames per second<br />Discard frames while idle</div>
+        <p class="note">Only desktop calls reset the idle timer. The model receives a temporary final frame. No copy goes into chat history.</p>
+      </section>
+      <section>
+        <h2>3. Release access</h2>
+        <div class="box core" id="close">Close the portal session and stop GStreamer after 300 idle seconds by default, or when access ends</div>
+        <p class="note">Revocation, stream loss, chat unload, a backend change or disabling control ends sharing. The next call asks again.</p>
+      </section>
+    </div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#consent", to: "#stream", route: "straight" },
+        { from: "#stream", to: "#close", route: "straight" },
+      ]);
+    </script>
+  </body>
+</html>

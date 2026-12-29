@@ -24,6 +24,7 @@ func TestLinuxDesktopLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
+	ctx = WithWaylandSession(ctx, func() (*WaylandSession, error) { t.Fatal("Xorg initialized Wayland"); return nil, nil })
 	first, closeFirst, err := openNative(ctx)
 	if err != nil {
 		t.Fatal(err)

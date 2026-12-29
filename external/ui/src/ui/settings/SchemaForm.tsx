@@ -102,6 +102,9 @@ export type JsonSchema = {
    * filled in.
    */
   writeOnly?: boolean;
+  readOnly?: boolean;
+  /** Server desktop driver for display only, never a configuration value. */
+  "x-coddy-native-backend"?: string;
   /** The sibling field that says whether a writeOnly value is set. */
   "x-coddy-configured"?: string;
   /** The document is a relay's settings form (config.RelayUISchemaMap). */

@@ -224,11 +224,13 @@ Field reference: [`agent`](../reference/config.md#agent), [`providers`](../refer
 
 **Cause.** The stream went silent. The log alone does not establish where the delay occurred. Possible causes include a stuck worker behind a gateway, a proxy or a VPN tunnel that lost the far side without closing the connection, a request the gateway forgot. Coddy bounds that wait in three places:
 
-- the first-token guard, `agent.llm_first_token_timeout_ms` (90 s by default, 5 min in [Codex Persistent mode](../features/codex-persistent.md)), cuts a streamed call that produced nothing and may re-issue it once when the retry allowance and step limit permit;
+- the first-token guard, `agent.llm_first_token_timeout_ms` (90 s by default, 5 min for Codex with `high`, `xhigh`, `max` or [Persistent](../features/codex-persistent.md) reasoning), cuts a streamed call that produced nothing and may re-issue it once when the retry allowance and step limit permit;
 - the stream idle guard, `agent.llm_stream_idle_timeout_ms` (5 min), cuts a streamed answer whose server sent nothing for that long after its first bytes and keeps what arrived. The step then runs again after a pause, like any failure of the provider in the middle of a turn ([below](#a-provider-fails-in-the-middle-of-a-turn)), and the turn ends with the stall named only when that does not help either;
 - HTTP/2 liveness pings close a connection whose peer stops answering within about 45 s, and the request is repeated - that is what tells a dead tunnel apart from a slow model.
 
 When the first-token guard cancels a call without model output, `agent` logs one `WARN` with `reason=first_token_timeout`. The `recovery` field tells you what happened next. `first_token_retry` means the agent scheduled a retry, `max_turns` means the step limit prevented a retry, and `refused` means the run ended without a retry.
+
+For example, `http_status=200 sse_events=1 last_event_type=response.created` means the server started the response but sent no model output. `first_byte_ms` measures the time to the first byte of the last recorded HTTP request. `sse_events` counts decoded Responses events across attempts in this call. `last_event_ms` measures the time from the start of the call to the last event. Unknown event types appear as `unknown`. Neither `response.created` nor keepalive comments extend the wait. A nonempty private reasoning delta stops the timer, but Coddy does not show or log its text.
 
 Use `session`, `run_id` and `call_id` to identify the session, ReAct run and model call. Run and call numbers are local to the process. The record also includes `step` (starting at 1), `max_turns` (`0` means unlimited), `timeout` and `call_reason`. `retries_remaining` shows the shared retry allowance after any reservation. For example, `recovery=max_turns step=165 max_turns=165` means the agent reserved a retry but did not send the request. It does not explain why the model produced no output.
 

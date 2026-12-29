@@ -5,16 +5,40 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // ComputerUseConfig controls model-driven desktop automation.
 type ComputerUseConfig struct {
 	Enable     bool                        `yaml:"enable,omitempty" json:"enable"`
 	Backend    string                      `yaml:"backend" json:"backend"`
+	Wayland    ComputerUseWaylandConfig    `yaml:"wayland" json:"wayland"`
 	Screenshot ComputerUseScreenshotConfig `yaml:"screenshot" json:"screenshot"`
 	Input      ComputerUseInputConfig      `yaml:"input" json:"input"`
 	Safety     ComputerUseSafetyConfig     `yaml:"safety" json:"safety"`
 	Scripts    ComputerUseScriptsConfig    `yaml:"scripts" json:"scripts"`
+}
+
+type ComputerUseWaylandConfig struct {
+	IdleTimeoutSeconds int `yaml:"idle_timeout_seconds" json:"idle_timeout_seconds"`
+}
+
+// yaml.v3 silently truncates a fractional number when decoding into an int.
+func (c *ComputerUseWaylandConfig) UnmarshalYAML(node *yaml.Node) error {
+	var raw struct {
+		IdleTimeoutSeconds any `yaml:"idle_timeout_seconds"`
+	}
+	raw.IdleTimeoutSeconds = c.IdleTimeoutSeconds
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	seconds, ok := raw.IdleTimeoutSeconds.(int)
+	if !ok {
+		return fmt.Errorf("computer_use.wayland.idle_timeout_seconds: expected an integer")
+	}
+	c.IdleTimeoutSeconds = seconds
+	return nil
 }
 
 type ComputerUseScreenshotConfig struct {
@@ -44,6 +68,7 @@ type ComputerUseScriptsConfig struct {
 func DefaultComputerUseConfig() ComputerUseConfig {
 	return ComputerUseConfig{
 		Backend:    "auto",
+		Wayland:    ComputerUseWaylandConfig{IdleTimeoutSeconds: 300},
 		Screenshot: ComputerUseScreenshotConfig{Resolution: "source", JPEGQuality: 88, SettleTimeoutMS: 450},
 		Input:      ComputerUseInputConfig{AllowMouse: true, AllowKeyboard: true},
 		Safety:     ComputerUseSafetyConfig{ActionTimeoutSeconds: 60},
@@ -91,6 +116,7 @@ func (c ComputerUseConfig) validate() error {
 		key                 string
 		value, min, maximum int
 	}{
+		{"wayland.idle_timeout_seconds", c.Wayland.IdleTimeoutSeconds, 10, 3600},
 		{"screenshot.jpeg_quality", c.Screenshot.JPEGQuality, 1, 100},
 		{"screenshot.settle_timeout_ms", c.Screenshot.SettleTimeoutMS, 0, 5000},
 		{"safety.action_timeout_seconds", c.Safety.ActionTimeoutSeconds, 1, 300},

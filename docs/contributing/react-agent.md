@@ -507,7 +507,11 @@ messages: [
 
    Two guards bound a streamed call that stops answering. The first-token guard
    (**`llm_first_token_timeout_ms`**) cuts a call that produced nothing.
-   It defaults to 90 seconds, or five minutes in Codex Persistent mode.
+   It defaults to 90 seconds, or five minutes for Codex with `high`, `xhigh`,
+   `max` or `persistent` reasoning. Ultra uses the effort Coddy sends to the
+   model. The longer wait for `high`, `xhigh` and `max` does not increase
+   the time allowed for rate-limit backoff. A nonempty private reasoning
+   delta stops the timer without adding text to the transcript.
    The stream idle guard (**`llm_stream_idle_timeout_ms`**, five minutes, in
    **`internal/llm/transport.go`**) cuts a response whose server sent nothing
    for that long after its first bytes. The text the user already watched

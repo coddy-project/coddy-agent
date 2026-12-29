@@ -874,7 +874,18 @@ export const messagesRu: Record<string, string> = {
     "Включайте, только если согласны отправлять скриншоты рабочего стола провайдеру модели. По умолчанию модель также может управлять мышью и клавиатурой.",
   "settings.schema.computer_use.backend.label": "Драйвер",
   "settings.schema.computer_use.backend.desc":
-    "В режиме auto Coddy сам выберет драйвер. В Linux можно указать xorg или wayland. В Windows и macOS используйте native.",
+    "Оставьте auto, чтобы Coddy сам определил тип графической сессии, или укажите его вручную.",
+  "settings.computerUse.backendUnavailable":
+    "Этот драйвер недоступен на сервере. Выберите auto, чтобы Coddy подобрал подходящий драйвер.",
+  "settings.computerUse.nativeBackendDesc":
+    "Coddy использует встроенный драйвер операционной системы сервера.",
+  "settings.schema.computer_use.wayland.label": "Wayland",
+  "settings.schema.computer_use.wayland.desc":
+    "Доступ к рабочему столу через портал Wayland.",
+  "settings.schema.computer_use.wayland.idle_timeout_seconds.label":
+    "Время бездействия (секунды)",
+  "settings.schema.computer_use.wayland.idle_timeout_seconds.desc":
+    "Сколько секунд сохранять доступ к рабочему столу для текущего чата между вызовами инструмента и ответами. После этого портал может снова запросить разрешение.",
   "settings.schema.computer_use.screenshot.label": "Скриншоты",
   "settings.schema.computer_use.screenshot.desc":
     "Небольшие скриншоты быстрее передаются, но мелкий текст на них труднее прочитать.",
@@ -1325,7 +1336,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.agent.llm_first_token_timeout_ms.label":
     "Таймаут первого токена LLM, мс",
   "settings.schema.agent.llm_first_token_timeout_ms.desc":
-    "Сколько ждать начала потокового ответа LLM. По умолчанию 90000 мс, в режиме Persistent в Codex 300000 мс. Явный 0 отключает проверку. На блокирующие вызовы (stream: false) она не распространяется.",
+    "Сколько ждать начала потокового ответа LLM. По умолчанию 90000 мс, а для Codex с уровнем рассуждения high, xhigh, max или Persistent - 300000 мс. Значение 0 отключает проверку. На блокирующие вызовы (stream: false) она не распространяется.",
   "settings.schema.agent.llm_stream_idle_timeout_ms.label":
     "Таймаут простоя потока LLM, мс",
   "settings.schema.agent.llm_stream_idle_timeout_ms.desc":

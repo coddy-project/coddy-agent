@@ -26,7 +26,7 @@ func withRuntimeContext(messages []llm.Message, runtime turnRuntimeContext) []ll
 // send. The estimator never starts an attempt or repeats provider credentials.
 func (a *Agent) prepareResponsesContext(ctx context.Context, transport llmTransport, messages []llm.Message, tools []llm.ToolDefinition, runtime turnRuntimeContext, images bool, diagnostics *llm.CodexCacheDiagnostics, callID uint64) ([]llm.Message, llm.ResponsesProjection, bool) {
 	projected, evicted := a.codexProjection(ctx, diagnostics, transport, messages, callID)
-	out := withRuntimeContext(withToolImages(withToolRules(projected), a.acceptedModelReadsImages(transport.model), a.loadToolImage), runtime)
+	out := withRuntimeContext(a.requestToolImages(withToolRules(projected), transport.model), runtime)
 	out, _ = session.RepairMissingToolResults(out)
 	if images {
 		ctx = llm.WithImageGeneration(ctx)
