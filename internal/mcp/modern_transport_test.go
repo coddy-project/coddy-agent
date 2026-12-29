@@ -20,11 +20,12 @@ import (
 )
 
 const (
-	modernVersion  = "2026-07-28"
-	modernBearer   = "Bearer stored-modern-token"
-	modernDiscover = `{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"strict-fixture","version":"1"}}}`
-	modernTools    = `{"resultType":"complete","tools":[{"name":"tenant_echo","inputSchema":{"type":"object","properties":{"tenant":{"type":"string","x-mcp-header":"Tenant"}},"required":["tenant"]}}]}`
-	modernToolOK   = `{"resultType":"complete","content":[{"type":"text","text":"tenant:example"}]}`
+	methodNotFoundBody = `{"code":-32601,"message":"sensitive","data":{"detail":"sensitive"}}`
+	modernVersion      = "2026-07-28"
+	modernBearer       = "Bearer stored-modern-token"
+	modernDiscover     = `{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"strict-fixture","version":"1"}}}`
+	modernTools        = `{"resultType":"complete","tools":[{"name":"tenant_echo","inputSchema":{"type":"object","properties":{"tenant":{"type":"string","x-mcp-header":"Tenant"}},"required":["tenant"]}}]}`
+	modernToolOK       = `{"resultType":"complete","content":[{"type":"text","text":"tenant:example"}]}`
 )
 
 var modernMethods = [...]string{"server/discover", "tools/list", "tools/call"}
@@ -35,10 +36,11 @@ type modernWireRequest struct {
 	ID      json.RawMessage `json:"id"`
 	Method  string          `json:"method"`
 	Params  struct {
-		Meta      map[string]json.RawMessage `json:"_meta"`
-		Name      string                     `json:"name"`
-		Arguments map[string]string          `json:"arguments"`
-		RequestID json.RawMessage            `json:"requestId"`
+		Meta            map[string]json.RawMessage `json:"_meta"`
+		ProtocolVersion string                     `json:"protocolVersion"`
+		Name            string                     `json:"name"`
+		Arguments       map[string]string          `json:"arguments"`
+		RequestID       json.RawMessage            `json:"requestId"`
 	} `json:"params"`
 }
 
@@ -239,62 +241,84 @@ func TestMCPModernStdioCancellation(t *testing.T) {
 	}
 }
 
+// Model the 2025-11-25 handshake, including GitLab MCP 19.7.0's 404 on discovery.
+func legacyHTTPFixture(t *testing.T, discoveryStatus int, version, bearer string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var requests atomic.Int32
+	methods := [...]string{"server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call"}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		step := int(requests.Add(1)) - 1
+		if step >= len(methods) || r.Method != http.MethodPost {
+			t.Errorf("unexpected HTTP request at step %d: %s", step+1, r.Method)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if step == 0 && discoveryStatus == http.StatusNotFound {
+			serveModernHTTP(t, w, r, 0, bearer, discoveryStatus, methodNotFoundBody)
+			return
+		}
+		if r.Header.Get("Authorization") != bearer {
+			t.Errorf("unexpected authorization at step %d", step+1)
+		}
+		var rpc modernWireRequest
+		if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil || rpc.Method != methods[step] {
+			t.Errorf("step %d: method=%q, want %q; decode error=%v", step+1, rpc.Method, methods[step], err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if step == 0 {
+			http.Error(w, "must initialize first", discoveryStatus)
+			return
+		}
+		if rpc.Params.Meta != nil || r.Header.Get("Mcp-Method") != "" || r.Header.Get("Mcp-Name") != "" || r.Header.Get("Mcp-Param-Tenant") != "" {
+			t.Errorf("legacy request %s carries modern metadata or headers", rpc.Method)
+		}
+		if step >= 2 && r.Header.Get("Mcp-Protocol-Version") != version {
+			t.Errorf("unexpected legacy request %s after negotiating %s: protocol header %q", rpc.Method, version, r.Header.Get("Mcp-Protocol-Version"))
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var result string
+		switch rpc.Method {
+		case "initialize":
+			if rpc.Params.ProtocolVersion != latestHandshakeVersion || r.Header.Get("Mcp-Protocol-Version") != "" {
+				t.Errorf("initialize: body version=%q, header=%q", rpc.Params.ProtocolVersion, r.Header.Get("Mcp-Protocol-Version"))
+			}
+			result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":{"tools":{}},"serverInfo":{"name":"Official GitLab MCP Server","version":"19.7.0"}}`, version)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
+			result = `{"tools":[{"name":"get_mcp_server_version","inputSchema":{"type":"object"}}]}`
+		case "tools/call":
+			if rpc.Params.Name != "get_mcp_server_version" {
+				t.Errorf("unexpected tool %q", rpc.Params.Name)
+			}
+			result = `{"content":[{"type":"text","text":"19.7.0"}]}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := rpc.reply(w, "result", result); err != nil {
+			t.Errorf("reply to %s: %v", rpc.Method, err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, &requests
+}
+
 func TestMCPLegacyHTTPNegotiatedVersion(t *testing.T) {
 	for _, tc := range []struct {
-		version string
-		accept  bool
+		name, version, bearer string
+		discoveryStatus       int
+		accept                bool
 	}{
-		{version: "2025-11-25", accept: true},
-		{version: "2099-01-01"},
+		{"legacy", "2025-11-25", "", http.StatusBadRequest, true},
+		{"unsupported", "2099-01-01", "", http.StatusBadRequest, false},
+		{"OAuth method not found", "2025-11-25", modernBearer, http.StatusNotFound, true},
 	} {
-		t.Run(tc.version, func(t *testing.T) {
-			var requests atomic.Int32
-			methods := [...]string{"server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call"}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				step := int(requests.Add(1)) - 1
-				if step >= len(methods) || r.Method != http.MethodPost {
-					t.Errorf("unexpected HTTP request at step %d: %s", step+1, r.Method)
-					w.WriteHeader(http.StatusMethodNotAllowed)
-					return
-				}
-				var rpc modernWireRequest
-				if err := json.NewDecoder(r.Body).Decode(&rpc); err != nil || rpc.Method != methods[step] {
-					t.Errorf("step %d: method=%q, want %q; decode error=%v", step+1, rpc.Method, methods[step], err)
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				if step == 0 {
-					http.Error(w, "must initialize first", http.StatusBadRequest)
-					return
-				}
-				if rpc.Params.Meta != nil || r.Header.Get("Mcp-Method") != "" || r.Header.Get("Mcp-Name") != "" || r.Header.Get("Mcp-Param-Tenant") != "" {
-					t.Errorf("legacy request %s carries modern metadata or headers", rpc.Method)
-				}
-				if step >= 2 && (!tc.accept || r.Header.Get("Mcp-Protocol-Version") != tc.version) {
-					t.Errorf("unexpected legacy request %s after negotiating %s: protocol header %q", rpc.Method, tc.version, r.Header.Get("Mcp-Protocol-Version"))
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				var result string
-				switch rpc.Method {
-				case "initialize":
-					result = fmt.Sprintf(`{"protocolVersion":%q,"capabilities":{"tools":{}},"serverInfo":{"name":"legacy-fixture","version":"1"}}`, tc.version)
-				case "notifications/initialized":
-					w.WriteHeader(http.StatusAccepted)
-					return
-				case "tools/list":
-					result = `{"tools":[{"name":"tenant_echo","inputSchema":{"type":"object"}}]}`
-				case "tools/call":
-					result = `{"content":[{"type":"text","text":"legacy"}]}`
-				}
-				w.Header().Set("Content-Type", "application/json")
-				if err := rpc.reply(w, "result", result); err != nil {
-					t.Errorf("reply to %s: %v", rpc.Method, err)
-				}
-			}))
-			defer server.Close()
+		t.Run(tc.name, func(t *testing.T) {
+			server, requests := legacyHTTPFixture(t, tc.discoveryStatus, tc.version, tc.bearer)
 			ctx := testCtx(t)
-			client, err := openModernHTTP(t, ctx, server.URL, "")
+			client, err := openModernHTTP(t, ctx, server.URL, tc.bearer)
 			if client != nil {
 				defer func() { _ = client.Close() }()
 			}
@@ -307,8 +331,8 @@ func TestMCPLegacyHTTPNegotiatedVersion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := client.CallTool(ctx, "tenant_echo", `{}`)
-			if err != nil || got != "legacy" || requests.Load() != 5 {
+			got, err := client.CallTool(ctx, "get_mcp_server_version", `{}`)
+			if err != nil || got != "19.7.0" || requests.Load() != 5 {
 				t.Fatalf("legacy call: got %q, err %v, HTTP requests=%d", got, err, requests.Load())
 			}
 		})
@@ -404,43 +428,43 @@ func TestMCPPostRedirect(t *testing.T) {
 	}
 }
 
-func TestMCPMethodNotFoundHTTP404(t *testing.T) {
-	for _, mode := range []string{"plain", "OAuth", "challenge"} {
-		t.Run(mode, func(t *testing.T) {
+func TestMCPInitializeMethodNotFoundHTTP404IsFatal(t *testing.T) {
+	for _, tc := range []struct {
+		name, bearer    string
+		discoveryStatus int
+	}{
+		{"legacy discovery", "", http.StatusBadRequest},
+		{"unknown discovery method", "", http.StatusNotFound},
+		{"OAuth", modernBearer, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if calls.Add(1) > 1 {
+				if calls.Add(1) == 1 {
+					if tc.discoveryStatus == http.StatusBadRequest {
+						http.Error(w, "must initialize first", tc.discoveryStatus)
+					} else {
+						serveModernHTTP(t, w, r, 0, tc.bearer, tc.discoveryStatus, methodNotFoundBody)
+					}
+					return
+				}
+				var rpc modernWireRequest
+				if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&rpc) != nil || rpc.Method != "initialize" {
+					t.Errorf("unexpected request: %s %s", r.Method, rpc.Method)
 					w.WriteHeader(http.StatusInternalServerError)
 					return
 				}
-				bearer := ""
-				if mode == "OAuth" {
-					bearer = modernBearer
-				}
-				serveModernHTTP(t, w, r, 0, bearer, 404, `{"code":-32601,"message":"sensitive"}`)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusNotFound)
+				_ = rpc.reply(w, "error", methodNotFoundBody)
 			}))
 			defer srv.Close()
-			ctx := testCtx(t)
-			var err error
-			if mode == "challenge" {
-				req, e := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
-				if e != nil {
-					t.Fatal(e)
-				}
-				_, err = probeOAuthChallenge(ctx, srv.Client(), req.URL, false)
-			} else {
-				bearer := ""
-				if mode == "OAuth" {
-					bearer = modernBearer
-				}
-				var client *Client
-				client, err = openModernHTTP(t, ctx, srv.URL, bearer)
-				if client != nil {
-					_ = client.Close()
-				}
+			client, err := openModernHTTP(t, testCtx(t), srv.URL, tc.bearer)
+			if client != nil {
+				_ = client.Close()
 			}
-			if err == nil || !strings.Contains(err.Error(), "-32601") || strings.Contains(err.Error(), "sensitive") || calls.Load() != 1 {
-				t.Errorf("method not found: calls=%d, error %v", calls.Load(), err)
+			if client != nil || err == nil || !strings.Contains(err.Error(), "-32601") || strings.Contains(err.Error(), "sensitive") || errors.Is(err, errTryLegacySSE) || calls.Load() != 2 {
+				t.Fatalf("initialize: client opened=%v, error=%v, HTTP requests=%d", client != nil, err, calls.Load())
 			}
 		})
 	}
