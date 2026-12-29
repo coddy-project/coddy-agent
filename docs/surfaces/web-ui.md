@@ -1018,6 +1018,14 @@ On the same 3306-message session at CPU x6 in a phone viewport, the newest messa
 
 ## Prompt history
 
+Press **↑** in the empty composer to copy your last message in this chat. Press **↑** again for older messages or **↓** for newer ones. One more **↓** after the newest message clears the field. If Coddy needs to load older messages, press **↑** again once they appear.
+
+Coddy copies only the text without sending it. Files from the original message stay in the chat. Any files already attached to your draft stay attached. Once you edit the text, the arrow keys move the cursor as usual.
+
+![The last message copied into the chat composer](../assets/web-ui/prompt-recall-dark-1280.png)
+
+*After **↑**, the original message stays in the chat. You can edit the copy before sending it.*
+
 While a chat loads, placeholders mark the conversation and the composer. The strip stays hidden until the prompt index is ready. If there are no prompts, the strip does not appear. If the list empties while open, it reads "No prompts yet."
 
 The strip on the right below the chat title shows up to five prompts in chat order. The thicker line marks the current prompt. Swipe over the strip to scroll the chat. Select the strip to open **Prompt history**. The dialog lists your prompts in chat order, oldest first, and skips service turns. Each entry keeps its turn number, so the list can have gaps.

@@ -23,6 +23,10 @@ func TestWebUIChatDraftsFeature(t *testing.T) {
 					return runVitestScenario("src/ui/App.chatDrafts.test.tsx", name)
 				})
 			}
+			const recallStep = "arrows recall sent messages in order without sending"
+			sc.Step("^"+regexp.QuoteMeta(recallStep)+"$", func() error {
+				return runVitestScenario("src/ui/chat/ChatScreen.recall.test.tsx", recallStep)
+			})
 		},
 		Options: &godog.Options{
 			Format:   "pretty",

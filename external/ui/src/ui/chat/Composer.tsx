@@ -144,6 +144,7 @@ import {
   type CanvasToken,
 } from "../canvas/canvasTokens";
 import { isUnclaimedEscape } from "../nav/railEscape";
+import type { usePromptRecall } from "./usePromptRecall";
 
 function fmtBytes(
   n: number,
@@ -579,6 +580,8 @@ export function Composer(chatProps: {
   promptSuggestion?: string | null;
   /** Fires when Tab or ArrowRight took the suggestion into the draft. */
   onPromptSuggestionAccepted?: () => void;
+  /** Up/Down recall over the active chat's sent user messages. */
+  promptRecall?: ReturnType<typeof usePromptRecall> | undefined;
   onStop?: () => void;
   /**
    * `/docs [page or words]` opens the documentation reader here instead of
@@ -642,6 +645,7 @@ export function Composer(chatProps: {
         editingMessage: undefined,
         editingFiles: undefined,
         rewindUndo: undefined,
+        promptRecall: undefined,
       }
     : chatProps;
   const hostSending = host?.sending === true;
@@ -1029,6 +1033,7 @@ export function Composer(chatProps: {
       return;
     }
     setQueueChoice(null);
+    props.promptRecall?.reset();
     fold();
     const files = [...sendableAttachedFiles];
     if (!host && files.length > 0) setAttachedFiles([]);
@@ -1237,10 +1242,29 @@ export function Composer(chatProps: {
     el.focus();
   }, [props.isEmpty, props.sessionId]);
 
+  function syncDraftCaret(el: HTMLTextAreaElement) {
+    if (
+      el.selectionStart !== el.value.length ||
+      el.selectionEnd !== el.value.length
+    ) {
+      props.promptRecall?.reset();
+    }
+    setCaretPos(el.selectionStart);
+  }
+
+  function syncDraftSelection() {
+    const el = taRef.current;
+    if (!el) return;
+    syncDraftCaret(el);
+    updatePickerMenus(props.value, el.selectionStart);
+    syncComposerScroll();
+  }
+
+  const [recallCaretEpoch, setRecallCaretEpoch] = useState(0);
   const caretToEndEpoch = props.caretToEndEpoch ?? 0;
   useLayoutEffect(() => {
     const el = taRef.current;
-    if (!el || canvasTarget || caretToEndEpoch === 0) return;
+    if (!el || canvasTarget || (!caretToEndEpoch && !recallCaretEpoch)) return;
     const end = el.value.length;
     if (composerAutoFocusAllowed()) el.focus();
     el.setSelectionRange(end, end);
@@ -1248,7 +1272,7 @@ export function Composer(chatProps: {
     setCaretPos(end);
     // Do not replay a chat quote when leaving the board.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caretToEndEpoch]);
+  }, [caretToEndEpoch, recallCaretEpoch]);
 
   // The range panel only counts as open once its file loaded, so a colon typed in
   // prose ("см. 10:30-11:00") never flashes an empty panel.
@@ -3781,6 +3805,7 @@ export function Composer(chatProps: {
                 if (!draftHasPayload) {
                   return;
                 }
+                props.promptRecall?.reset();
                 fold();
                 if (sendableAttachedFiles.length > 0) {
                   const files = [...sendableAttachedFiles];
@@ -4271,6 +4296,7 @@ export function Composer(chatProps: {
                   onChange={(ev) => {
                     const v = ev.target.value;
                     const caret = ev.target.selectionStart ?? v.length;
+                    props.promptRecall?.reset();
                     setCaretPos(caret);
                     preEnhanceRef.current = null;
                     setEnhanceErr(null);
@@ -4385,7 +4411,7 @@ export function Composer(chatProps: {
                     if (!el) {
                       return;
                     }
-                    setCaretPos(el.selectionStart ?? el.value.length);
+                    syncDraftCaret(el);
                     if (
                       ev.key === "ArrowLeft" ||
                       ev.key === "ArrowRight" ||
@@ -4395,22 +4421,8 @@ export function Composer(chatProps: {
                       updatePickerMenus(props.value, el.selectionStart);
                     }
                   }}
-                  onSelect={() => {
-                    const el = taRef.current;
-                    if (el) {
-                      setCaretPos(el.selectionStart ?? el.value.length);
-                      updatePickerMenus(props.value, el.selectionStart);
-                      syncComposerScroll();
-                    }
-                  }}
-                  onClick={() => {
-                    const el = taRef.current;
-                    if (el) {
-                      setCaretPos(el.selectionStart ?? el.value.length);
-                      updatePickerMenus(props.value, el.selectionStart);
-                      syncComposerScroll();
-                    }
-                  }}
+                  onSelect={syncDraftSelection}
+                  onClick={syncDraftSelection}
                   onPaste={(ev) => {
                     if (props.textOnly && !props.childAttachments) {
                       if (clipboardImageFiles(ev.clipboardData).length > 0)
@@ -4612,6 +4624,41 @@ export function Composer(chatProps: {
                       });
                       return;
                     }
+                    if (
+                      (ev.key === "ArrowUp" || ev.key === "ArrowDown") &&
+                      !ev.defaultPrevented &&
+                      !ev.shiftKey &&
+                      !ev.ctrlKey &&
+                      !ev.altKey &&
+                      !ev.metaKey &&
+                      !pickerOpen &&
+                      !props.editingMessage &&
+                      !props.textOnly &&
+                      props.promptRecall
+                    ) {
+                      const el = ev.currentTarget;
+                      if (
+                        el.selectionStart !== el.value.length ||
+                        el.selectionEnd !== el.value.length
+                      ) {
+                        props.promptRecall.reset();
+                      } else {
+                        const next = props.promptRecall.step(
+                          ev.key === "ArrowUp" ? -1 : 1,
+                        );
+                        if (next !== null) {
+                          ev.preventDefault();
+                          if (next !== props.value) {
+                            preEnhanceRef.current = null;
+                            setEnhanceErr(null);
+                            props.onChange(next);
+                            composerBridge.draftChanged();
+                            setRecallCaretEpoch((n) => n + 1);
+                          }
+                          return;
+                        }
+                      }
+                    }
                     if (ev.key === "Tab" && atOpen && atItems.length > 0) {
                       ev.preventDefault();
                       const row = atItems[atActiveIdx];
@@ -4751,6 +4798,7 @@ export function Composer(chatProps: {
                       if (!draftHasPayload) {
                         return;
                       }
+                      props.promptRecall?.reset();
                       fold();
                       if (sendableAttachedFiles.length > 0) {
                         const files = [...sendableAttachedFiles];

@@ -14,6 +14,12 @@ The board registers a target through `CanvasComposerProvider`; the chat's one `C
 
 Each pick is an inline marker, removed as a unit with Backspace, Delete or its ×. Hovering anywhere on the marker or focusing its × with the keyboard highlights the corresponding element when available. On send the draft's text and expanded pick context are interleaved in order; markers are not external links. The context includes the page, size, selector, HTML snippet when present, and note.
 
+### Recall a sent message
+
+In the parent chat's empty composer, **ArrowUp** copies the newest user message as editable text. At the end of an unchanged copy, **ArrowUp** goes back and **ArrowDown** goes forward, stopping at the oldest message and returning to empty past the newest. Repeated messages occupy separate positions. At a page boundary, **ArrowUp** requests older rows; press it again after they load. Loading never writes into the draft.
+
+Use the full displayed text, not the prompt index preview. Leave attachments and the transcript alone. Editing the draft, switching chats or replacing the transcript ends navigation. Selections, modified keys, input methods, open pickers, edits of sent messages and the canvas composer keep their usual behavior.
+
 ### Follow-up suggestion
 
 The finished turn's suggestion appears as the empty composer's placeholder. Tab, Right, a double-click or a double-tap copies it into the draft without sending it. A gesture never replaces a draft or accepts a suggestion while a turn is generating.

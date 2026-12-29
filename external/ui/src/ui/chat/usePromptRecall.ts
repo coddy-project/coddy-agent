@@ -1,0 +1,82 @@
+import { useLayoutEffect, useRef } from "react";
+import { stripCoddyAttachmentsForUserDisplay } from "../skills/stripCoddyAttachments";
+import type { TranscriptItem } from "./types";
+
+const STOP_HOOK_PREFIX = "[Stop hook] ";
+
+function recallableText(item: TranscriptItem): string | null {
+  if (item.type !== "user_message") return null;
+  if (item.content.startsWith(STOP_HOOK_PREFIX)) return null;
+  const text = stripCoddyAttachmentsForUserDisplay(item.content);
+  return text.trim() ? text : null;
+}
+
+/** A row id survives page prepends and distinguishes consecutive identical prompts. */
+export function usePromptRecall({
+  sessionId,
+  transcriptGeneration,
+  sessionFadingOut,
+  editingUserMsgIdx,
+  draft,
+  items,
+  userMsgIndexBase = 0,
+  olderTranscriptLoad,
+  onLoadOlderTranscript,
+}: {
+  sessionId: string;
+  transcriptGeneration?: number;
+  sessionFadingOut?: boolean;
+  editingUserMsgIdx?: number | null;
+  draft: string;
+  items: readonly TranscriptItem[];
+  userMsgIndexBase?: number;
+  olderTranscriptLoad?: "idle" | "loading" | "error";
+  onLoadOlderTranscript?: () => void;
+}) {
+  const cursor = useRef<{ id: string; text: string } | null>(null);
+  const disabled = !sessionId || sessionFadingOut || editingUserMsgIdx != null;
+  function reset() {
+    cursor.current = null;
+  }
+  useLayoutEffect(reset, [sessionId, transcriptGeneration, disabled]);
+  useLayoutEffect(() => {
+    if (cursor.current?.text !== draft) cursor.current = null;
+  }, [draft]);
+
+  // null leaves the key to the editor. At the oldest row keep the caret in place.
+  function step(direction: -1 | 1): string | null {
+    const current = cursor.current;
+    if (disabled || (!current && (draft !== "" || direction === 1)))
+      return null;
+    const start = current
+      ? items.findIndex((item) => item.id === current.id)
+      : items.length;
+    if (
+      current &&
+      (start < 0 || recallableText(items[start]!) !== current.text)
+    ) {
+      reset();
+      return null;
+    }
+    for (
+      let i = start + direction;
+      i >= 0 && i < items.length;
+      i += direction
+    ) {
+      const item = items[i]!;
+      const text = recallableText(item);
+      if (text === null) continue;
+      cursor.current = { id: item.id, text };
+      return text;
+    }
+    if (direction === 1) {
+      reset();
+      return "";
+    }
+    // A later keypress reads the new page. Never replace a draft from a load callback.
+    if (userMsgIndexBase > 0 && olderTranscriptLoad !== "loading")
+      onLoadOlderTranscript?.();
+    return current ? draft : null;
+  }
+  return { step, reset };
+}

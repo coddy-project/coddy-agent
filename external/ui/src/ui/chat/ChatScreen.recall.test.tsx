@@ -1,0 +1,394 @@
+import React, { useMemo, useState } from "react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  CanvasComposerProvider,
+  useCanvasComposerHost,
+  type CanvasComposerHost,
+} from "./CanvasComposer";
+import { ChatScreen } from "./ChatScreen";
+import type { TranscriptItem } from "./types";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function user(
+  id: string,
+  content: string,
+  files?: { name: string; mimeType: string }[],
+): TranscriptItem {
+  return {
+    type: "user_message",
+    id,
+    content,
+    ...(files ? { files } : {}),
+  };
+}
+
+type ChatProps = Partial<React.ComponentProps<typeof ChatScreen>>;
+
+function ControlledChat(props: ChatProps) {
+  const [draft, setDraft] = useState("");
+  return (
+    <ChatScreen
+      title="Release"
+      sessionId="sess_release"
+      heroAccentVerb="know"
+      heroComposerFocusEpoch={0}
+      onTitleSave={() => {}}
+      items={[user("1", "first"), user("2", "repeat"), user("3", "repeat")]}
+      draft={draft}
+      tokenUsage={null}
+      mode="agent"
+      modes={["agent"]}
+      onModeChange={() => {}}
+      onDraftChange={setDraft}
+      {...props}
+      onSend={(text) => {
+        props.onSend?.(text);
+        setDraft("");
+      }}
+      onQueue={(...args) => {
+        props.onQueue?.(...args);
+        setDraft("");
+      }}
+    />
+  );
+}
+
+function mount(props: ChatProps = {}) {
+  const view = render(<ControlledChat {...props} />);
+  const field = view.container.querySelector<HTMLTextAreaElement>("#composer")!;
+  return {
+    field,
+    press: (key: string, init: KeyboardEventInit = {}) =>
+      fireEvent.keyDown(field, { key, ...init }),
+    change: (value: string) => fireEvent.change(field, { target: { value } }),
+    update: (changes: ChatProps) =>
+      view.rerender(<ControlledChat {...props} {...changes} />),
+  };
+}
+
+function CanvasHostMount({
+  sessionId,
+  value,
+  onChange,
+}: {
+  sessionId: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const [target, setTarget] = useState<HTMLDivElement | null>(null);
+  const host = useMemo<CanvasComposerHost | null>(
+    () =>
+      target
+        ? {
+            sessionId,
+            target,
+            value,
+            onChange,
+            files: [],
+            setFiles: () => {},
+            tokens: [],
+            onHover: () => {},
+            onClose: () => {},
+            onSend: () => {},
+            sending: false,
+            hasSketch: false,
+          }
+        : null,
+    [sessionId, target, value, onChange],
+  );
+  useCanvasComposerHost(host);
+  return <div ref={setTarget} data-testid="canvas-host" />;
+}
+
+test("arrows recall sent messages in order without sending", () => {
+  const onSend = vi.fn();
+  const onEdit = vi.fn();
+  const onUndoEdit = vi.fn();
+  const onAttachedFilesChange = vi.fn();
+  const attached = [new File(["data"], "notes.txt", { type: "text/plain" })];
+  const { field, press } = mount({
+    onSend,
+    onEdit,
+    onUndoEdit,
+    attachedFiles: attached,
+    onAttachedFilesChange,
+  });
+  for (const [key, expected] of [
+    ["ArrowUp", "repeat"],
+    ["ArrowUp", "repeat"],
+    ["ArrowUp", "first"],
+    ["ArrowUp", "first"],
+    ["ArrowDown", "repeat"],
+    ["ArrowDown", "repeat"],
+    ["ArrowDown", ""],
+    ["ArrowDown", ""],
+  ] as const) {
+    press(key);
+    expect(field.value).toBe(expected);
+    expect(field.selectionStart).toBe(expected.length);
+    expect(field.selectionEnd).toBe(expected.length);
+  }
+  expect(onSend).not.toHaveBeenCalled();
+  expect(onEdit).not.toHaveBeenCalled();
+  expect(onUndoEdit).not.toHaveBeenCalled();
+  expect(onAttachedFilesChange).not.toHaveBeenCalled();
+});
+
+test("recall uses the full visible user text only", () => {
+  const longUnicode = "日本語テスト 🚀 ".repeat(24) + "\nSecond line";
+  const attachedMsgRaw =
+    'Check @src/app.go\n\n<coddy_attachment path="src/app.go"><![CDATA[package main]]></coddy_attachment>' +
+    '<coddy_attachment path="rules/style.md" kind="rule"><![CDATA[rule body]]></coddy_attachment>' +
+    "\n\n<coddy_session_assets>\n- /tmp/sess/assets/spec.pdf (spec.pdf)\n</coddy_session_assets>";
+
+  const items: TranscriptItem[] = [
+    user("u1", longUnicode),
+    { type: "assistant_message", id: "a1", content: "assistant reply" },
+    {
+      type: "system_notice",
+      id: "n1",
+      level: "notice",
+      message: "interrupted turn",
+    },
+    { type: "compaction", id: "c1", summary: "compacted context" },
+    {
+      type: "background_wake",
+      id: "w1",
+      tasks: [{ id: "t1", label: "build", status: "completed" }],
+    },
+    {
+      type: "goal_turn",
+      id: "g1",
+      turn: {
+        kind: "continue",
+        index: 1,
+        limit: 3,
+        objective: "ship release",
+        reason: "keep going",
+        remaining: [],
+      },
+    },
+    user("u2", "[Stop hook] keep working"),
+    user("u3", "", [{ name: "only.png", mimeType: "image/png" }]),
+    user(
+      "u4",
+      "<coddy_session_assets>\n- /tmp/sess/assets/pic.png (pic.png)\n</coddy_session_assets>",
+      [{ name: "pic.png", mimeType: "image/png" }],
+    ),
+    user("u5", "   \n  "),
+    user("u6", attachedMsgRaw, [
+      { name: "spec.pdf", mimeType: "application/pdf" },
+    ]),
+  ];
+  const { field, press } = mount({ items });
+  press("ArrowUp");
+  expect(field.value).toBe("Check @src/app.go\n\n");
+  press("ArrowUp");
+  expect(field.value).toBe(longUnicode);
+  press("ArrowDown");
+  expect(field.value).toBe("Check @src/app.go\n\n");
+});
+
+test("draft editing and composer controls keep their keys", () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ commands: [] })),
+  );
+  const onSend = vi.fn();
+  const onQueue = vi.fn();
+  const latest = "line one\nline two";
+  const { field, press, change, update } = mount({
+    items: [user("1", "older"), user("2", latest)],
+    onSend,
+    onQueue,
+  });
+  for (const init of [
+    { shiftKey: true },
+    { ctrlKey: true },
+    { altKey: true },
+    { metaKey: true },
+    { isComposing: true },
+  ]) {
+    expect(press("ArrowUp", init)).toBe(true);
+    expect(field.value).toBe("");
+  }
+  const cancelled = new KeyboardEvent("keydown", {
+    key: "ArrowUp",
+    bubbles: true,
+    cancelable: true,
+  });
+  cancelled.preventDefault();
+  fireEvent(field, cancelled);
+  expect(field.value).toBe("");
+  fireEvent.compositionStart(field);
+  fireEvent.compositionEnd(field);
+  fireEvent.keyDown(field, { key: "ArrowUp", keyCode: 229 });
+  expect(field.value).toBe("");
+
+  for (const start of [4, 0]) {
+    change("");
+    press("ArrowUp");
+    expect(field.value).toBe(latest);
+    field.setSelectionRange(start, 4);
+    fireEvent.select(field);
+    expect(press("ArrowUp")).toBe(true);
+    field.setSelectionRange(latest.length, latest.length);
+    expect(press("ArrowDown")).toBe(true);
+    expect(field.value).toBe(latest);
+  }
+  change("");
+  press("ArrowUp");
+  change(latest + "!");
+  change(latest);
+  expect(press("ArrowUp")).toBe(true);
+  expect(field.value).toBe(latest);
+  for (const value of ["draft a\ndraft b", "/", "/zzzz_no_match"]) {
+    change(value);
+    press("ArrowUp");
+    expect(field.value).toBe(value);
+  }
+  change("");
+  press("ArrowUp");
+  update({ draft: "" });
+  update({ draft: latest });
+  expect(press("ArrowUp")).toBe(true);
+  update({});
+  for (const generating of [false, true]) {
+    change("");
+    update({ generating, queueMode: "steer", onStop: () => {} });
+    press("ArrowUp");
+    press("ArrowUp");
+    expect(field.value).toBe("older");
+    press("Enter");
+    expect(field.value).toBe("");
+    press("ArrowUp");
+    expect(field.value).toBe(latest);
+  }
+  expect(onSend).toHaveBeenCalledWith("older");
+  expect(onQueue).toHaveBeenCalledWith("older", "steer", []);
+  change("");
+  update({
+    editingUserMsgIdx: 0,
+    editingSnippet: "older",
+    onCancelEdit: () => {},
+  });
+  press("ArrowUp");
+  expect(field.value).toBe("");
+});
+
+test("recall stays in the active chat", () => {
+  const sessionAItems = [user("1", "alpha"), user("2", "shared")];
+  const second = {
+    sessionId: "sess_b",
+    items: [user("1", "beta"), user("2", "shared")],
+  };
+  const { field, press, change, update } = mount({ items: sessionAItems });
+  press("ArrowUp");
+  expect(field.value).toBe("shared");
+  update(second);
+  expect(press("ArrowUp")).toBe(true);
+  expect(field.value).toBe("shared");
+  change("");
+  press("ArrowUp");
+  press("ArrowUp");
+  expect(field.value).toBe("beta");
+  update({ ...second, transcriptGeneration: 1 });
+  expect(press("ArrowDown")).toBe(true);
+  expect(field.value).toBe("beta");
+  change("");
+  update({ sessionFadingOut: true });
+  press("ArrowUp");
+  expect(field.value).toBe("");
+  cleanup();
+  for (const options of [
+    { items: [] },
+    {
+      subagentTranscript: {
+        parentSessionId: "sess_parent",
+        name: "worker",
+        taskId: "task_1",
+        directMessage: true,
+      },
+      onSubagentMessage: async () => {},
+    },
+  ]) {
+    const child = mount(options);
+    child.press("ArrowUp");
+    expect(child.field.value).toBe("");
+    cleanup();
+  }
+
+  // Canvas composer host does not recall parent chat items.
+  function CanvasWrappedChat() {
+    const [canvasDraft, setCanvasDraft] = useState("");
+    return (
+      <CanvasComposerProvider>
+        <CanvasHostMount
+          sessionId="sess_canvas"
+          value={canvasDraft}
+          onChange={setCanvasDraft}
+        />
+        <ControlledChat sessionId="sess_canvas" items={sessionAItems} />
+      </CanvasComposerProvider>
+    );
+  }
+  const canvasView = render(<CanvasWrappedChat />);
+  const canvasField = canvasView.container.querySelector<HTMLTextAreaElement>(
+    '[data-testid="canvas-host"] #composer',
+  )!;
+  fireEvent.keyDown(canvasField, { key: "ArrowUp" });
+  expect(canvasField.value).toBe("");
+});
+
+test("recall can continue into an older page", () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ prompts: [] })),
+  );
+  const onLoadOlderTranscript = vi.fn();
+  const items = [user("u2", "second"), user("u3", "third")];
+  const expanded = {
+    items: [user("u0", "zero"), user("u1", "first"), ...items],
+    userMsgIndexBase: 0,
+  };
+  const { field, press, update, change } = mount({
+    items,
+    userMsgIndexBase: 2,
+    onLoadOlderTranscript,
+  });
+  press("ArrowUp");
+  expect(field.value).toBe("third");
+  press("ArrowUp");
+  expect(field.value).toBe("second");
+  expect(onLoadOlderTranscript).not.toHaveBeenCalled();
+  press("ArrowUp");
+  expect(onLoadOlderTranscript).toHaveBeenCalledTimes(1);
+  update({ olderTranscriptLoad: "loading" });
+  press("ArrowUp");
+  expect(onLoadOlderTranscript).toHaveBeenCalledTimes(1);
+  update({ olderTranscriptLoad: "error" });
+  press("ArrowUp");
+  expect(onLoadOlderTranscript).toHaveBeenCalledTimes(2);
+  update(expanded);
+  expect(field.value).toBe("second");
+  for (const expected of ["first", "zero", "zero"]) {
+    press("ArrowUp");
+    expect(field.value).toBe(expected);
+  }
+  expect(onLoadOlderTranscript).toHaveBeenCalledTimes(2);
+  change("");
+  update({});
+  press("ArrowUp");
+  press("ArrowUp");
+  press("ArrowUp");
+  expect(onLoadOlderTranscript).toHaveBeenCalledTimes(3);
+  change("second edited");
+  update(expanded);
+  press("ArrowUp");
+  expect(field.value).toBe("second edited");
+});
