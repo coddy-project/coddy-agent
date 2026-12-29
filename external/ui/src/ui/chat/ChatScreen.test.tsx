@@ -483,6 +483,89 @@ function scrollButtonShown(): boolean {
   );
 }
 
+function scrollTopButtonShown(): boolean {
+  return (
+    screen.getByTestId("chat-scroll-top").getAttribute("data-visible") ===
+    "true"
+  );
+}
+
+function renderScrollChat(
+  initial: Partial<React.ComponentProps<typeof ChatScreen>> = {},
+  metrics = { scrollHeight: 1200, clientHeight: 400 },
+) {
+  let current: React.ComponentProps<typeof ChatScreen> = {
+    ...scrollBase,
+    items: firstTurn,
+    ...initial,
+  };
+  const view = render(<ChatScreen {...current} />);
+  const viewport = transcriptViewport(view.container, metrics);
+  const update = (next: Partial<React.ComponentProps<typeof ChatScreen>>) => {
+    current = { ...current, ...next };
+    view.rerender(<ChatScreen {...current} />);
+  };
+  return { ...view, viewport, update };
+}
+
+test("the scroll-to-top button appears away from the start and returns the transcript to the first message", async () => {
+  const { viewport, update } = renderScrollChat();
+
+  // Parked at the newest message: only the jump up is offered.
+  viewport.scrollTop = 800;
+  fireEvent.scroll(viewport);
+  await waitFor(() => expect(scrollTopButtonShown()).toBe(true));
+  expect(scrollButtonShown()).toBe(false);
+
+  const up = screen.getByTestId("chat-scroll-top");
+  expect(up.closest(".chat-bottom-inner")).toBeTruthy();
+  expect(up).toHaveAccessibleName("Scroll to the first message");
+  expect(up).toHaveAttribute("title", "Scroll to the first message");
+
+  const frames = fakeFrameClock();
+  try {
+    fireEvent.click(up);
+    frames.advance(220);
+    expect(viewport.scrollTop).toBe(0);
+    expect(scrollTopButtonShown()).toBe(false);
+    expect(scrollButtonShown()).toBe(true);
+
+    // Growth while reading the start does not pull the reader back down.
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 1600,
+      configurable: true,
+    });
+    const withMore: TranscriptItem[] = [
+      ...firstTurn,
+      { type: "assistant_message", id: "a2", content: "more output" },
+    ];
+    update({ items: withMore });
+    expect(viewport.scrollTop).toBe(0);
+    expect(scrollButtonShown()).toBe(true);
+
+    // Returning with the down button re-attaches and follows subsequent growth.
+    fireEvent.click(screen.getByTestId("chat-scroll-bottom"));
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(1200);
+    expect(scrollButtonShown()).toBe(false);
+    expect(scrollTopButtonShown()).toBe(true);
+
+    Object.defineProperty(viewport, "scrollHeight", {
+      value: 2000,
+      configurable: true,
+    });
+    update({
+      items: [
+        ...withMore,
+        { type: "assistant_message", id: "a3", content: "even more" },
+      ],
+    });
+    expect(viewport.scrollTop).toBe(1600);
+  } finally {
+    frames.restore();
+  }
+});
+
 test("scrolling up reveals the scroll-to-bottom button, which returns the transcript to the newest message", async () => {
   const { container } = render(
     <ChatScreen {...scrollBase} items={firstTurn} />,
@@ -1076,6 +1159,599 @@ test("on the stacked shell the composer block rises above an overlaying keyboard
 test("the empty hero has no scroll-to-bottom button", () => {
   render(<ChatScreen {...scrollBase} sessionId="" title="" items={[]} />);
   expect(screen.queryByTestId("chat-scroll-bottom")).toBeNull();
+  expect(screen.queryByTestId("chat-scroll-top")).toBeNull();
+});
+
+test("scroll jump visibility mirrors the 80px edge bands and respects withheld older pages", async () => {
+  const { viewport, update } = renderScrollChat(
+    {},
+    { scrollHeight: 300, clientHeight: 400 },
+  );
+
+  // Short fitting transcript: neither jump is shown; both stay inert.
+  viewport.scrollTop = 0;
+  fireEvent.scroll(viewport);
+  expect(scrollTopButtonShown()).toBe(false);
+  expect(scrollButtonShown()).toBe(false);
+  expect(screen.getByTestId("chat-scroll-top").hasAttribute("inert")).toBe(
+    true,
+  );
+  expect(screen.getByTestId("chat-scroll-bottom").hasAttribute("inert")).toBe(
+    true,
+  );
+
+  Object.defineProperty(viewport, "scrollHeight", {
+    value: 1200,
+    configurable: true,
+  });
+  for (const [top, up, down] of [
+    [79, false, true],
+    [80, true, true],
+    [720, true, true],
+    [721, true, false],
+  ] as const) {
+    viewport.scrollTop = top;
+    fireEvent.scroll(viewport);
+    expect(scrollTopButtonShown()).toBe(up);
+    expect(scrollButtonShown()).toBe(down);
+  }
+
+  // Withheld older pages override top proximity even at scrollTop 0.
+  viewport.scrollTop = 0;
+  fireEvent.scroll(viewport);
+  expect(scrollTopButtonShown()).toBe(false);
+  update({ transcriptHasOlder: true, olderTranscriptLoad: "idle" });
+  await waitFor(() => expect(scrollTopButtonShown()).toBe(true));
+  expect(scrollButtonShown()).toBe(true);
+});
+
+function stubTranscriptMetrics(metrics: {
+  scrollHeight: number;
+  clientHeight: number;
+}) {
+  const prevScrollHeight = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollHeight",
+  );
+  const prevClientHeight = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "clientHeight",
+  );
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get() {
+      return (this as HTMLElement).id === "messages"
+        ? metrics.scrollHeight
+        : (prevScrollHeight?.get?.call(this) ?? 0);
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get() {
+      return (this as HTMLElement).id === "messages"
+        ? metrics.clientHeight
+        : (prevClientHeight?.get?.call(this) ?? 0);
+    },
+  });
+  return () => {
+    if (prevScrollHeight) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollHeight",
+        prevScrollHeight,
+      );
+    } else {
+      delete (HTMLElement.prototype as { scrollHeight?: unknown }).scrollHeight;
+    }
+    if (prevClientHeight) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "clientHeight",
+        prevClientHeight,
+      );
+    } else {
+      delete (HTMLElement.prototype as { clientHeight?: unknown }).clientHeight;
+    }
+  };
+}
+
+test("desktop open from an empty shell with older pages follows to the newest message", () => {
+  const metrics = { scrollHeight: 1652, clientHeight: 900 };
+  const restore = stubTranscriptMetrics(metrics);
+  const onAtTail = vi.fn();
+  try {
+    const { container, rerender } = render(
+      <ChatScreen
+        {...scrollBase}
+        items={[]}
+        sessionLoading={true}
+        transcriptHasOlder={false}
+        onReaderAtTailChange={onAtTail}
+      />,
+    );
+
+    rerender(
+      <ChatScreen
+        {...scrollBase}
+        items={firstTurn}
+        sessionLoading={false}
+        transcriptHasOlder={true}
+        olderTranscriptLoad="idle"
+        onReaderAtTailChange={onAtTail}
+      />,
+    );
+
+    const viewport = container.querySelector("#messages") as HTMLElement;
+    expect(viewport).toBeTruthy();
+    expect(viewport.scrollTop).toBe(752);
+    expect(scrollButtonShown()).toBe(false);
+    expect(scrollTopButtonShown()).toBe(true);
+    expect(onAtTail).toHaveBeenLastCalledWith(true);
+    expect(onAtTail).not.toHaveBeenCalledWith(false);
+
+    metrics.scrollHeight = 1989;
+    rerender(
+      <ChatScreen
+        {...scrollBase}
+        items={[
+          ...firstTurn,
+          { type: "assistant_message", id: "a2", content: "more output" },
+        ]}
+        sessionLoading={false}
+        transcriptHasOlder={true}
+        olderTranscriptLoad="idle"
+        onReaderAtTailChange={onAtTail}
+      />,
+    );
+
+    expect(viewport.scrollTop).toBe(1089);
+    expect(scrollButtonShown()).toBe(false);
+    expect(scrollTopButtonShown()).toBe(true);
+    expect(onAtTail).toHaveBeenLastCalledWith(true);
+  } finally {
+    restore();
+  }
+});
+
+test("hasOlder-only changes update scroll-to-top while parked at the newest message", () => {
+  const metrics = { scrollHeight: 300, clientHeight: 400 };
+  const restore = stubTranscriptMetrics(metrics);
+  try {
+    const { container, rerender } = render(
+      <ChatScreen
+        {...scrollBase}
+        items={firstTurn}
+        transcriptHasOlder={false}
+      />,
+    );
+    const viewport = container.querySelector("#messages") as HTMLElement;
+    expect(viewport.scrollTop).toBe(0);
+    expect(scrollTopButtonShown()).toBe(false);
+    expect(scrollButtonShown()).toBe(false);
+
+    rerender(
+      <ChatScreen
+        {...scrollBase}
+        items={firstTurn}
+        transcriptHasOlder={true}
+        olderTranscriptLoad="idle"
+      />,
+    );
+    expect(scrollTopButtonShown()).toBe(true);
+    expect(scrollButtonShown()).toBe(false);
+
+    rerender(
+      <ChatScreen
+        {...scrollBase}
+        items={firstTurn}
+        transcriptHasOlder={false}
+        olderTranscriptLoad="idle"
+      />,
+    );
+    expect(scrollTopButtonShown()).toBe(false);
+    expect(scrollButtonShown()).toBe(false);
+
+    metrics.scrollHeight = 1200;
+    rerender(
+      <ChatScreen
+        {...scrollBase}
+        items={[
+          ...firstTurn,
+          { type: "assistant_message", id: "a2", content: "more output" },
+        ]}
+        transcriptHasOlder={false}
+        olderTranscriptLoad="idle"
+      />,
+    );
+    expect(viewport.scrollTop).toBe(800);
+    expect(scrollButtonShown()).toBe(false);
+    expect(scrollTopButtonShown()).toBe(true);
+  } finally {
+    restore();
+  }
+});
+
+test("scroll-to-top shares the motion clock, honors reduced motion, and cancels on wheel or scroll keys", async () => {
+  const { viewport } = renderScrollChat(
+    {},
+    { scrollHeight: 4000, clientHeight: 400 },
+  );
+  viewport.scrollTop = 3600;
+  fireEvent.scroll(viewport);
+  await waitFor(() => expect(scrollTopButtonShown()).toBe(true));
+
+  const frames = fakeFrameClock();
+  try {
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    frames.advance(230);
+    // Ease-out cubic halfway through covers 7/8 of 3600 -> 450px remaining.
+    expect(viewport.scrollTop).toBe(450);
+
+    // Wheel cancels mid-flight where it stands and restores visibility.
+    fireEvent.wheel(window);
+    expect(frames.pendingFrames()).toBe(0);
+    expect(viewport.scrollTop).toBe(450);
+    expect(scrollTopButtonShown()).toBe(true);
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(450);
+
+    // Keyboard scroll key cancels mid-flight too.
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    frames.advance(100);
+    const stoppedAt = viewport.scrollTop;
+    expect(stoppedAt).toBeGreaterThan(0);
+    expect(stoppedAt).toBeLessThan(450);
+    fireEvent.keyDown(window, { key: "PageDown" });
+    expect(frames.pendingFrames()).toBe(0);
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(stoppedAt);
+  } finally {
+    frames.restore();
+  }
+
+  // Reduced motion lands at 0 in one step with no animation frame.
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })),
+  );
+  const reducedFrames = fakeFrameClock();
+  try {
+    viewport.scrollTop = 1200;
+    fireEvent.scroll(viewport);
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(reducedFrames.pendingFrames()).toBe(0);
+    expect(viewport.scrollTop).toBe(0);
+    expect(scrollTopButtonShown()).toBe(false);
+  } finally {
+    reducedFrames.restore();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("scroll-to-top loads multiple older pages, reports not-at-tail first, and stops on cancel or generation reset", async () => {
+  const events: string[] = [];
+  const onAtTail = vi.fn((atTail: boolean) => events.push(`tail:${atTail}`));
+  const onLoadOlder = vi.fn(() => events.push("load"));
+  const page3: TranscriptItem[] = [
+    { type: "user_message", id: "m200", content: "page 3" },
+    { type: "assistant_message", id: "m201", content: "latest" },
+  ];
+  const page2: TranscriptItem[] = [
+    { type: "user_message", id: "m100", content: "page 2" },
+    ...page3,
+  ];
+  const page1: TranscriptItem[] = [
+    { type: "assistant_message", id: "m0", content: "First note." },
+    ...page2,
+  ];
+
+  const frames = fakeFrameClock();
+  try {
+    const { viewport, update } = renderScrollChat({
+      items: page3,
+      transcriptGeneration: 1,
+      transcriptHasOlder: true,
+      olderTranscriptLoad: "idle",
+      onLoadOlderTranscript: onLoadOlder,
+      onReaderAtTailChange: onAtTail,
+    });
+    viewport.scrollTop = 800;
+    fireEvent.scroll(viewport);
+    events.length = 0;
+
+    // Clicking up reports not-at-tail before requesting the first older page.
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(events).toEqual(["tail:false", "load"]);
+
+    // While in-flight, another click does not duplicate the request.
+    update({ olderTranscriptLoad: "loading" });
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    // Page 2 arrives with more older pages remaining -> continues to page 1.
+    update({ items: page2, olderTranscriptLoad: "idle" });
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+
+    // Page 1 arrives with no older pages left -> lands at the start.
+    update({ items: page1, transcriptHasOlder: false });
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(0);
+    expect(scrollTopButtonShown()).toBe(false);
+    expect(scrollButtonShown()).toBe(true);
+
+    // Cancellation by down button while an older page load is held in middle.
+    viewport.scrollTop = 400;
+    fireEvent.scroll(viewport);
+    onLoadOlder.mockClear();
+    update({ items: page3, transcriptHasOlder: true });
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    update({ olderTranscriptLoad: "loading" });
+    fireEvent.click(screen.getByTestId("chat-scroll-bottom"));
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(800);
+    update({ items: page2, olderTranscriptLoad: "idle" });
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(800);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    // Cancellation by wheel on the up button while an older page load is held.
+    onLoadOlder.mockClear();
+    update({ items: page3, transcriptHasOlder: true });
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    update({ olderTranscriptLoad: "loading" });
+    fireEvent.wheel(screen.getByTestId("chat-scroll-top"), { deltaY: -46 });
+    update({ items: page2, olderTranscriptLoad: "idle" });
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(800);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    // Cancellation by transcriptGeneration change on the same session.
+    onLoadOlder.mockClear();
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    update({ olderTranscriptLoad: "loading" });
+    update({ transcriptGeneration: 2 });
+    update({
+      items: page1,
+      transcriptHasOlder: false,
+      olderTranscriptLoad: "idle",
+    });
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(800);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    // Subsequent navigation still works after cancellation.
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(0);
+
+    // Switching session cancels a pending page jump and lands on newest.
+    viewport.scrollTop = 400;
+    fireEvent.scroll(viewport);
+    onLoadOlder.mockClear();
+    update({ sessionId: "s1", items: page3, transcriptHasOlder: true });
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    update({
+      sessionId: "s2",
+      items: [
+        { type: "user_message", id: "s2-u1", content: "next chat" },
+        { type: "assistant_message", id: "s2-a1", content: "reply" },
+      ],
+      transcriptGeneration: 1,
+      transcriptHasOlder: false,
+      olderTranscriptLoad: "idle",
+    });
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(800);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+  } finally {
+    frames.restore();
+  }
+});
+
+test("scroll-to-top with the render window enabled keeps readerAtTail false until the head slice commits", () => {
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const allItems: TranscriptItem[] = Array.from({ length: 40 }, (_, i) => ({
+    type: i === 0 || i % 2 === 1 ? "assistant_message" : "user_message",
+    id: `m${i}`,
+    content: i === 0 ? "First note: a garden through the seasons." : `msg ${i}`,
+  }));
+  const onAtTail = vi.fn();
+  const onLoadOlder = vi.fn();
+  const frames = fakeFrameClock();
+  try {
+    const { viewport, update } = renderScrollChat(
+      {
+        items: allItems.slice(20),
+        transcriptHasOlder: true,
+        olderTranscriptLoad: "idle",
+        onLoadOlderTranscript: onLoadOlder,
+        onReaderAtTailChange: onAtTail,
+      },
+      { scrollHeight: 2000, clientHeight: 400 },
+    );
+    viewport.scrollTop = 1600;
+    fireEvent.scroll(viewport);
+    expect(screen.queryByText(/First note/)).toBeNull();
+    expect(screen.getByText("msg 39")).toBeTruthy();
+
+    onAtTail.mockClear();
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onAtTail).toHaveBeenCalledWith(false);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+
+    update({ olderTranscriptLoad: "loading" });
+    update({ items: allItems.slice(10), olderTranscriptLoad: "idle" });
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+
+    // Final page arrives while the old attached tail (32..40) is still mounted.
+    // Position reports must stay paused until attachToHead commits the head slice.
+    update({ olderTranscriptLoad: "loading" });
+    update({
+      items: allItems,
+      transcriptHasOlder: false,
+      olderTranscriptLoad: "idle",
+    });
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+    expect(screen.getByText(/First note/)).toBeTruthy();
+    expect(screen.queryByText("msg 39")).toBeNull();
+    expect(viewport.scrollTop).toBe(0);
+    expect(scrollTopButtonShown()).toBe(false);
+    expect(scrollButtonShown()).toBe(true);
+
+    // Jumping down re-attaches to the newest rows and reports tail again.
+    fireEvent.click(screen.getByTestId("chat-scroll-bottom"));
+    expect(screen.getByText("msg 39")).toBeTruthy();
+    expect(screen.queryByText(/First note/)).toBeNull();
+    expect(viewport.scrollTop).toBe(1600);
+    expect(onAtTail).toHaveBeenLastCalledWith(true);
+  } finally {
+    frames.restore();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("scroll-to-top error keeps position, shows status without looping, and retries on click", () => {
+  const onLoadOlder = vi.fn();
+  const onAtTail = vi.fn();
+  const frames = fakeFrameClock();
+  try {
+    const { viewport, update } = renderScrollChat({
+      transcriptHasOlder: true,
+      olderTranscriptLoad: "error",
+      onLoadOlderTranscript: onLoadOlder,
+      onReaderAtTailChange: onAtTail,
+    });
+    viewport.scrollTop = 800;
+    fireEvent.scroll(viewport);
+
+    // An ordinary non-jump prefetch error does not show the jump error status.
+    expect(screen.queryByTestId("chat-scroll-top-error")).toBeNull();
+
+    // Start a jump from idle, then fail an intermediate page.
+    update({ olderTranscriptLoad: "idle" });
+    onAtTail.mockClear();
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    expect(onAtTail).toHaveBeenLastCalledWith(false);
+
+    update({ olderTranscriptLoad: "loading" });
+    update({ olderTranscriptLoad: "error" });
+
+    // Reader stays where they are, error status appears near up, no auto-retry loop.
+    expect(viewport.scrollTop).toBe(800);
+    expect(onLoadOlder).toHaveBeenCalledTimes(1);
+    expect(onAtTail).not.toHaveBeenCalledWith(true);
+    const status = screen.getByTestId("chat-scroll-top-error");
+    expect(status).toHaveAttribute("role", "status");
+    expect(status).toHaveTextContent("Earlier messages did not load.");
+    expect(within(status).getByRole("button", { name: "Retry" })).toBeTruthy();
+
+    // Clicking up once retries explicitly and lands on the first message.
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    expect(onLoadOlder).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("chat-scroll-top-error")).toBeNull();
+
+    update({ olderTranscriptLoad: "loading" });
+    update({
+      items: [
+        { type: "assistant_message", id: "m0", content: "First note." },
+        ...firstTurn,
+      ],
+      transcriptHasOlder: false,
+      olderTranscriptLoad: "idle",
+    });
+    frames.advance(460);
+    expect(viewport.scrollTop).toBe(0);
+    expect(scrollTopButtonShown()).toBe(false);
+  } finally {
+    frames.restore();
+  }
+});
+
+test("stacked document scroll uses window scroll for the jump to the first message", async () => {
+  const setPhone = stubPhoneTier();
+  setPhone(false);
+  const frames = fakeFrameClock();
+  const prevScrollY = Object.getOwnPropertyDescriptor(window, "scrollY");
+  const prevInnerHeight = Object.getOwnPropertyDescriptor(
+    window,
+    "innerHeight",
+  );
+  const prevDocHeight = Object.getOwnPropertyDescriptor(
+    document.documentElement,
+    "scrollHeight",
+  );
+  let y = 900;
+  Object.defineProperty(window, "scrollY", {
+    get: () => y,
+    configurable: true,
+  });
+  Object.defineProperty(window, "innerHeight", {
+    value: 500,
+    configurable: true,
+  });
+  Object.defineProperty(document.documentElement, "scrollHeight", {
+    value: 1400,
+    configurable: true,
+  });
+  const scrollTo = vi
+    .spyOn(window, "scrollTo")
+    .mockImplementation((arg?: ScrollToOptions | number) => {
+      if (typeof arg === "object" && arg?.top !== undefined) y = arg.top;
+    });
+  try {
+    render(<ChatScreen {...scrollBase} items={firstTurn} />);
+    fireEvent.scroll(window);
+    await waitFor(() => expect(scrollTopButtonShown()).toBe(true));
+    expect(scrollButtonShown()).toBe(false);
+
+    fireEvent.click(screen.getByTestId("chat-scroll-top"));
+    frames.advance(460);
+    expect(y).toBe(0);
+    expect(scrollTo).toHaveBeenLastCalledWith({
+      top: 0,
+      left: 0,
+      behavior: "auto",
+    });
+    expect(scrollTopButtonShown()).toBe(false);
+    expect(scrollButtonShown()).toBe(true);
+  } finally {
+    cleanup();
+    scrollTo.mockRestore();
+    frames.restore();
+    if (prevScrollY) Object.defineProperty(window, "scrollY", prevScrollY);
+    if (prevInnerHeight)
+      Object.defineProperty(window, "innerHeight", prevInnerHeight);
+    if (prevDocHeight)
+      Object.defineProperty(
+        document.documentElement,
+        "scrollHeight",
+        prevDocHeight,
+      );
+    else
+      delete (document.documentElement as { scrollHeight?: unknown })
+        .scrollHeight;
+    vi.unstubAllGlobals();
+  }
 });
 
 function stubPhoneTier() {
@@ -1873,19 +2549,26 @@ test("the expand control stands under the jump to the newest message, which an e
   expect(expand.closest(".composer-card")).toBeNull();
   expect(expand).toHaveAccessibleName("Expand the message field");
   expect(expand).toHaveAttribute("aria-pressed", "false");
-  // Only the jump down: no jump up is offered anywhere.
-  expect(screen.queryByTestId("chat-scroll-top")).toBeNull();
+  const up = screen.getByRole("button", {
+    name: "Scroll to the first message",
+  });
+  expect(up.parentElement).toBe(dock);
+  expect(up).toHaveAttribute("title", "Scroll to the first message");
 
   viewport.scrollTop = 200;
   fireEvent.scroll(viewport);
   await waitFor(() => expect(scrollButtonShown()).toBe(true));
   expect(screen.getByTestId("chat-scroll-bottom").parentElement).toBe(dock);
 
-  // Expanded, the transcript is under the composer: the jump is hidden.
+  // Expanded, the transcript is under the composer: both jumps are hidden and inert.
   fireEvent.click(expand);
   expect(expand).toHaveAccessibleName("Collapse the message field");
   expect(expand).toHaveAttribute("aria-pressed", "true");
   expect(scrollButtonShown()).toBe(false);
+  expect(scrollTopButtonShown()).toBe(false);
+  expect(up).toHaveAttribute("aria-hidden", "true");
+  expect(up).toHaveAttribute("tabindex", "-1");
+  expect(up.hasAttribute("inert")).toBe(true);
   expect(container.querySelector(".composer-wrap--expanded")).not.toBeNull();
 
   rerender(

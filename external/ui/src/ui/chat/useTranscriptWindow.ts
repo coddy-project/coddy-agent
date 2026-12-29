@@ -113,12 +113,18 @@ export function useTranscriptWindow(p: {
   end: number;
   pinnedIndices: readonly number[];
   attached: boolean;
+  /** The window reaches the first loaded row. */
+  atHead: boolean;
+  isAttached: () => boolean;
+  isAtHead: () => boolean;
   topSentinelRef: RefObject<HTMLDivElement | null>;
   bottomSentinelRef: RefObject<HTMLDivElement | null>;
   /** Renders the rows above the window now (the "earlier" control). */
   showEarlier: () => void;
   /** Puts the window back on the newest rows; `then` runs once it is. */
   attachToTail: (then?: () => void) => void;
+  /** Puts a bounded slice on the first loaded rows; `then` runs once it is. */
+  attachToHead: (then?: () => void) => void;
   /** Mounts and reveals a loaded row; false when it has no rendered article. */
   jumpToRow: (id: string, smooth?: boolean) => boolean;
 } {
@@ -185,7 +191,14 @@ export function useTranscriptWindow(p: {
     { pinBottom: true } | { pinBottom: false; id: string; top: number } | null
   >(null);
   const afterAttachRef = useRef<(() => void) | null>(null);
+  const afterHeadRef = useRef<(() => void) | null>(null);
   const frameRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    anchorRef.current = null;
+    afterAttachRef.current = null;
+    afterHeadRef.current = null;
+  }, [p.resetKey]);
 
   const viewport = useCallback((): { top: number; bottom: number } => {
     const { p: cur } = latest.current;
@@ -380,6 +393,11 @@ export function useTranscriptWindow(p: {
       afterAttachRef.current = null;
       then();
     }
+    if (range.start === 0 && afterHeadRef.current) {
+      const then = afterHeadRef.current;
+      afterHeadRef.current = null;
+      then();
+    }
     schedule();
   }, [
     enabled,
@@ -443,10 +461,34 @@ export function useTranscriptWindow(p: {
       then?.();
       return;
     }
+    anchorRef.current = null;
+    afterHeadRef.current = null;
     afterAttachRef.current = then ?? null;
     setJumpPinnedId(null);
     setWin(tailRenderWindow(cur.items));
   }, []);
+
+  const attachToHead = useCallback(
+    (then?: () => void) => {
+      const cur = latest.current;
+      if (!cur.p.enabled || cur.range.start === 0) {
+        then?.();
+        return;
+      }
+      const focused = focusedRowId();
+      anchorRef.current = null;
+      afterAttachRef.current = null;
+      afterHeadRef.current = then ?? null;
+      setJumpPinnedId(focused);
+      setWin(
+        growRenderWindowDown(cur.items, { start: 0, end: 0 }, INITIAL_ROWS),
+      );
+    },
+    [focusedRowId],
+  );
+
+  const isAttached = useCallback(() => latest.current.attached, []);
+  const isAtHead = useCallback(() => latest.current.range.start === 0, []);
 
   const jumpToRow = useCallback(
     (id: string, smooth = false): boolean => {
@@ -463,6 +505,7 @@ export function useTranscriptWindow(p: {
         const focused = focusedRowId();
         anchorRef.current = null;
         afterAttachRef.current = null;
+        afterHeadRef.current = null;
         flushSync(() => {
           setJumpPinnedId(focused);
           setWin({
@@ -557,10 +600,14 @@ export function useTranscriptWindow(p: {
     end: range.end,
     pinnedIndices,
     attached,
+    atHead: range.start === 0,
+    isAttached,
+    isAtHead,
     topSentinelRef,
     bottomSentinelRef,
     showEarlier,
     attachToTail,
+    attachToHead,
     jumpToRow,
   };
 }

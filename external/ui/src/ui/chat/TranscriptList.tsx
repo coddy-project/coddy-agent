@@ -20,9 +20,13 @@ import {
 export type TranscriptListHandle = {
   /** The window reaches the newest row. */
   attached: boolean;
+  /** The window reaches the first loaded row. */
+  atHead: boolean;
   jumpToRow: (id: string, smooth?: boolean) => boolean;
   /** Puts the window back on the newest rows; `then` runs once it is. */
   attachToTail: (then?: () => void) => void;
+  /** Puts a bounded slice on the first loaded rows; `then` runs once it is. */
+  attachToHead: (then?: () => void) => void;
 };
 
 /**
@@ -46,6 +50,8 @@ export function TranscriptList(props: {
   handleRef: MutableRefObject<TranscriptListHandle | null>;
   /** Called after the window reached or left the newest row. */
   onAttachedChange: (attached: boolean) => void;
+  /** Called after the window reached or left the first loaded row. */
+  onAtHeadChange?: (atHead: boolean) => void;
   messageList: Omit<
     MessageListProps,
     | "items"
@@ -81,9 +87,15 @@ export function TranscriptList(props: {
 
   useLayoutEffect(() => {
     props.handleRef.current = {
-      attached: win.attached,
+      get attached() {
+        return win.isAttached();
+      },
+      get atHead() {
+        return win.isAtHead();
+      },
       jumpToRow: win.jumpToRow,
       attachToTail: win.attachToTail,
+      attachToHead: win.attachToHead,
     };
   });
   const lastAttachedRef = useRef(win.attached);
@@ -94,6 +106,14 @@ export function TranscriptList(props: {
     lastAttachedRef.current = win.attached;
     onAttachedChangeRef.current(win.attached);
   }, [win.attached]);
+  const lastAtHeadRef = useRef(win.atHead);
+  const onAtHeadChangeRef = useRef(props.onAtHeadChange);
+  onAtHeadChangeRef.current = props.onAtHeadChange;
+  useEffect(() => {
+    if (lastAtHeadRef.current === win.atHead) return;
+    lastAtHeadRef.current = win.atHead;
+    onAtHeadChangeRef.current?.(win.atHead);
+  }, [win.atHead]);
 
   return (
     <div className="messages-inner" ref={listRef}>

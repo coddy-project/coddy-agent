@@ -1034,24 +1034,21 @@ The dialog highlights and focuses the visible prompt nearest the center of the c
 
 *Prompt history in an open chat, with the newest prompt at the bottom.*
 
-## Transcript scroll-to-bottom
+## First and latest messages
 
-![The scroll-to-bottom button above the composer, dark theme at 1280 px](../assets/scroll-to-bottom-visible-dark-1280.png)
+![Arrows above the composer in the middle of a chat, dark theme at 1280 px](../assets/scroll-to-bottom-visible-dark-1280.png)
 
-*The scroll-to-bottom button above the composer, dark theme at 1280 px*
+*Arrows above the composer in the middle of a chat, dark theme at 1280 px*
 
-Scrolling up in a long chat leaves the newest messages off screen, and dragging the scrollbar back is the only way down. A round control above the composer does it in one press.
+Press the up arrow to read the first message in a long chat. Coddy loads earlier messages in batches until it reaches the start. If a batch fails to load, press the up arrow again to retry. New replies do not move you away from the start.
 
-- **When it is there** - the transcript follows new output while the scrollport sits within `TRANSCRIPT_BOTTOM_THRESHOLD_PX` (**80px**) of the end. The button appears exactly when that stops being true and goes away when it starts again, so seeing it means the transcript has something below the fold. It fades in and out on one mounted node (**~0.14s** in, **0.12s** out); hidden, it is `inert` and out of the tab order.
-- **Where it sits** - inside the composer's own column (`.chat-bottom-inner`), against its right edge, `10px` above the docked block; under a composer it stands over the expand control, both 10px apart and centred on the improve-prompt wand's vertical line. That is one set of coordinates for every shell: the absolute desktop dock, the fixed tablet and Telegram composer, the in-flow phone composer, and the inset the background tasks panel reserves.
-- **The jump** takes **220-460ms** by distance, on an ease-out curve: away at speed, settling into the last pixels rather than stopping dead. It is driven frame by frame (`transcriptJumpDurationMs` / `easeTranscriptJump` in `chat/transcriptScrollPosition.ts`), not handed to `scrollTo({ behavior: "smooth" })`, so the feel is the same in every engine. Arriving re-arms the follow, and the rest of the turn scrolls by itself again.
-- **Streaming under a reader who scrolled away** - the position does not move and the button stays, because the distance to the end only grows. A jump started mid-turn re-reads the end on every frame, so it lands on the newest message rather than where the transcript ended when the button was pressed.
-- **The reader always wins** - a wheel, a finger or a press on the scrollbar stops the travel where it is and brings the button straight back if they stopped short of the end.
-- **Only down** - the button never moves the chat up. On a phone the end is measured against what is visible above the on-screen keyboard, and where the keyboard covers the page instead of shrinking it (iOS Safari) the composer and the button rise above it; the button used to stay under the keyboard there and send the page up by the keyboard's height.
-- **Scroll surfaces** - the wide shell and a nonempty phone chat outside the Telegram Mini App scroll `.chat-scroll`; the tablet and Mini App scroll the document. The same module reads the distance and end position for each surface, driving the follow flag, the button and the jump.
-- **`prefers-reduced-motion: reduce`** puts the transcript at the end in one step and drops the button's fade.
-- **Accessible name and tooltip** are both `chat.scrollToBottom`; the empty hero never renders it.
-- **Opening another conversation** lands on its newest message, wherever the last one was left: a History pick, a link to `#/s/<id>` or the back button after reading far up in one chat no longer opens the next one at the old offset (issue #342). The jump in the air is cancelled and the follow re-armed when the session id changes, before the new rows arrive.
+Press the down arrow to return to the latest message. If a reply is still coming in, Coddy follows it as it grows.
+
+- **Which arrows appear** - at the end of the chat you see only the up arrow. In the middle it sits 10px above the down arrow. At the start you see only the down arrow. Both disappear when the whole chat fits on screen or you expand the composer.
+- **When an arrow disappears** - less than 80px from either end, Coddy hides the arrow pointing that way. The up arrow stays available if earlier messages still need to load or render. Hidden buttons leave the tab order. Each button has the same tooltip and accessible name (`chat.scrollToTop` or `chat.scrollToBottom`).
+- **How to stop** - scroll with the wheel, touch the screen or press the scrollbar. Opening another chat cancels the jump and takes you to the latest message in that chat (issue #342).
+- **Motion** - if Coddy has already rendered the target message, the scroll slows down as you approach it. It takes 220-460ms depending on distance. With `prefers-reduced-motion: reduce`, Coddy skips the animation and the buttons' fade.
+- **On a phone** - Coddy measures the end of the chat above the on-screen keyboard. If the keyboard covers part of the page, the composer and the arrows rise above it. The down arrow never scrolls the chat up.
 
 ## Long prompts in the composer
 
@@ -1061,7 +1058,7 @@ Scrolling up in a long chat leaves the newest messages off screen, and dragging 
 
 The composer's field follows its text (issue #342). It starts at the height it always had - five rows on the start screen, two and a 76px minimum in a chat - and grows line by line up to **eight lines**, or **40%** of the visible viewport when that is less (a phone with its keyboard open), then scrolls. Deleting text shrinks it back; a narrower window, the keyboard opening and a page zoom fit it again. The rule is **`chat/composerHeight.ts`**, applied by **`chat/useComposerFieldHeight.ts`**.
 
-- **Expand** - in a chat, a round control 10px over the composer and centred on the improve-prompt wand's vertical line, the size of the scroll-to-bottom button, which stands 10px above it on the same line when it shows (`data-testid="composer-expand"`, **Expand the message field** / **Collapse the message field**, `aria-pressed`), gives the field the whole chat under its header, for writing or pasting a long prompt; its arrows spread to the corners, and come back together while expanded. Expanded, the title, the control and the card stand one step apart, the step from the window's edge to the top bar (10px on phones and tablets, 14px on a desktop), and the jump to the newest message is hidden.
+- **Expand** - in a chat, a round control 10px over the composer and centred on the improve-prompt wand's vertical line, the size of the scroll-to-bottom button, which stands 10px above it on the same line when it shows (`data-testid="composer-expand"`, **Expand the message field** / **Collapse the message field**, `aria-pressed`), gives the field the whole chat under its header, for writing or pasting a long prompt; its arrows spread to the corners, and come back together while expanded. Expanded, the title, the control and the card stand one step apart, the step from the window's edge to the top bar (10px on phones and tablets, 14px on a desktop), and both scroll arrows disappear.
 - **Pickers in an expanded field** - the skills, mention and command pickers open inside the field, at its foot over the composer's bar, and keep to its height; on phones and tablets they dim nothing behind them, expanded or not.
 - **On-screen keyboard** - the expanded field ends above the keyboard: where the keyboard shrinks the page (Android) the window is shorter, and where it covers the page (iOS Safari) the composer is lifted above it and keeps to the visible area, under the title or under the top of what can be seen when the page was pushed up. On a phone too small for the field's minimum with the keyboard open, the field stays at its minimum.
 - **Folding back** - the same control, **Escape** in the field (before Escape leaves an edit: folding loses nothing), sending or queueing the prompt, and opening another chat. The text stays as it was.

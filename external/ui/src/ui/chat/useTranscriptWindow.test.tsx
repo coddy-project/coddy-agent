@@ -225,6 +225,76 @@ test("a smooth jump that replaces the window stays sharp", () => {
   );
 });
 
+test("attachToHead mounts a bounded first slice without prompt focus and preserves pinned waiting prompts", () => {
+  setup(true);
+  const events: Array<{ atHead: boolean; attached: boolean }> = [];
+  let handleRef: TranscriptListHandle | null = null;
+  function HeadHarness() {
+    const scrollerRef = useRef<HTMLDivElement>(null);
+    const handle = useRef<TranscriptListHandle | null>(null);
+    handleRef = handle.current;
+    return (
+      <>
+        <button
+          onClick={() =>
+            handle.current?.attachToHead(() => {
+              events.push({
+                atHead: handle.current?.atHead ?? false,
+                attached: handle.current?.attached ?? true,
+              });
+            })
+          }
+        >
+          head
+        </button>
+        <button onClick={() => handle.current?.attachToTail()}>tail</button>
+        <div ref={scrollerRef}>
+          <TranscriptList
+            items={waitingItems}
+            sessionId="s"
+            scrollerRef={scrollerRef}
+            docScroll={false}
+            stickToBottomRef={stick}
+            hasOlder={false}
+            olderLoad="idle"
+            onLoadOlder={() => {}}
+            handleRef={handle}
+            onAttachedChange={() => {}}
+            messageList={{ onEdit: () => {} }}
+            tailWaits={true}
+            tail={<input defaultValue="tail-draft" />}
+          />
+        </div>
+      </>
+    );
+  }
+  render(<HeadHarness />);
+  const questionInput = screen.getByTestId("question-other-0");
+  const tailInput = screen.getByDisplayValue("tail-draft");
+  fireEvent.change(questionInput, { target: { value: "kept-answer" } });
+  fireEvent.change(tailInput, { target: { value: "kept-tail" } });
+  expect(screen.queryByText("row-0")).toBeNull();
+
+  // row-0 is an assistant_message: attachToHead mounts it without relying on
+  // user_message structure or moving focus onto an article.
+  fireEvent.click(screen.getByText("head"));
+  expect(screen.getByText("row-0")).not.toBeNull();
+  expect(events).toEqual([{ atHead: true, attached: false }]);
+  expect(document.activeElement?.tagName).not.toBe("ARTICLE");
+  expect(screen.getByDisplayValue("kept-answer")).toBe(questionInput);
+  expect(screen.getByDisplayValue("kept-tail")).toBe(tailInput);
+  expect(document.querySelectorAll("[data-row-id]").length).toBeLessThanOrEqual(
+    MAX_ROWS + INITIAL_ROWS + 1,
+  );
+  expect(handleRef).not.toBeUndefined();
+
+  fireEvent.click(screen.getByText("tail"));
+  expect(screen.queryByText("row-0")).toBeNull();
+  expect(screen.getByText("row-2999")).not.toBeNull();
+  expect(screen.getByDisplayValue("kept-answer")).toBe(questionInput);
+  expect(screen.getByDisplayValue("kept-tail")).toBe(tailInput);
+});
+
 test("a jump crossing the prepend threshold does not start a smooth scroll", () => {
   setup();
   const { container } = render(<Harness near />);

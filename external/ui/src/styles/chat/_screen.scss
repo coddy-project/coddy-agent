@@ -907,6 +907,15 @@
   border-color: mix-text(24%);
 }
 
+.chat-scroll-bottom:focus-visible {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chat-scroll-top svg {
+  transform: rotate(180deg);
+}
+
 [data-theme="light"] .chat-scroll-bottom {
   box-shadow: $float-lift-light;
 }
@@ -916,6 +925,13 @@
   .chat-scroll-bottom.is-visible {
     transition: none;
   }
+}
+
+/* When both jumps show, the up arrow and its inline error stand one 34px slot
+   plus 10px gap above the down arrow; alone, they occupy the single jump slot. */
+.chat-bottom-inner:has(> .chat-scroll-bottom:not(.chat-scroll-top).is-visible)
+  > :is(.chat-scroll-top, .chat-scroll-top-error) {
+  bottom: calc(100% + 44px);
 }
 
 /* With the expand control in the composer's slot, the jump to the newest
@@ -936,8 +952,46 @@
 }
 
 .chat-bottom-inner:has(> .usage-banner):has(> .chat-expand-composer)
-  > .chat-scroll-bottom {
+  > :is(.chat-scroll-bottom, .chat-scroll-top-error) {
   margin-bottom: 54px;
+}
+
+/* Shown beside the up arrow only when a jump to the first message hits a
+   failed older-page load, so the reader sees the error even while the top
+   sentinel is off screen. */
+.chat-scroll-top-error {
+  position: absolute;
+  right: 44px;
+  bottom: 100%;
+  z-index: 2;
+  margin-bottom: 10px;
+  max-width: calc(100% - 52px);
+  min-height: 34px;
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  padding: 4px 10px;
+  border-radius: 17px;
+  border: 1px solid var(--coddy-glass-panel-border);
+  background: var(--coddy-glass-panel-bg);
+  backdrop-filter: var(--coddy-glass-panel-backdrop);
+  box-shadow: $float-lift;
+  color: mix-text(82%);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+[data-theme="light"] .chat-scroll-top-error {
+  box-shadow: $float-lift-light;
+}
+
+.chat-bottom-inner:has(> .chat-expand-composer) > .chat-scroll-top-error {
+  right: 52px;
+  max-width: calc(100% - 60px);
+  margin-bottom: calc(54px - var(--coddy-composer-wrap-pad));
 }
 
 @media (prefers-reduced-motion: reduce) {
