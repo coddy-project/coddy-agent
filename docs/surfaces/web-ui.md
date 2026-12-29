@@ -461,7 +461,7 @@ Limits of system notifications:
 
 **Notification sounds** play a distinct built-in signal for each eligible background event: a finished turn, a failed turn, a question from the agent, a permission request and a background subagent's permission request. The switch is off by default, works independently of system notifications and tab icon status, is remembered per browser and needs no OS notification permission.
 
-Sounds follow the same focus and open-tab rules as system notifications. Nothing plays while you look at Coddy. A tab of Coddy has to stay open in the background or minimized. Several tabs of one browser that follow the same chat play one sound. After a page reload, some browsers require an interaction with the page before allowing audio playback.
+Sounds follow the same focus and open-tab rules as system notifications. Nothing plays while you look at Coddy. A tab of Coddy has to stay open in the background or minimized. The service worker asks one tab to play each sound and ignores repeats for 30 seconds. Without it, tabs act independently. A restart clears the worker's history. If the browser blocks playback, Coddy does not try another tab. After a page reload, some browsers require an interaction with the page before allowing audio playback.
 
 When **Notification sounds** is on, each of the five events has controls to preview the current sound, choose a local audio file and reset the event to its built-in signal. Coddy accepts MP3, WAV, OGG, M4A and FLAC files that the browser can decode, up to 1 MiB and 10 seconds long. If a chosen file cannot be decoded or exceeds those limits, Coddy rejects it and keeps the previous sound. Custom files stay in the browser's IndexedDB and are never uploaded to Coddy.
 

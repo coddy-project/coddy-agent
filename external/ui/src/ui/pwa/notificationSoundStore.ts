@@ -1,6 +1,6 @@
 /**
  * Browser-local IndexedDB storage for custom notification sounds.
- * Each attention kind is keyed independently and holds a detached copy of the
+ * Each attention kind is keyed independently and holds an independent copy of the
  * validated audio bytes plus its sanitized display filename.
  */
 import { ATTENTION_KINDS, type AttentionKind } from "./attentionState";
@@ -159,6 +159,7 @@ export async function readAllSoundMeta(): Promise<
   return result ?? {};
 }
 
+/** IndexedDB deserializes a fresh record on each read; the caller owns its bytes. */
 export async function readSoundRecord(
   kind: AttentionKind,
 ): Promise<StoredSoundRecord | null> {
@@ -169,7 +170,6 @@ export async function readSoundRecord(
       return {
         ...req.result,
         name: sanitizeSoundFilename(req.result.name),
-        bytes: req.result.bytes.slice(0),
       };
     };
   });

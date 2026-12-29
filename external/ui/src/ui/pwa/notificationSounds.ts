@@ -1255,7 +1255,8 @@ export async function replaceCustomSound(
   }
   let decoded: AudioBuffer;
   try {
-    decoded = await decodeAudioBuffer(ctx, bytes);
+    // Keep the original bytes for persistence; Web Audio detaches its input.
+    decoded = await decodeAudioBuffer(ctx, bytes.slice(0));
   } catch {
     return { ok: false, refusal: "unreadable" };
   }
@@ -1352,11 +1353,11 @@ function ensureAudioContext(): AudioContext | null {
   }
 }
 
+/** Decodes an owned buffer that Web Audio may detach. */
 async function decodeAudioBuffer(
   ctx: AudioContext,
   bytes: ArrayBuffer,
 ): Promise<AudioBuffer> {
-  const copy = bytes.slice(0);
   return await new Promise<AudioBuffer>((resolve, reject) => {
     let settled = false;
     const done = (buffer: AudioBuffer) => {
@@ -1370,7 +1371,7 @@ async function decodeAudioBuffer(
       reject(error instanceof Error ? error : new Error("Audio decode failed"));
     };
     try {
-      const maybePromise = ctx.decodeAudioData(copy, done, fail);
+      const maybePromise = ctx.decodeAudioData(bytes, done, fail);
       if (maybePromise && typeof maybePromise.then === "function") {
         maybePromise.then(done, fail);
       }

@@ -27,7 +27,10 @@ import {
   subscribeNotificationSoundsState,
   syncNotificationSoundsWithWorker,
 } from "./notificationSounds";
-import { MAX_SOUND_BYTES } from "./notificationSoundStore";
+import {
+  MAX_SOUND_BYTES,
+  type StoredSoundRecord,
+} from "./notificationSoundStore";
 import {
   installFakeAudio,
   installFakeBroadcastChannel,
@@ -317,6 +320,59 @@ describe("built-in notification sound cues", () => {
 });
 
 describe("custom notification sound lifecycle", () => {
+  test("plays each fresh IndexedDB buffer without copying it before decode", async () => {
+    const backing = new Map<string, StoredSoundRecord>();
+    const readStored = backing.get.bind(backing);
+    const reads: ArrayBuffer[] = [];
+    // Model IndexedDB's structured deserialization; the shared fake returns references.
+    vi.spyOn(backing, "get").mockImplementation((kind) => {
+      const record = readStored(kind);
+      if (!record) return undefined;
+      const bytes = record.bytes.slice(0);
+      reads.push(bytes);
+      return { ...record, bytes };
+    });
+    installFakeIndexedDb(backing);
+    const audio = installFakeAudio({
+      decode: async (bytes) => {
+        const length = bytes.byteLength;
+        structuredClone(bytes, { transfer: [bytes] });
+        return { duration: 0.4, length } as AudioBuffer;
+      },
+    });
+    setNotificationSounds(true);
+    const kind = "turn_finished";
+    expect(
+      await replaceCustomSound(
+        kind,
+        makeAudioFile("done.wav", new Uint8Array([1, 2])),
+      ),
+    ).toEqual({ ok: true, name: "done.wav" });
+    const saved = readStored(kind)!;
+    expect(saved.bytes.byteLength).toBe(2);
+
+    expect(await playNotificationSound(kind)).toBe(true);
+    const decode = audio.createdContexts[0]!.decodeAudioData;
+    expect(decode.mock.lastCall?.[0] === reads[0]).toBe(true);
+    expect(reads[0]!.byteLength).toBe(0);
+    expect(saved.bytes.byteLength).toBe(2);
+
+    expect(await previewNotificationSound(kind)).toBe(true);
+    expect(decode.mock.lastCall?.[0] === reads[1]).toBe(true);
+    expect(reads[1] === reads[0]).toBe(false);
+
+    // Another tab can replace the clip without changing metadata or notifying this tab.
+    backing.set(kind, { ...saved, bytes: new Uint8Array([3, 4]).buffer });
+    expect(await playNotificationSound(kind)).toBe(true);
+    expect(decode.mock.lastCall?.[0] === reads[2]).toBe(true);
+    expect(audio.decodedInputs.slice(1)).toEqual([
+      new Uint8Array([1, 2]),
+      new Uint8Array([1, 2]),
+      new Uint8Array([3, 4]),
+    ]);
+    expect(audio.bufferSources).toHaveLength(3);
+  });
+
   test("saved custom file plays for its kind across reload while others stay default, and reset restores default", async () => {
     const backing = new Map<string, unknown>();
     installFakeIndexedDb(backing);
@@ -572,6 +628,31 @@ describe("invalid replacement and storage safety", () => {
 });
 
 describe("autoplay, mute, foreground and Telegram safety", () => {
+  test("without opt-in neither events nor previews open the audio context or the sound store", async () => {
+    const idb = installFakeIndexedDb(
+      new Map<string, StoredSoundRecord>([
+        [
+          "question",
+          {
+            name: "saved.wav",
+            mimeType: "audio/wav",
+            bytes: new Uint8Array([1, 2]).buffer,
+            durationSec: 0.4,
+            updatedAt: 1,
+          },
+        ],
+      ]),
+    );
+    const audio = installFakeAudio();
+
+    expect(readNotificationSoundsPreference()).toBe(false);
+    primeNotificationAudio();
+    expect(await playNotificationSound("question")).toBe(false);
+    expect(await previewNotificationSound("question")).toBe(false);
+    expect(audio.createdContexts).toHaveLength(0);
+    expect(idb.open).not.toHaveBeenCalled();
+  });
+
   test("never waits indefinitely on a hanging autoplay resume and unlocks on a later trusted gesture", async () => {
     vi.useFakeTimers();
     const idb = installFakeIndexedDb();
