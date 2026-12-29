@@ -318,7 +318,10 @@ func probeOAuthChallenge(ctx context.Context, client *http.Client, resource *url
 				_, readErr := readProtocolError(resp)
 				_ = resp.Body.Close()
 				if readErr != nil {
-					return oauthChallenge{}, readErr
+					var rpc *rpcError
+					if !errors.As(readErr, &rpc) || rpc.Code != -32601 || rpc.modern() {
+						return oauthChallenge{}, readErr
+					}
 				}
 				continue
 			}

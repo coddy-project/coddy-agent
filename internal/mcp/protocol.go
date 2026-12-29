@@ -77,10 +77,12 @@ func modernHTTPError(status int, body []byte) error {
 	switch e.Code {
 	case -32601:
 		// A JSON-RPC method failure at a modern endpoint is not a missing URL.
+		// Keep it a sanitized non-modern rpc error so discovery can treat the
+		// method as absent while initialize still fails as a method error.
 		if status != http.StatusNotFound {
 			return nil
 		}
-		return errors.New("mcp: HTTP 404: JSON-RPC -32601 method not found")
+		e.Message = fmt.Sprintf("method not found (HTTP %d)", status)
 	case -32020:
 		e.Message = "MCP request header mismatch"
 	case -32021:

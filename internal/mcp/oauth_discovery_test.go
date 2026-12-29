@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/oauth2"
@@ -338,5 +339,80 @@ func TestOAuthMethodNotAllowedFallback(t *testing.T) {
 	})
 	if _, err := (&oauthClient{resource: srv.URL + "/mcp", issuer: "", roots: oauthTestRoots(srv)}).discoverOAuth(t.Context(), oauthChallenge{}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A server that answers server/discover with HTTP 404 JSON-RPC -32601 only
+// lacks discovery: the challenge probe continues with initialize.
+func TestOAuthInitializeChallengeAfterDiscoveryMethodNotFound(t *testing.T) {
+	var calls atomic.Int32
+	mux := http.NewServeMux()
+	srv := httptest.NewTLSServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		calls.Add(1)
+		var msg struct {
+			Method string `json:"method"`
+		}
+		if json.NewDecoder(r.Body).Decode(&msg) != nil || r.Header.Get("Authorization") != "" {
+			t.Error("expected anonymous protocol discovery")
+		}
+		switch msg.Method {
+		case "server/discover":
+			if r.Header.Get("Mcp-Method") != msg.Method || r.Header.Get("MCP-Protocol-Version") != "2026-07-28" {
+				t.Error("missing discovery headers")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"sensitive","data":{"method":"server/discover"}}}`))
+		case "initialize":
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+srv.URL+`/custom", scope="read"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			t.Errorf("unexpected challenge method %q", msg.Method)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	mux.HandleFunc("/custom", func(w http.ResponseWriter, _ *http.Request) {
+		writeOAuthDiscoveryFixture(t, w, map[string]any{"resource": srv.URL + "/mcp", "authorization_servers": []string{srv.URL}})
+	})
+	mux.HandleFunc(oauthServerMetadataPath, func(w http.ResponseWriter, _ *http.Request) {
+		writeOAuthDiscoveryFixture(t, w, map[string]any{"issuer": srv.URL, "authorization_endpoint": srv.URL + "/auth", "token_endpoint": srv.URL + "/token", "code_challenge_methods_supported": []string{"S256"}})
+	})
+	got, err := (&oauthClient{resource: srv.URL + "/mcp", issuer: "", roots: oauthTestRoots(srv)}).discoverOAuth(t.Context(), oauthChallenge{})
+	if err != nil || got.Challenge.Scope != "read" || calls.Load() != 2 {
+		t.Fatalf("missing POST challenge after discovery method not found: calls=%d, error=%v", calls.Load(), err)
+	}
+}
+
+// Recognized modern protocol errors keep their meaning: the probe does not
+// treat them as evidence of an absent discovery method.
+func TestOAuthDiscoveryModernErrorDoesNotFallBack(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodPost || r.URL.Path != "/mcp" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var msg struct {
+			Method string `json:"method"`
+		}
+		if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.Method != "server/discover" {
+			t.Errorf("unexpected challenge method %q", msg.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32020,"message":"Header mismatch"}}`))
+	}))
+	defer srv.Close()
+	_, err := (&oauthClient{resource: srv.URL + "/mcp", issuer: "", roots: oauthTestRoots(srv)}).discoverOAuth(t.Context(), oauthChallenge{})
+	if err == nil || !strings.Contains(err.Error(), "-32020") || strings.Contains(err.Error(), "Header mismatch") || calls.Load() != 1 {
+		t.Fatalf("modern discovery error: calls=%d, error=%v", calls.Load(), err)
 	}
 }

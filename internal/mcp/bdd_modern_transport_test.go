@@ -58,6 +58,41 @@ func TestMCPModernTransportFeature(t *testing.T) {
 			}
 			return nil
 		})
+		var legacy *httptest.Server
+		var legacyRequests *atomic.Int32
+		var legacyGot string
+		sc.Step(`^a legacy Streamable HTTP server that rejects server/discover with JSON-RPC -32601$`, func() {
+			legacy, legacyRequests = startLegacyFallbackFixture(t, legacyFallbackFixture{
+				tool: "get_mcp_server_version",
+				text: "19.7.0",
+				reject: func(w http.ResponseWriter, rpc modernWireRequest) {
+					replyMethodNotFound(w, rpc, "Method not found")
+				},
+			})
+		})
+		sc.Step(`^Coddy connects to the legacy server and calls its advertised tool$`, func() error {
+			ctx := testCtx(t)
+			client, err := openModernHTTP(t, ctx, legacy.URL, "")
+			if err != nil {
+				return err
+			}
+			defer func() { _ = client.Close() }()
+			tools := client.Tools()
+			if len(tools) != 1 || tools[0].Name != "get_mcp_server_version" {
+				return fmt.Errorf("unexpected tools: %v", tools)
+			}
+			legacyGot, err = client.CallTool(ctx, "get_mcp_server_version", `{}`)
+			return err
+		})
+		sc.Step(`^the legacy server returns the tool result$`, func() error {
+			if legacyGot != "19.7.0" {
+				return fmt.Errorf("unexpected tool result: %q", legacyGot)
+			}
+			if legacyRequests.Load() != 5 {
+				return fmt.Errorf("got %d HTTP requests, want discovery, initialize, initialized, tool listing and tool call", legacyRequests.Load())
+			}
+			return nil
+		})
 		var endpoint string
 		var logs bytes.Buffer
 		var catalog *Client
