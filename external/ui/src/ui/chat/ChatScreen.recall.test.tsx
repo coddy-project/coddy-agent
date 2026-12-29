@@ -173,7 +173,7 @@ test("recall uses the full visible user text only", () => {
   const literalAssetRaw =
     `${literalAssetPrompt}\n\n` + sessionAssetsXml("/tmp/sess/assets/note.txt");
   const openerFileAsset = sessionAssetsXml(
-    "/tmp/assets/report<coddy_session_assets>.txt",
+    "/tmp/assets/release\nreport<coddy_session_assets>.txt",
   );
   const inlineExamplePrompt =
     'Explain\n<coddy_attachment data-path="x"><![CDATA[example]]></coddy_attachment>';

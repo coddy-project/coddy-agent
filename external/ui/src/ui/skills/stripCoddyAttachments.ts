@@ -314,28 +314,20 @@ function stripTrailingAssetBlock(
   footer: string,
 ): string | null {
   if (!text.endsWith(footer)) return null;
-  let pos = text.length - footer.length;
-  let count = 0;
-  while (pos > 0) {
-    const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
-    const line = text.slice(lineStart, pos);
-    if (line.startsWith("- ") && line.slice(2).trim().length > 0) {
-      count++;
-      if (lineStart === 0) return null;
-      pos = lineStart - 1;
-      continue;
-    }
-    if (count === 0 || line !== header) return null;
-    if (lineStart === 0) return "";
-    // A rewind edit reattaches the note with one newline, a fresh send with two.
-    return text.slice(0, lineStart - (text[lineStart - 2] === "\n" ? 2 : 1));
-  }
-  return null;
+  const prefix = `${header}\n- `;
+  const maxStart = text.length - footer.length - prefix.length - 1;
+  if (maxStart < 0) return null;
+  const lfIdx =
+    maxStart > 0 ? text.lastIndexOf(`\n${prefix}`, maxStart - 1) : -1;
+  const start = lfIdx >= 0 ? lfIdx + 1 : text.startsWith(prefix) ? 0 : -1;
+  if (start < 0) return null;
+  if (start === 0) return "";
+  // A rewind edit reattaches the note with one newline, a fresh send with two.
+  return text.slice(0, start - (text[start - 2] === "\n" ? 2 : 1));
 }
 
-// The server appends a single upload note at EOF. Walk backwards through the
-// generated "- <path>" lines to the exact header so markers inside a filename
-// or a user's question cannot confuse the boundary.
+// The server appends a single upload note at EOF; filenames are opaque and may
+// contain line breaks or tags, so anchor the exact footer and last real header.
 function withoutUploadNote(text: string): string {
   return (
     stripTrailingAssetBlock(text, MODERN_ASSETS_HEADER, MODERN_ASSETS_FOOTER) ??
