@@ -37,7 +37,7 @@ https://github.com/user-attachments/assets/604d01bb-b730-4ca5-9955-a7a593891054
 - **Simplified mode:** a switch under the theme grid (**`data-testid="appearance-simple-switch"`**) for a slow machine: solid-colour panels in every theme, with no shadows, blur, decorative gradients or animation. A selected wallpaper stays visible with its dimming. The (i) beside it says what it turns off. The choice is the cookie **`coddy_ui_simple`**, client-side only like the theme, and it applies before the first paint. The changing word on the start screen follows the theme accent in normal and simplified mode.
 - **Wallpaper:** below the simplified-mode switch and above the language picker (**`data-testid="appearance-wallpaper"`**): two built-in space scenes and a compact server gallery with upload and delete controls; this browser remembers its selected background and dimming ([Wallpaper](#wallpaper)).
 - **Language picker:** one native select **under the wallpaper block** (**`data-testid="appearance-language-select"`**) with **Auto** (resolves from **`navigator.language`**, stores no cookie) followed by every locale registered in **`locales.ts`**. The current registry renders **English** and **Русский**; changing the select applies the locale immediately.
-- **Notifications:** below the language picker, turn on system notifications and [chat status on the tab icon](#notifications) independently.
+- **Notifications:** below the language picker, turn on system notifications, [notification sounds](#notifications) and chat status on the tab icon independently.
 - **Language cookie:** **`coddy_ui_lang`** stores a registered locale id (currently **`en`** or **`ru`**), with the same flags as the theme cookie. Choosing **Auto** clears it. Resolution order on load: **`?lang=<registered-id>`** in the URL (also persisted to the cookie) > cookie > **`navigator.language`**. Switching sets **`document.documentElement.lang`** and re-renders without a reload. The documentation follows it: the reader asks for its pages in that language (**`lang=`** on **`/coddy/docs*`**) and every turn names it (**`metadata.lang`**), so the agent reads and attaches Coddy's documentation in it too ([Built-in documentation](../features/built-in-docs.md#languages)). Nothing is written to the config.
 - **i18n engine:** **`external/ui/src/ui/i18n/`** (**`translate`/`t`**, locale store, **`I18nProvider`** + **`useT()`**). **`locales.ts`** is the single registry for supported ids, picker labels, and dictionaries; picker generation, locale validation, bootstrap, and parity tests derive from it. **`main.tsx`** wraps the app plus shared confirmation provider in **`I18nProvider`**. **`useT()` falls back to `translate` outside a provider**, so components render in tests without wrapping; default-English values match the former hardcoded literals exactly.
 - **Locale maintenance:** adding a locale requires its dictionary plus one **`locales.ts`** entry. Every registered dictionary must add or change the same key and interpolation tokens in one patch; **`messagesParity.test.ts`** enforces both.
@@ -416,9 +416,9 @@ The installed app is the same page. It talks to the server that served it, keeps
 
 ## Notifications
 
-![The two notification switches below the language picker](../assets/web-ui/notifications-setting-dark-1280.png)
+![The three notification switches below the language picker](../assets/web-ui/notifications-setting-dark-1280.png)
 
-*Turn on either or both switches in Settings → Appearance → Notifications.*
+*Turn on any of the three switches independently in Settings → Appearance → Notifications.*
 
 **Chat status on the tab icon** needs no browser permission and works over plain HTTP. When the tab is in the background or you have another chat open, a lilac dot marks a finished turn and a red exclamation mark signals an error. A question mark pulses between light and dark when the agent needs an answer or permission. It stays still with reduced motion. The browser may slow the pulse in a background tab.
 
@@ -445,7 +445,13 @@ Limits of system notifications:
 - The browser's permission decides. While the browser blocks notifications for the site the switch stays off and says where to allow them (the site settings of the browser). Turning the switch off stops the notifications and leaves the permission as it is.
 - A tab of Coddy has to be open, in the background or minimized. With every tab closed nothing is announced: notifications that reach a closed browser (Web Push) are not planned for now, and the design a contribution can follow is [docs/plans/pwa-push-notifications.md](../plans/pwa-push-notifications.md).
 - Safari on iPhone and iPad shows notifications only to Coddy added to the home screen and opened from it.
-- Inside the [Telegram Mini App](gateway.md#mini-app) neither switch is drawn: Telegram shows a Mini App's page no notifications, and it has no tab strip for the icon.
+- Inside the [Telegram Mini App](gateway.md#mini-app) none of the three switches is drawn: Telegram shows a Mini App's page no notifications and has no tab strip for the icon, so the whole **Notifications** block stays hidden.
+
+**Notification sounds** play a distinct built-in signal for each eligible background event: a finished turn, a failed turn, a question from the agent, a permission request and a background subagent's permission request. The switch is off by default, works independently of system notifications and tab icon status, is remembered per browser and needs no OS notification permission.
+
+Sounds follow the same focus and open-tab rules as system notifications. Nothing plays while you look at Coddy. A tab of Coddy has to stay open in the background or minimized. Several tabs of one browser that follow the same chat play one sound. After a page reload, some browsers require an interaction with the page before allowing audio playback.
+
+When **Notification sounds** is on, each of the five events has controls to preview the current sound, choose a local audio file and reset the event to its built-in signal. Coddy accepts MP3, WAV, OGG, M4A and FLAC files that the browser can decode, up to 1 MiB and 10 seconds long. If a chosen file cannot be decoded or exceeds those limits, Coddy rejects it and keeps the previous sound. Custom files stay in the browser's IndexedDB and are never uploaded to Coddy.
 
 The code is `external/ui/src/ui/pwa/` (`notifications.ts` shows a notice, `attentionTracker.ts` decides which events are worth one, `tabBlink.ts` shows chat status on the tab icon, `serviceWorker.ts` registers the worker) and `external/ui/public/sw.js`; the scenarios are `features/web_ui_installable_app.feature`.
 

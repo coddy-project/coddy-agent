@@ -16,6 +16,7 @@ import {
   subscribeTabBlinkState,
   readTabBlinkCookie,
 } from "./tabBlink";
+import { NotificationSoundsSetting } from "./NotificationSoundsSetting";
 
 /** Whether the block is drawn (not in the Telegram Mini App); search reads it too. */
 export function notificationsShown(): boolean {
@@ -109,6 +110,7 @@ export function NotificationsSetting() {
         description={t("appearance.notifications.blinkHint")}
         dataTestId="appearance-tab-blink-switch"
       />
+      <NotificationSoundsSetting />
     </div>
   );
 }

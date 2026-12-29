@@ -9,9 +9,30 @@
  *
  * Contract: DESIGN.md, "Installable app and notifications".
  */
-import { SW_OPEN, adoptServiceWorker, emitOpen } from "./notifications";
+import {
+  SW_OPEN,
+  SW_PLAY_SOUND,
+  activeServiceWorker,
+  adoptServiceWorker,
+  emitOpen,
+  emitPlaySound,
+  type FocusCheckWorker,
+} from "./notifications";
 
 let started = false;
+
+function messageSourceWorker(
+  source: MessageEventSource | null,
+  controller: ServiceWorker | null | undefined,
+): FocusCheckWorker | null {
+  if (
+    source &&
+    typeof (source as { postMessage?: unknown }).postMessage === "function"
+  ) {
+    return source as FocusCheckWorker;
+  }
+  return activeServiceWorker() ?? controller ?? null;
+}
 
 /** registerServiceWorker runs once per page, after the app has mounted. */
 export function registerServiceWorker(): void {
@@ -25,16 +46,29 @@ export function registerServiceWorker(): void {
   const container = navigator.serviceWorker;
   container.addEventListener("message", (event: MessageEvent) => {
     const data = event.data as
-      | { type?: unknown; sessionId?: unknown; env?: unknown }
+      | {
+          type?: unknown;
+          sessionId?: unknown;
+          kind?: unknown;
+          env?: unknown;
+          checkFocus?: unknown;
+        }
       | null
       | undefined;
-    if (!data || data.type !== SW_OPEN) {
+    if (!data) {
       return;
     }
-    emitOpen(
-      typeof data.sessionId === "string" ? data.sessionId : "",
-      typeof data.env === "string" ? data.env : "",
-    );
+    const env = typeof data.env === "string" ? data.env : "";
+    if (data.type === SW_OPEN) {
+      emitOpen(typeof data.sessionId === "string" ? data.sessionId : "", env);
+      return;
+    }
+    if (data.type === SW_PLAY_SOUND) {
+      void emitPlaySound(data.kind, env, {
+        checkFocus: data.checkFocus === true,
+        worker: messageSourceWorker(event.source, container.controller),
+      });
+    }
   });
   container
     .register("/sw.js", { scope: "/" })

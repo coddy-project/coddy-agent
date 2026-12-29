@@ -169,4 +169,199 @@ describe("the service worker", () => {
     });
     expect(openWindow).toHaveBeenCalledWith("https://coddy.example/#/s/sess_a");
   });
+
+  test("authorizes sound once per tag for combined notices and sets silent on the visual notice", async () => {
+    await notify({ kind: "turn_finished", sound: true }, "tab-1");
+    await notify({ kind: "turn_finished", sound: true }, "tab-2");
+
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification).toHaveBeenCalledWith(
+      "Fix the build",
+      expect.objectContaining({
+        tag: "coddy:local:sess_a:turn_finished:t1",
+        silent: true,
+      }),
+    );
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
+    expect(windows[0]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-play-sound",
+      kind: "turn_finished",
+      env: "local",
+      checkFocus: true,
+    });
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+  });
+
+  test("keeps visual and sound dedup lanes independent across legacy and new tabs in either order", async () => {
+    // Legacy visual-only tab first, then new combined tab for the same tag.
+    await notify({}, "tab-1");
+    await notify({ kind: "turn_finished", sound: true }, "tab-2");
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(windows[0]!.postMessage).not.toHaveBeenCalled();
+    expect(windows[1]!.postMessage).toHaveBeenCalledTimes(1);
+    expect(windows[1]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-play-sound",
+      kind: "turn_finished",
+      env: "local",
+      checkFocus: true,
+    });
+
+    // Reverse order for a new tag: combined tab first, then legacy visual-only tab.
+    const nextTag = "coddy:local:sess_a:turn_finished:t2";
+    await notify({ tag: nextTag, kind: "turn_finished", sound: true }, "tab-2");
+    await notify({ tag: nextTag }, "tab-1");
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(windows[1]!.postMessage).toHaveBeenCalledTimes(2);
+    expect(windows[0]!.postMessage).not.toHaveBeenCalled();
+  });
+
+  test("handles sound-only requests without showing a notification or consuming the visual lane", async () => {
+    const tag = "coddy:local:sess_a:question:q1";
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "question",
+        tag,
+        env: "local",
+      },
+      source: { id: "tab-1" },
+    });
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(windows[0]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-play-sound",
+      kind: "question",
+      env: "local",
+      checkFocus: true,
+    });
+
+    // A second tab with visual notifications enabled still gets the visual notice.
+    await notify({ tag }, "tab-2");
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+  });
+
+  test("authorizes neither visual nor sound while another window has focus", async () => {
+    windows = [client("tab-1"), client("tab-2", true)];
+    await notify({ kind: "permission", sound: true }, "tab-1");
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "permission",
+        tag: "coddy:local:sess_a:permission:p1",
+        env: "local",
+      },
+      source: { id: "tab-1" },
+    });
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(windows[0]!.postMessage).not.toHaveBeenCalled();
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+  });
+
+  test("failed sound post does not suppress visual notification and leaves sound lane open for another tab", async () => {
+    windows[0]!.postMessage.mockImplementationOnce(() => {
+      throw new Error("tab disconnected");
+    });
+    await notify({ kind: "turn_failed", sound: true }, "tab-1");
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    // Sound was not authorized, so visual notification did not force silent.
+    expect(showNotification.mock.calls[0]![1]).not.toHaveProperty("silent");
+
+    // A second capable tab can still play sound for the same tag without duplicate visual.
+    await notify({ kind: "turn_failed", sound: true }, "tab-2");
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(windows[1]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-play-sound",
+      kind: "turn_failed",
+      env: "local",
+      checkFocus: true,
+    });
+  });
+
+  test("ignores unknown sound kinds and never falls back to an unrelated tab for sound", async () => {
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "unknown_kind",
+        tag: "coddy:local:sess_a:unknown:1",
+        env: "local",
+      },
+      source: { id: "tab-1" },
+    });
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "question",
+        tag: "coddy:local:sess_a:question:closed",
+        env: "local",
+      },
+      source: { id: "tab-closed" },
+    });
+    expect(windows[0]!.postMessage).not.toHaveBeenCalled();
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+  });
+
+  test("answers coddy-check-focus across all windows without reclaiming sound tags", async () => {
+    const tag = "coddy:local:sess_a:turn_finished:t-recheck";
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag,
+        env: "local",
+      },
+      source: { id: "tab-1" },
+    });
+    expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
+
+    const portBackground = { postMessage: vi.fn() };
+    await dispatch("message", {
+      data: { type: "coddy-check-focus" },
+      ports: [portBackground],
+    });
+    expect(portBackground.postMessage).toHaveBeenCalledWith({ focused: false });
+
+    // Another tab takes focus: check-focus reports focused=true and does not reclaim tag.
+    windows[1]!.focused = true;
+    const portFocused = { postMessage: vi.fn() };
+    await dispatch("message", {
+      data: { type: "coddy-check-focus" },
+      ports: [portFocused],
+    });
+    expect(portFocused.postMessage).toHaveBeenCalledWith({ focused: true });
+
+    // After tabs unfocus again, the same tag remains suppressed while a new tag plays.
+    windows[1]!.focused = false;
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag,
+        env: "local",
+      },
+      source: { id: "tab-2" },
+    });
+    expect(windows[1]!.postMessage).not.toHaveBeenCalled();
+
+    await dispatch("message", {
+      data: {
+        type: "coddy-notify-sound",
+        kind: "turn_finished",
+        tag: "coddy:local:sess_a:turn_finished:t-next",
+        env: "local",
+      },
+      source: { id: "tab-2" },
+    });
+    expect(windows[1]!.postMessage).toHaveBeenCalledWith({
+      type: "coddy-play-sound",
+      kind: "turn_finished",
+      env: "local",
+      checkFocus: true,
+    });
+
+    // Missing port is ignored safely.
+    await dispatch("message", {
+      data: { type: "coddy-check-focus" },
+      ports: [],
+    });
+  });
 });

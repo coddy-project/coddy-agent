@@ -20,13 +20,42 @@
  */
 
 const NOTIFY = "coddy-notify";
+const NOTIFY_SOUND = "coddy-notify-sound";
 const OPEN = "coddy-open";
+const PLAY_SOUND = "coddy-play-sound";
+const CHECK_FOCUS = "coddy-check-focus";
+
+const VALID_KINDS = new Set([
+  "turn_finished",
+  "turn_failed",
+  "permission",
+  "question",
+  "subagent_permission",
+]);
 
 /** How long a tag counts as shown: the tabs of one browser hear an event at once. */
 const SHOWN_TAG_MS = 30 * 1000;
 
-/** Tags shown lately, by the time they were shown. */
+/** Channel-prefixed tags handled lately, by the time they were handled. */
 const shownTags = new Map();
+
+function pruneShownTags(now) {
+  for (const [seen, at] of shownTags) {
+    if (now - at > SHOWN_TAG_MS) shownTags.delete(seen);
+  }
+}
+
+function claimRecentTag(channel, tag) {
+  if (!tag) return true;
+  const now = Date.now();
+  pruneShownTags(now);
+  const key = `${channel}:${tag}`;
+  if (shownTags.has(key)) {
+    return false;
+  }
+  shownTags.set(key, now);
+  return true;
+}
 
 self.addEventListener("install", () => {
   self.skipWaiting();
@@ -38,14 +67,50 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   const msg = event.data;
-  if (!msg || msg.type !== NOTIFY || typeof msg.title !== "string") {
+  if (!msg) {
+    return;
+  }
+  if (msg.type === CHECK_FOCUS) {
+    const port = event.ports && event.ports[0];
+    if (port) {
+      event.waitUntil(replyWindowFocus(port));
+    }
+    return;
+  }
+  if (msg.type !== NOTIFY && msg.type !== NOTIFY_SOUND) {
+    return;
+  }
+  const wantsVisual = msg.type === NOTIFY && typeof msg.title === "string";
+  const wantsSound =
+    (msg.type === NOTIFY_SOUND || msg.sound === true) &&
+    typeof msg.kind === "string" &&
+    VALID_KINDS.has(msg.kind);
+  if (!wantsVisual && !wantsSound) {
     return;
   }
   const source = event.source && event.source.id ? event.source.id : "";
-  event.waitUntil(showForTab(msg, source));
+  event.waitUntil(handleAttention(msg, source, wantsVisual, wantsSound));
 });
 
-async function showForTab(msg, sourceId) {
+async function replyWindowFocus(port) {
+  let focused = true;
+  try {
+    const windows = await self.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true,
+    });
+    focused = windows.some((client) => client.focused);
+  } catch {
+    focused = true;
+  }
+  try {
+    port.postMessage({ focused });
+  } catch {
+    /* client went away before the reply */
+  }
+}
+
+async function handleAttention(msg, sourceId, wantsVisual, wantsSound) {
   const windows = await self.clients.matchAll({
     type: "window",
     includeUncontrolled: true,
@@ -54,29 +119,59 @@ async function showForTab(msg, sourceId) {
     return;
   }
   const tag = typeof msg.tag === "string" ? msg.tag : "";
-  if (tag) {
-    const now = Date.now();
-    for (const [seen, at] of shownTags) {
-      if (now - at > SHOWN_TAG_MS) shownTags.delete(seen);
+  const env = typeof msg.env === "string" ? msg.env : "";
+
+  let soundHandled = false;
+  if (wantsSound) {
+    if (tag) {
+      pruneShownTags(Date.now());
+      soundHandled = shownTags.has(`sound:${tag}`);
     }
-    if (shownTags.has(tag)) {
-      return;
+    if (!soundHandled && sourceId) {
+      const sourceClient = windows.find((client) => client.id === sourceId);
+      if (sourceClient && claimRecentTag("sound", tag)) {
+        try {
+          sourceClient.postMessage({
+            type: PLAY_SOUND,
+            kind: msg.kind,
+            env,
+            checkFocus: true,
+          });
+          soundHandled = true;
+        } catch {
+          if (tag) shownTags.delete(`sound:${tag}`);
+        }
+      }
     }
-    shownTags.set(tag, now);
   }
+
+  if (!wantsVisual || !claimRecentTag("visual", tag)) {
+    return;
+  }
+
   const options = {
     body: typeof msg.body === "string" ? msg.body : "",
     icon: "/icon-192.png",
     data: {
       url: typeof msg.url === "string" ? msg.url : "/",
       sessionId: typeof msg.sessionId === "string" ? msg.sessionId : "",
-      env: typeof msg.env === "string" ? msg.env : "",
+      env,
       client: sourceId,
     },
   };
   if (tag) options.tag = tag;
   if (typeof msg.lang === "string" && msg.lang) options.lang = msg.lang;
-  await self.registration.showNotification(msg.title, options);
+  if (wantsSound && soundHandled) options.silent = true;
+  try {
+    await self.registration.showNotification(msg.title, options);
+  } catch (error) {
+    if (options.silent && error instanceof TypeError) {
+      delete options.silent;
+      await self.registration.showNotification(msg.title, options);
+      return;
+    }
+    throw error;
+  }
 }
 
 self.addEventListener("notificationclick", (event) => {

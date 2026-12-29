@@ -97,6 +97,21 @@ func TestWebUIInstallableAppFeature(t *testing.T) {
 		{`^it shows nothing while another window of the app has the focus$`,
 			"src/ui/pwa/serviceWorkerScript.test.ts",
 			"the service worker shows nothing while another window of the app has the focus"},
+		{`^notification sounds work independently of system notifications$`,
+			"src/ui/pwa/NotificationsSetting.test.tsx",
+			"Settings → Appearance → Notifications notification sounds work independently of system notifications"},
+		{`^enabling notification sounds reveals five per-event rows with preview, custom replacement and reset$`,
+			"src/ui/pwa/NotificationsSetting.test.tsx",
+			"Settings → Appearance → Notifications enabling notification sounds reveals five per-event rows with preview, custom replacement and reset"},
+		{`^all five attention kinds produce distinct Web Audio signals$`,
+			"src/ui/pwa/notificationSounds.test.ts",
+			"built-in notification sound cues all five attention kinds produce distinct Web Audio signals"},
+		{`^a saved custom file plays for its kind across reload while others stay default, and reset restores default$`,
+			"src/ui/pwa/notificationSounds.test.ts",
+			"custom notification sound lifecycle saved custom file plays for its kind across reload while others stay default, and reset restores default"},
+		{`^the service worker authorizes sound once per tag for combined notices and sets silent on the visual notice$`,
+			"src/ui/pwa/serviceWorkerScript.test.ts",
+			"the service worker authorizes sound once per tag for combined notices and sets silent on the visual notice"},
 	}
 
 	suite := godog.TestSuite{

@@ -509,6 +509,35 @@ export const messagesEn: Record<string, string> = {
   "appearance.notifications.blinkToggle": "Chat status on the tab icon",
   "appearance.notifications.blinkHint":
     "A lilac dot means the turn finished. A red exclamation mark means it failed. A question mark pulses when the agent needs an answer or permission. With reduced motion it stays still. No browser permission needed.",
+  "appearance.notifications.soundsToggle": "Notification sounds",
+  "appearance.notifications.soundsHint":
+    "Play a short sound in this browser when a background chat needs attention, even without system notification permission. Each event has a built-in sound that you can replace locally with an MP3, WAV, OGG, M4A or FLAC file up to 1 MiB and 10 s.",
+  "appearance.notifications.soundDefault": "Default",
+  "appearance.notifications.soundSaving": "Checking and saving sound...",
+  "appearance.notifications.soundResetting": "Restoring default sound...",
+  "appearance.notifications.soundPreview": "Preview sound for {event}",
+  "appearance.notifications.soundChange": "Choose custom sound for {event}",
+  "appearance.notifications.soundReset": "Reset sound for {event} to default",
+  "appearance.notifications.soundKind.turn_finished": "Turn finished",
+  "appearance.notifications.soundKind.turn_failed": "Turn failed",
+  "appearance.notifications.soundKind.permission": "Permission request",
+  "appearance.notifications.soundKind.question": "Agent question",
+  "appearance.notifications.soundKind.subagent_permission":
+    "Subagent permission",
+  "appearance.notifications.soundError.empty":
+    "This file is empty. Choose a non-empty MP3, WAV, OGG, M4A or FLAC clip.",
+  "appearance.notifications.soundError.unsupportedFormat":
+    "Unsupported file type. Choose an MP3, WAV, OGG, M4A or FLAC file.",
+  "appearance.notifications.soundError.tooLarge":
+    "File is too large. Choose an audio clip up to 1 MiB.",
+  "appearance.notifications.soundError.tooLong":
+    "Clip is too long. Choose a short sound up to 10 seconds.",
+  "appearance.notifications.soundError.unreadable":
+    "This browser could not decode the audio file. Try another MP3, WAV, OGG, M4A or FLAC file.",
+  "appearance.notifications.soundError.storage":
+    "Could not save the sound in this browser's storage. Previous sound was kept.",
+  "appearance.notifications.soundError.playback":
+    "Could not play the sound in this browser. Check that audio is allowed and try again.",
   "appearance.notifications.denied":
     "The browser blocks notifications for this site. Allow them in the browser's site settings, then turn the switch on.",
   "appearance.notifications.insecure":
