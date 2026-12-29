@@ -845,3 +845,82 @@ test("history settings open below Close and Escape dismisses only the menu", () 
   fireEvent.pointerDown(rows()[0]!);
   expect(d.queryByRole("menu")).toBeNull();
 });
+
+test("Alt Up and Down move between sent prompts without changing the draft", async () => {
+  render(<ChatScreen {...common} items={items} />);
+  screen.getByRole("button", { name: "Prompt history" }).focus();
+  const press = async (key: string, id: string) => {
+    fireEvent.keyDown(document.activeElement!, { key, altKey: true });
+    await waitFor(() =>
+      expect(document.activeElement?.closest("[data-row-id]")).toHaveAttribute(
+        "data-row-id",
+        id,
+      ),
+    );
+  };
+  await press("ArrowUp", "b");
+  await press("ArrowUp", "a");
+  await press("ArrowUp", "a");
+  await press("ArrowDown", "b");
+  await press("ArrowDown", "c");
+  expect(document.querySelector("#composer")).toHaveValue("unsent");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("prompt shortcuts leave editing, IME, other modifiers and dialogs alone", () => {
+  render(<ChatScreen {...common} items={items} />);
+  const up = { key: "ArrowUp", altKey: true };
+  const field = document.querySelector<HTMLTextAreaElement>("#composer")!;
+  field.focus();
+  expect(fireEvent.keyDown(field, up)).toBe(true);
+  field.blur();
+  for (const extra of [
+    { isComposing: true },
+    { ctrlKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+    { altKey: false },
+  ])
+    expect(fireEvent.keyDown(document.body, { ...up, ...extra })).toBe(true);
+  open();
+  expect(fireEvent.keyDown(document.body, up)).toBe(true);
+});
+
+test("Alt Up from an empty composer uses history paging for an unloaded prompt", async () => {
+  const load = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({ prompts: [{ turn: 0, text: "earlier" }] }),
+    ),
+  );
+  const { rerender } = render(
+    <ChatScreen
+      {...common}
+      draft=""
+      items={[user("a", "last")]}
+      userMsgIndexBase={1}
+      transcriptHasOlder
+      onLoadOlderTranscript={load}
+    />,
+  );
+  await screen.findByRole("button", { name: "Prompt history" });
+  const field = document.querySelector<HTMLTextAreaElement>("#composer")!;
+  field.focus();
+  fireEvent.keyDown(field, { key: "ArrowUp", altKey: true });
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+  rerender(
+    <ChatScreen
+      {...common}
+      draft=""
+      items={[user("old", "earlier"), user("a", "last")]}
+    />,
+  );
+  await waitFor(() =>
+    expect(document.activeElement?.closest("[data-row-id]")).toHaveAttribute(
+      "data-row-id",
+      "old",
+    ),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

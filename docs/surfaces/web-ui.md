@@ -1036,6 +1036,8 @@ On the same 3306-message session at CPU x6 in a phone viewport, the newest messa
 
 ## Prompt history
 
+Press **Alt+↑** or **Alt+↓** (**Option+↑** or **Option+↓** on macOS) in the conversation or an empty composer to jump to the previous or next prompt. The draft stays unchanged. If the prompt is on an older page, **Prompt history** opens while Coddy loads it.
+
 Press **↑** in the empty composer to copy your last message in this chat. Press **↑** again for older messages or **↓** for newer ones. One more **↓** after the newest message clears the field. If Coddy needs to load older messages, press **↑** again once they appear.
 
 Coddy copies only the text without sending it. Files from the original message stay in the chat. Any files already attached to your draft stay attached. If you edit the text, select part of it or move the cursor away from the end, the arrow keys move the cursor as usual.
