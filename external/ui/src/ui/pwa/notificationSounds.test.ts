@@ -5,6 +5,7 @@ import {
   CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY,
   DEFAULT_SOUND_CUES,
   SW_SOUND_INTERRUPT,
+  adoptServiceWorker,
   customSoundsSnapshot,
   handleNotificationSoundInterrupt,
   installNotificationAudioActivation,
@@ -962,6 +963,14 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
   test("bounded worker sound interrupt handler rejects invalid payloads, stale mutes, disabled-origin enables and never rebroadcasts", async () => {
     const audio = installFakeAudio();
     const postMessage = vi.fn();
+    const nowSpy = vi.spyOn(Date, "now");
+    const expectAck = (seq: number, workerId: string) =>
+      expect(postMessage).toHaveBeenLastCalledWith({
+        type: SW_SOUND_INTERRUPT,
+        action: "ack",
+        replyToSeq: seq,
+        workerId,
+      });
     const originalSw = navigator.serviceWorker;
     Object.defineProperty(navigator, "serviceWorker", {
       configurable: true,
@@ -1008,6 +1017,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       // Enable origin, then receive peer mute -> newer enable -> stale mute (older seq & older at).
       setNotificationSounds(true);
       const now = Date.now();
+      postMessage.mockClear();
       expect(
         handleNotificationSoundInterrupt({
           type: SW_SOUND_INTERRUPT,
@@ -1054,6 +1064,12 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       ).toBe(false);
       expect(readNotificationSoundsPreference()).toBe(true);
 
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith({
+        type: SW_SOUND_INTERRUPT,
+        action: "enable",
+        at: expect.any(Number),
+      });
+      postMessage.mockClear();
       // Handling peer signals never rebroadcasts back to the worker.
       expect(
         handleNotificationSoundInterrupt({
@@ -1063,7 +1079,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       ).toBe(true);
       expect(postMessage).not.toHaveBeenCalled();
 
-      // Invalid query payloads are rejected; valid query does not reply without failed-write mute.
+      // Only valid queries receive a neutral acknowledgement when there is no shared mute.
       expect(
         handleNotificationSoundInterrupt({
           type: SW_SOUND_INTERRUPT,
@@ -1080,9 +1096,11 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
           workerId: "w3",
         }),
       ).toBe(true);
-      expect(postMessage).not.toHaveBeenCalled();
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expectAck(0, "w3");
+      postMessage.mockClear();
 
-      // Read-denied local latch never replies to a worker query and only requests sync.
+      // A local read denial acknowledges the inquiry without reporting a shared mute.
       const getItemSpy = vi
         .spyOn(Storage.prototype, "getItem")
         .mockImplementation(() => {
@@ -1098,7 +1116,8 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
             workerId: "w3",
           }),
         ).toBe(true);
-        expect(postMessage).not.toHaveBeenCalled();
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expectAck(0, "w3");
         expect(syncNotificationSoundsWithWorker()).toBe(true);
         expect(postMessage).toHaveBeenLastCalledWith({
           type: SW_SOUND_INTERRUPT,
@@ -1166,7 +1185,8 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
             workerId: "after-restart",
           }),
         ).toBe(true);
-        expect(postMessage).not.toHaveBeenCalled();
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expectAck(0, "after-restart");
         expect(syncNotificationSoundsWithWorker()).toBe(true);
         expect(postMessage).toHaveBeenLastCalledWith({
           type: SW_SOUND_INTERRUPT,
@@ -1192,19 +1212,22 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
             workerId: "after-restart",
           }),
         ).toBe(true);
-        expect(postMessage).not.toHaveBeenCalled();
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expectAck(1, "after-restart");
       } finally {
         denied.mockRestore();
       }
       // Restoring read access alone does not grant consent after a local read failure.
       expect(readNotificationSoundsPreference()).toBe(false);
 
+      nowSpy.mockReturnValue(later + 2);
+
       // Shared mute retirement compares against the shared mute timestamp, not a
       // newer local read-failure timestamp.
       setNotificationSounds(true);
       postMessage.mockClear();
       const clockBase = Date.now() + 100;
-      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(clockBase + 10);
+      nowSpy.mockReturnValue(clockBase + 10);
       const deniedLater = vi
         .spyOn(Storage.prototype, "getItem")
         .mockImplementation(() => {
@@ -1240,99 +1263,11 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
             workerId: "clock-after",
           }),
         ).toBe(true);
-        expect(postMessage).not.toHaveBeenCalled();
+        expect(postMessage).toHaveBeenCalledTimes(1);
+        expectAck(0, "clock-after");
       } finally {
         deniedLater.mockRestore();
-        nowSpy.mockRestore();
-      }
-
-      // Genuine later persisted enable observed via storage retires shared mute for
-      // both blocked and allowed readers without erasing a newer shared mute.
-      const unsubStorage = subscribeNotificationSoundsState(() => {});
-      try {
-        setNotificationSounds(true);
-        postMessage.mockClear();
-        expect(
-          handleNotificationSoundInterrupt({
-            type: SW_SOUND_INTERRUPT,
-            action: "mute",
-            seq: 1,
-            at: Date.now() + 50,
-            workerId: "storage-future",
-          }),
-        ).toBe(true);
-        dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "off", "on");
-        expect(readNotificationSoundsPreference()).toBe(false);
-        expect(
-          handleNotificationSoundInterrupt({
-            type: SW_SOUND_INTERRUPT,
-            action: "query",
-            seq: 0,
-            workerId: "storage-future-q",
-          }),
-        ).toBe(true);
-        expect(postMessage).toHaveBeenCalledTimes(1);
-
-        setNotificationSounds(true);
-        postMessage.mockClear();
-        expect(
-          handleNotificationSoundInterrupt({
-            type: SW_SOUND_INTERRUPT,
-            action: "mute",
-            seq: 1,
-            at: Date.now(),
-            workerId: "storage-blocked",
-          }),
-        ).toBe(true);
-        const deniedStorage = vi
-          .spyOn(Storage.prototype, "getItem")
-          .mockImplementation(() => {
-            throw new DOMException("blocked", "SecurityError");
-          });
-        try {
-          dispatchRemoteStorage(
-            CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY,
-            "off",
-            "on",
-          );
-          expect(readNotificationSoundsPreference()).toBe(false);
-          expect(
-            handleNotificationSoundInterrupt({
-              type: SW_SOUND_INTERRUPT,
-              action: "query",
-              seq: 0,
-              workerId: "storage-blocked-q",
-            }),
-          ).toBe(true);
-          expect(postMessage).not.toHaveBeenCalled();
-        } finally {
-          deniedStorage.mockRestore();
-        }
-
-        setNotificationSounds(true);
-        postMessage.mockClear();
-        expect(
-          handleNotificationSoundInterrupt({
-            type: SW_SOUND_INTERRUPT,
-            action: "mute",
-            seq: 1,
-            at: Date.now(),
-            workerId: "storage-allowed",
-          }),
-        ).toBe(true);
-        dispatchRemoteStorage(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "off", "on");
-        expect(readNotificationSoundsPreference()).toBe(true);
-        expect(
-          handleNotificationSoundInterrupt({
-            type: SW_SOUND_INTERRUPT,
-            action: "query",
-            seq: 0,
-            workerId: "storage-allowed-q",
-          }),
-        ).toBe(true);
-        expect(postMessage).not.toHaveBeenCalled();
-      } finally {
-        unsubStorage();
+        nowSpy.mockReturnValue(clockBase + 11);
       }
 
       // Active failed-write mute replies to worker query and survives a failed enable,
@@ -1382,6 +1317,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       expect(postMessage).toHaveBeenCalledWith({
         type: SW_SOUND_INTERRUPT,
         action: "enable",
+        at: Date.now(),
       });
       postMessage.mockClear();
       expect(
@@ -1392,8 +1328,10 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
           workerId: "w4",
         }),
       ).toBe(true);
-      expect(postMessage).not.toHaveBeenCalled();
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      expectAck(1, "w4");
     } finally {
+      nowSpy.mockRestore();
       Object.defineProperty(navigator, "serviceWorker", {
         configurable: true,
         value: originalSw,
@@ -1574,6 +1512,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
       window.dispatchEvent(new Event("focus"));
       expect(recordedWrites).toHaveLength(0);
       setPageAttention(false);
+      window.dispatchEvent(new Event("blur"));
 
       setNotificationSounds(true);
       await replaceCustomSound(
@@ -1606,6 +1545,7 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
 
       // Local focus -> blur while decode is pending cancels stale playback permanently.
       setPageAttention(false);
+      window.dispatchEvent(new Event("blur"));
       holdDecodes = true;
       const localPending = playNotificationSound("turn_finished");
       await vi.waitFor(() => expect(pendingDecodes).toHaveLength(1));
@@ -1665,5 +1605,65 @@ describe("autoplay, mute, foreground and Telegram safety", () => {
     expect(notificationSoundsActive()).toBe(false);
     expect(await playNotificationSound("permission")).toBe(false);
     expect(audio.createdContexts).toHaveLength(0);
+  });
+
+  test("worker sync stays fail-closed across elapsed time and postMessage exceptions, resolves via adopted active worker, and ignores stale worker replies", async () => {
+    vi.useFakeTimers();
+    const audio = installFakeAudio();
+    localStorage.setItem(CODDY_UI_NOTIFY_SOUNDS_STORAGE_KEY, "on");
+
+    // Throwing postMessage on sync never authorizes stale localStorage "on".
+    const throwingWorker = {
+      postMessage: vi.fn(() => {
+        throw new Error("worker unreachable");
+      }),
+    };
+    adoptServiceWorker({
+      active: throwingWorker,
+    } as unknown as ServiceWorkerRegistration);
+    expect(syncNotificationSoundsWithWorker()).toBe(false);
+    expect(readNotificationSoundsPreference()).toBe(false);
+    expect(await previewNotificationSound("question")).toBe(false);
+
+    // Adopting a working active worker without navigator.serviceWorker.controller still syncs
+    // and never times out into positive consent.
+    const workerA = { postMessage: vi.fn() };
+    const workerB = { postMessage: vi.fn() };
+    adoptServiceWorker({
+      active: workerA,
+    } as unknown as ServiceWorkerRegistration);
+    expect(syncNotificationSoundsWithWorker()).toBe(true);
+    expect(workerA.postMessage).toHaveBeenCalledWith({
+      type: SW_SOUND_INTERRUPT,
+      action: "sync",
+    });
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(readNotificationSoundsPreference()).toBe(false);
+    expect(notificationSoundsActive()).toBe(false);
+    expect(await previewNotificationSound("question")).toBe(false);
+    expect(audio.oscillators).toHaveLength(0);
+
+    // Switching to workerB rejects stale settled from workerA and settles on workerB.
+    adoptServiceWorker({
+      active: workerB,
+    } as unknown as ServiceWorkerRegistration);
+    expect(syncNotificationSoundsWithWorker()).toBe(true);
+    expect(
+      handleNotificationSoundInterrupt(
+        { type: SW_SOUND_INTERRUPT, action: "settled", seq: 0, workerId: "wA" },
+        workerA,
+      ),
+    ).toBe(false);
+    expect(readNotificationSoundsPreference()).toBe(false);
+    expect(
+      handleNotificationSoundInterrupt(
+        { type: SW_SOUND_INTERRUPT, action: "settled", seq: 0, workerId: "wB" },
+        workerB,
+      ),
+    ).toBe(true);
+    expect(readNotificationSoundsPreference()).toBe(true);
+    expect(await previewNotificationSound("question")).toBe(true);
+    expect(audio.oscillators.length).toBeGreaterThan(0);
   });
 });

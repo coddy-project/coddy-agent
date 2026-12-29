@@ -25,6 +25,7 @@ let showNotification: ReturnType<typeof vi.fn>;
 let openWindow: ReturnType<typeof vi.fn>;
 let skipWaiting: ReturnType<typeof vi.fn>;
 let claim: ReturnType<typeof vi.fn>;
+let matchAll: ReturnType<typeof vi.fn>;
 
 function client(id: string, focused = false): FakeClient {
   return { id, focused, focus: vi.fn(async () => {}), postMessage: vi.fn() };
@@ -36,11 +37,12 @@ function boot() {
   openWindow = vi.fn(async () => null);
   skipWaiting = vi.fn();
   claim = vi.fn(async () => {});
+  matchAll = vi.fn(async () => windows);
   const self = {
     addEventListener: (type: string, fn: Listener) => listeners.set(type, fn),
     skipWaiting,
     clients: {
-      matchAll: vi.fn(async () => windows),
+      matchAll,
       claim,
       openWindow,
     },
@@ -547,6 +549,7 @@ describe("the service worker", () => {
       data: {
         type: "coddy-sound-interrupt",
         action: "mute",
+        at: Date.now(),
         seq: 999,
         forged: true,
       },
@@ -570,6 +573,7 @@ describe("the service worker", () => {
       data: {
         type: "coddy-sound-interrupt",
         action: "enable",
+        at: Date.now(),
       },
       source: { id: "tab-2" },
     });
@@ -604,6 +608,335 @@ describe("the service worker", () => {
     ).toBe(callsBefore);
   });
 
+  test("settles lone or acknowledged joins promptly and keeps an unresponsive legacy peer unresolved with bounded waitUntil until explicit enable", async () => {
+    const sync = (sourceId: string) =>
+      dispatch("message", {
+        data: { type: "coddy-sound-interrupt", action: "sync" },
+        source: { id: sourceId },
+      });
+    // Lone-client positive control settles immediately.
+    const joining = windows[0]!;
+    windows = [joining];
+    await sync(joining.id);
+    expect(joining.postMessage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: "settled", seq: 0 }),
+    );
+
+    vi.useFakeTimers();
+    try {
+      const current = client("current");
+      const legacy = client("legacy");
+      windows = [joining, current, legacy];
+      boot();
+      joining.postMessage.mockClear();
+      const waiting = sync(joining.id);
+      await Promise.resolve();
+      const query = current.postMessage.mock.lastCall![0] as {
+        workerId: string;
+        seq: number;
+      };
+      const ack = {
+        type: "coddy-sound-interrupt",
+        action: "ack",
+        workerId: query.workerId,
+        replyToSeq: query.seq,
+      };
+      await dispatch("message", { data: ack, source: { id: current.id } });
+      expect(joining.postMessage).not.toHaveBeenCalled();
+
+      // Bounded waitUntil finishes after the inquiry timer, but silence never grants consent.
+      await vi.advanceTimersByTimeAsync(1100);
+      await waiting;
+      expect(joining.postMessage).not.toHaveBeenCalled();
+
+      // Visual notifications still deliver (without silent) while sound stays blocked.
+      await notify(
+        {
+          tag: "coddy:local:sess_a:turn_finished:while-legacy-silent",
+          kind: "turn_finished",
+          sound: true,
+        },
+        joining.id,
+      );
+      expect(showNotification).toHaveBeenCalledTimes(1);
+      expect(showNotification.mock.calls[0]![1]).not.toHaveProperty("silent");
+      expect(joining.postMessage).not.toHaveBeenCalled();
+
+      // A new client joining after the timeout also stays unresolved without re-granting from silence.
+      const lateJoiner = client("late-joiner");
+      windows.push(lateJoiner);
+      await sync(lateJoiner.id);
+      expect(lateJoiner.postMessage).not.toHaveBeenCalled();
+      await notify(
+        {
+          tag: "coddy:local:sess_a:turn_finished:late-joiner-visual",
+          kind: "turn_finished",
+          sound: true,
+        },
+        lateJoiner.id,
+      );
+      expect(showNotification).toHaveBeenCalledTimes(2);
+      expect(showNotification.mock.calls[1]![1]).not.toHaveProperty("silent");
+      expect(lateJoiner.postMessage).not.toHaveBeenCalled();
+
+      // Explicit enable succeeds without any reply from the legacy peer and restores sound handoff.
+      await dispatch("message", {
+        data: {
+          type: "coddy-sound-interrupt",
+          action: "enable",
+          at: Date.now(),
+        },
+        source: { id: joining.id },
+      });
+      expect(lateJoiner.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "coddy-sound-interrupt",
+          action: "enable",
+          seq: 1,
+          workerId: query.workerId,
+        }),
+      );
+      await notify(
+        {
+          tag: "coddy:local:sess_a:turn_finished:after-explicit-enable",
+          kind: "turn_finished",
+          sound: true,
+        },
+        joining.id,
+      );
+      expect(joining.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "coddy-play-sound" }),
+      );
+      expect(showNotification.mock.calls[2]![1]).toHaveProperty("silent", true);
+
+      // All-acknowledged positive control settles immediately when every peer replies.
+      windows = [joining, current, legacy];
+      boot();
+      joining.postMessage.mockClear();
+      const cooperative = sync(joining.id);
+      await Promise.resolve();
+      const nextQuery = current.postMessage.mock.lastCall![0] as typeof query;
+      await dispatch("message", {
+        data: { ...ack, workerId: nextQuery.workerId },
+        source: { id: current.id },
+      });
+      await dispatch("message", {
+        data: { ...ack, workerId: nextQuery.workerId },
+        source: { id: legacy.id },
+      });
+      await cooperative;
+      expect(joining.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          action: "settled",
+          workerId: nextQuery.workerId,
+          seq: 0,
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("handles post-timeout ack, mute, peer departure, restart recovery and inquiry errors without granting stale permission", async () => {
+    vi.useFakeTimers();
+    const sync = (sourceId: string) =>
+      dispatch("message", {
+        data: { type: "coddy-sound-interrupt", action: "sync" },
+        source: { id: sourceId },
+      });
+    try {
+      // 1. Delayed neutral ack at 2.2s (after bounded waitUntil timeout) settles all joiners.
+      const peerA = client("peer-a");
+      const joinerC = client("joiner-c");
+      const joinerD = client("joiner-d");
+      windows = [peerA, joinerC];
+      boot();
+      const firstSync = sync(joinerC.id);
+      await Promise.resolve();
+      const q1 = peerA.postMessage.mock.lastCall![0] as {
+        workerId: string;
+        seq: number;
+      };
+      await vi.advanceTimersByTimeAsync(1100);
+      await firstSync;
+      windows.push(joinerD);
+      await sync(joinerD.id);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(joinerC.postMessage).not.toHaveBeenCalled();
+      expect(joinerD.postMessage).not.toHaveBeenCalled();
+
+      await dispatch("message", {
+        data: {
+          type: "coddy-sound-interrupt",
+          action: "ack",
+          workerId: q1.workerId,
+          replyToSeq: q1.seq,
+        },
+        source: { id: peerA.id },
+      });
+      expect(joinerC.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          action: "settled",
+          seq: 0,
+          workerId: q1.workerId,
+        }),
+      );
+      expect(joinerD.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          action: "settled",
+          seq: 0,
+          workerId: q1.workerId,
+        }),
+      );
+
+      // 2. Delayed mute at 2.2s after timeout still rehydrates mute to all joiners.
+      const peerA2 = client("peer-a");
+      const joinerC2 = client("joiner-c");
+      const joinerD2 = client("joiner-d");
+      windows = [peerA2, joinerC2];
+      boot();
+      const muteWait = sync(joinerC2.id);
+      await Promise.resolve();
+      const q2 = peerA2.postMessage.mock.lastCall![0] as {
+        workerId: string;
+        seq: number;
+      };
+      await vi.advanceTimersByTimeAsync(1100);
+      await muteWait;
+      windows.push(joinerD2);
+      await sync(joinerD2.id);
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(joinerC2.postMessage).not.toHaveBeenCalled();
+      expect(joinerD2.postMessage).not.toHaveBeenCalled();
+
+      const muteAt = Date.now() - 3000;
+      await dispatch("message", {
+        data: {
+          type: "coddy-sound-interrupt",
+          action: "mute",
+          at: muteAt,
+          workerId: q2.workerId,
+          replyToSeq: q2.seq,
+        },
+        source: { id: peerA2.id },
+      });
+      expect(joinerC2.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          action: "mute",
+          seq: 1,
+          at: muteAt,
+          workerId: q2.workerId,
+        }),
+      );
+      expect(joinerD2.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          action: "mute",
+          seq: 1,
+          at: muteAt,
+          workerId: q2.workerId,
+        }),
+      );
+
+      // 3. When an unknown silent peer departs, a subsequent sync settles remaining live windows.
+      const silent = client("silent");
+      const stayC = client("stay-c");
+      const nextD = client("next-d");
+      windows = [silent, stayC];
+      boot();
+      const departWait = sync(stayC.id);
+      await vi.advanceTimersByTimeAsync(1100);
+      await departWait;
+      expect(stayC.postMessage).not.toHaveBeenCalled();
+      windows = [stayC, nextD];
+      await sync(nextD.id);
+      expect(stayC.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+      expect(nextD.postMessage).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ action: "settled", seq: 0 }),
+      );
+
+      // 4. Inquiry exceptions (matchAll rejection or peer postMessage failure) stay fail-closed.
+      const failingPeer = client("failing");
+      const waiter = client("waiter");
+      windows = [failingPeer, waiter];
+      boot();
+      matchAll.mockRejectedValueOnce(new Error("clients unavailable"));
+      await sync(waiter.id);
+      expect(waiter.postMessage).not.toHaveBeenCalled();
+      await notify(
+        {
+          tag: "coddy:local:sess_a:turn_finished:after-matchall-error",
+          kind: "turn_finished",
+          sound: true,
+        },
+        waiter.id,
+      );
+      expect(showNotification).toHaveBeenCalledTimes(1);
+      expect(showNotification.mock.calls[0]![1]).not.toHaveProperty("silent");
+      expect(waiter.postMessage).not.toHaveBeenCalled();
+
+      failingPeer.postMessage.mockImplementationOnce(() => {
+        throw new Error("refused");
+      });
+      await sync(waiter.id);
+      expect(waiter.postMessage).not.toHaveBeenCalled();
+
+      // 5. Delayed old-worker reply waking a restarted worker does not trust stale state directly,
+      // re-queries live windows under the new worker identity, and settles all live peers.
+      const liveA = client("live-a");
+      const liveC = client("live-c");
+      windows = [liveA, liveC];
+      boot();
+      const restartedInquiry = dispatch("message", {
+        data: {
+          type: "coddy-sound-interrupt",
+          action: "ack",
+          workerId: "previous-worker-instance",
+          replyToSeq: 0,
+        },
+        source: { id: liveA.id },
+      });
+      await Promise.resolve();
+      const qRestart = liveA.postMessage.mock.lastCall![0] as {
+        action: string;
+        workerId: string;
+        seq: number;
+      };
+      expect(qRestart).toMatchObject({ action: "query", seq: 0 });
+      expect(qRestart.workerId).not.toBe("previous-worker-instance");
+      expect(liveC.postMessage).toHaveBeenCalledWith(qRestart);
+      await dispatch("message", {
+        data: {
+          type: "coddy-sound-interrupt",
+          action: "ack",
+          workerId: qRestart.workerId,
+          replyToSeq: 0,
+        },
+        source: { id: liveA.id },
+      });
+      await dispatch("message", {
+        data: {
+          type: "coddy-sound-interrupt",
+          action: "ack",
+          workerId: qRestart.workerId,
+          replyToSeq: 0,
+        },
+        source: { id: liveC.id },
+      });
+      await restartedInquiry;
+      expect(liveC.postMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          action: "settled",
+          seq: 0,
+          workerId: qRestart.workerId,
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("retains failed-write mute for joining tabs and audio dispatch gate, rehydrates on restart, and rejects stale replies", async () => {
     const tab3 = client("tab-3");
     windows = [client("tab-1"), client("tab-2"), tab3];
@@ -612,7 +945,7 @@ describe("the service worker", () => {
     // 1. tab-1 reports failed-write mute; worker retains mute and blocks audio dispatch
     // while still delivering visual notifications without claiming the audio tag or setting silent.
     await dispatch("message", {
-      data: { type: "coddy-sound-interrupt", action: "mute" },
+      data: { type: "coddy-sound-interrupt", action: "mute", at: Date.now() },
       source: { id: "tab-1" },
     });
     const combinedTag = "coddy:local:sess_a:turn_finished:muted-1";
@@ -655,7 +988,7 @@ describe("the service worker", () => {
 
     // 3. Explicit enable clears worker mute; previously unclaimed sound tag can now authorize audio.
     await dispatch("message", {
-      data: { type: "coddy-sound-interrupt", action: "enable" },
+      data: { type: "coddy-sound-interrupt", action: "enable", at: Date.now() },
       source: { id: "tab-4" },
     });
     await dispatch("message", {
@@ -685,10 +1018,11 @@ describe("the service worker", () => {
     expect(windows[0]!.postMessage).not.toHaveBeenCalled();
     expect(windows[1]!.postMessage).not.toHaveBeenCalled();
 
-    await dispatch("message", {
+    const recovery = dispatch("message", {
       data: { type: "coddy-sound-interrupt", action: "sync" },
       source: { id: "tab-3" },
     });
+    await Promise.resolve();
     expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
     expect(windows[1]!.postMessage).toHaveBeenCalledTimes(1);
     expect(windows[2]!.postMessage).not.toHaveBeenCalled();
@@ -706,11 +1040,19 @@ describe("the service worker", () => {
     });
 
     // Second sync before reply does not re-query peers.
-    await dispatch("message", {
+    const secondSync = dispatch("message", {
       data: { type: "coddy-sound-interrupt", action: "sync" },
       source: { id: "tab-3" },
     });
     expect(windows[0]!.postMessage).toHaveBeenCalledTimes(1);
+
+    await notify(
+      { tag: "while-recovering", kind: "turn_finished", sound: true },
+      "tab-3",
+    );
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification.mock.calls[0]![1]).not.toHaveProperty("silent");
+    expect(windows[2]!.postMessage).not.toHaveBeenCalled();
 
     // First peer reply rehydrates mute and delivers to tab-3; second duplicate reply is ignored.
     const muteAt = Date.now() - 500;
@@ -724,6 +1066,7 @@ describe("the service worker", () => {
       },
       source: { id: "tab-1" },
     });
+    await Promise.all([recovery, secondSync]);
     expect(windows[2]!.postMessage).toHaveBeenCalledTimes(1);
     expect(windows[2]!.postMessage).toHaveBeenCalledWith({
       type: "coddy-sound-interrupt",
@@ -747,24 +1090,26 @@ describe("the service worker", () => {
     // 5. On another restart, an explicit enable arriving before a delayed peer reply blocks re-mute.
     windows = [client("tab-1"), client("tab-2")];
     boot();
-    await dispatch("message", {
+    const secondRecovery = dispatch("message", {
       data: { type: "coddy-sound-interrupt", action: "sync" },
       source: { id: "tab-2" },
     });
+    await Promise.resolve();
     const query2 = windows[0]!.postMessage.mock.calls[0]![0] as {
       seq: number;
       workerId: string;
     };
     await dispatch("message", {
-      data: { type: "coddy-sound-interrupt", action: "enable" },
+      data: { type: "coddy-sound-interrupt", action: "enable", at: Date.now() },
       source: { id: "tab-2" },
     });
+    await secondRecovery;
     const tab2CallsBeforeStaleReply = windows[1]!.postMessage.mock.calls.length;
     await dispatch("message", {
       data: {
         type: "coddy-sound-interrupt",
         action: "mute",
-        at: Date.now(),
+        at: Date.now() - 500,
         replyToSeq: query2.seq,
         workerId: query2.workerId,
       },

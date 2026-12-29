@@ -39,14 +39,20 @@ const VALID_SOUND_INTERRUPT_ACTIONS = new Set([
   "mute",
   "enable",
   "sync",
+  "ack",
 ]);
+const STARTUP_INQUIRY_TIMEOUT_MS = 1000;
 const WORKER_INSTANCE_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 let soundStateSeq = 0;
-let soundMuted = false;
-let soundMuteSeq = 0;
 let soundMuteAt = 0;
 let lastSoundEnableAt = 0;
-let soundPeerInquiryDone = false;
+let soundInquiryState = "idle";
+let inquiryEnumerated = false;
+let pendingInquiry = null;
+const queriedPeers = new Set();
+const unansweredPeers = new Set();
+const ackedPeers = new Set();
+const waitingSyncIds = new Set();
 
 /** How long a tag counts as shown: the tabs of one browser hear an event at once. */
 const SHOWN_TAG_MS = 30 * 1000;
@@ -155,46 +161,64 @@ self.addEventListener("message", (event) => {
       return;
     }
     if (action === "attention") {
-      event.waitUntil(relaySoundInterrupt("attention", source, 0, 0));
+      event.waitUntil(
+        relaySoundInterrupt(source, { type: SOUND_INTERRUPT, action }),
+      );
       return;
     }
-    if (action === "mute") {
-      const now = Date.now();
-      const muteAt =
-        typeof msg.at === "number" && Number.isFinite(msg.at) && msg.at > 0
-          ? Math.min(msg.at, now)
-          : now;
-      if (msg.replyToSeq !== undefined) {
-        if (
-          typeof msg.replyToSeq !== "number" ||
-          !Number.isSafeInteger(msg.replyToSeq) ||
-          msg.replyToSeq < 0 ||
-          msg.workerId !== WORKER_INSTANCE_ID ||
-          soundStateSeq > msg.replyToSeq ||
-          soundMuted ||
-          muteAt < lastSoundEnableAt
-        ) {
-          return;
-        }
-      } else if (muteAt < lastSoundEnableAt) {
+    const isReply = action === "ack" || msg.replyToSeq !== undefined;
+    if (isReply) {
+      if (msg.replyToSeq !== 0 || action === "enable") {
         return;
       }
-      soundMuted = true;
-      soundMuteAt = muteAt;
-      soundPeerInquiryDone = true;
-      const seq = ++soundStateSeq;
-      soundMuteSeq = seq;
-      event.waitUntil(relaySoundInterrupt("mute", source, seq, muteAt));
+      if (msg.workerId !== WORKER_INSTANCE_ID) {
+        if (
+          typeof msg.workerId === "string" &&
+          msg.workerId.length > 0 &&
+          soundInquiryState === "idle"
+        ) {
+          event.waitUntil(handleSoundSync("", null));
+        }
+        return;
+      }
+    }
+    if (action === "ack") {
+      if (soundInquiryState !== "unresolved") {
+        return;
+      }
+      ackedPeers.add(source);
+      unansweredPeers.delete(source);
+      if (inquiryEnumerated && unansweredPeers.size === 0) {
+        event.waitUntil(settleSoundInquiryNeutral());
+      }
       return;
     }
-    const now = Date.now();
-    soundMuted = false;
-    soundMuteSeq = 0;
-    soundMuteAt = 0;
-    soundPeerInquiryDone = true;
-    lastSoundEnableAt = Math.max(lastSoundEnableAt, now);
-    const seq = ++soundStateSeq;
-    event.waitUntil(relaySoundInterrupt("enable", source, seq, now));
+    if (!Number.isFinite(msg.at) || msg.at <= 0) {
+      return;
+    }
+    const at = Math.min(msg.at, Date.now());
+    if (action === "mute") {
+      if (at < lastSoundEnableAt || (isReply && at === lastSoundEnableAt)) {
+        if (!soundMuteAt) {
+          event.waitUntil(replySoundState(source, event.source));
+        }
+        return;
+      }
+      if (at <= soundMuteAt) {
+        return;
+      }
+      soundMuteAt = at;
+    } else {
+      if (at < Math.max(soundMuteAt, lastSoundEnableAt)) {
+        return;
+      }
+      soundMuteAt = 0;
+      lastSoundEnableAt = at;
+    }
+    ++soundStateSeq;
+    soundInquiryState = "resolved";
+    clearSoundInquiryState();
+    event.waitUntil(relaySoundInterrupt(source, soundStateMessage()));
     return;
   }
   if (msg.type !== NOTIFY && msg.type !== NOTIFY_SOUND) {
@@ -230,92 +254,173 @@ async function replyWindowFocus(port) {
   }
 }
 
-async function handleSoundSync(sourceId, sourceObj) {
-  let windows;
-  try {
-    windows = await self.clients.matchAll({
-      type: "window",
-      includeUncontrolled: true,
-    });
-  } catch {
-    return;
-  }
-  if (soundMuted) {
-    const target =
-      windows.find((client) => client && client.id === sourceId) ||
-      (sourceObj && typeof sourceObj.postMessage === "function"
-        ? sourceObj
-        : null);
-    if (target) {
-      try {
-        target.postMessage({
-          type: SOUND_INTERRUPT,
-          action: "mute",
-          seq: soundMuteSeq,
-          at: soundMuteAt,
-          workerId: WORKER_INSTANCE_ID,
-        });
-      } catch {
-        /* client went away before the message landed */
-      }
-    }
-    return;
-  }
-  if (soundPeerInquiryDone || lastSoundEnableAt > 0) {
-    return;
-  }
-  const peers = windows.filter((client) => client && client.id !== sourceId);
-  if (peers.length === 0) {
-    return;
-  }
-  soundPeerInquiryDone = true;
-  const payload = {
+function soundStateMessage() {
+  return {
     type: SOUND_INTERRUPT,
-    action: "query",
+    action: soundMuteAt ? "mute" : lastSoundEnableAt ? "enable" : "settled",
     seq: soundStateSeq,
     workerId: WORKER_INSTANCE_ID,
+    ...(soundStateSeq ? { at: soundMuteAt || lastSoundEnableAt } : {}),
   };
-  for (const client of peers) {
-    try {
-      client.postMessage(payload);
-    } catch {
-      /* client went away before the message landed */
-    }
+}
+
+function postSoundInterrupt(client, payload) {
+  try {
+    client?.postMessage(payload);
+    return true;
+  } catch {
+    return false;
   }
 }
 
-async function relaySoundInterrupt(action, sourceId, seq, at) {
-  let windows;
+function soundWindows() {
+  return self.clients.matchAll({ type: "window", includeUncontrolled: true });
+}
+
+async function replySoundState(sourceId, source) {
   try {
-    windows = await self.clients.matchAll({
-      type: "window",
-      includeUncontrolled: true,
-    });
+    const client =
+      typeof source?.postMessage === "function"
+        ? source
+        : (await soundWindows()).find((client) => client.id === sourceId);
+    postSoundInterrupt(client, soundStateMessage());
   } catch {
+    /* clients are unavailable */
+  }
+}
+
+function releasePendingInquiry() {
+  if (!pendingInquiry) return;
+  const inquiry = pendingInquiry;
+  pendingInquiry = null;
+  clearTimeout(inquiry.timer);
+  inquiry.resolve();
+}
+
+function clearSoundInquiryState() {
+  inquiryEnumerated = false;
+  queriedPeers.clear();
+  unansweredPeers.clear();
+  ackedPeers.clear();
+  waitingSyncIds.clear();
+  releasePendingInquiry();
+}
+
+async function settleSoundInquiryNeutral(knownWindows) {
+  if (soundInquiryState === "resolved") return;
+  let windows = knownWindows;
+  if (!windows) {
+    try {
+      windows = await soundWindows();
+    } catch {
+      releasePendingInquiry();
+      return;
+    }
+  }
+  if (soundInquiryState === "resolved" || soundStateSeq > 0) return;
+  soundInquiryState = "resolved";
+  clearSoundInquiryState();
+  const settled = soundStateMessage();
+  for (const client of windows) {
+    postSoundInterrupt(client, settled);
+  }
+}
+
+async function querySoundPeers(sourceId, inquiry) {
+  try {
+    const windows = await soundWindows();
+    if (soundInquiryState === "resolved" || pendingInquiry !== inquiry) {
+      return;
+    }
+    inquiryEnumerated = false;
+    const liveIds = new Set(windows.map((client) => client.id));
+    for (const id of [...unansweredPeers]) {
+      if (!liveIds.has(id)) unansweredPeers.delete(id);
+    }
+    for (const id of [...queriedPeers]) {
+      if (!liveIds.has(id)) queriedPeers.delete(id);
+    }
+    for (const id of [...ackedPeers]) {
+      if (!liveIds.has(id)) ackedPeers.delete(id);
+    }
+    for (const id of [...waitingSyncIds]) {
+      if (!liveIds.has(id)) waitingSyncIds.delete(id);
+    }
+    const peers = windows.filter(
+      (client) =>
+        client.id !== sourceId &&
+        !ackedPeers.has(client.id) &&
+        !waitingSyncIds.has(client.id),
+    );
+    for (const client of peers) {
+      unansweredPeers.add(client.id);
+    }
+    const query = { ...soundStateMessage(), action: "query" };
+    let sentNewQuery = false;
+    for (const client of peers) {
+      if (soundInquiryState === "resolved" || pendingInquiry !== inquiry) {
+        return;
+      }
+      if (!queriedPeers.has(client.id)) {
+        if (postSoundInterrupt(client, query)) {
+          queriedPeers.add(client.id);
+          sentNewQuery = true;
+        }
+      }
+    }
+    if (soundInquiryState === "resolved" || pendingInquiry !== inquiry) {
+      return;
+    }
+    inquiryEnumerated = true;
+    if (unansweredPeers.size === 0) {
+      await settleSoundInquiryNeutral(windows);
+      return;
+    }
+    if (!sentNewQuery && pendingInquiry === inquiry) {
+      releasePendingInquiry();
+    }
+  } catch {
+    if (pendingInquiry === inquiry) releasePendingInquiry();
+  }
+}
+
+async function handleSoundSync(sourceId, source) {
+  if (soundInquiryState === "resolved") {
+    if (sourceId) await replySoundState(sourceId, source);
     return;
   }
-  const payload =
-    seq > 0
-      ? {
-          type: SOUND_INTERRUPT,
-          action,
-          seq,
-          at,
-          workerId: WORKER_INSTANCE_ID,
-        }
-      : {
-          type: SOUND_INTERRUPT,
-          action,
-        };
-  for (const client of windows) {
-    if (!client || client.id === sourceId) {
-      continue;
+  if (sourceId) {
+    waitingSyncIds.add(sourceId);
+    unansweredPeers.delete(sourceId);
+  }
+  if (pendingInquiry) {
+    await pendingInquiry.promise;
+    return;
+  }
+  soundInquiryState = "unresolved";
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  const inquiry = {
+    promise,
+    resolve,
+    timer: setTimeout(releasePendingInquiry, STARTUP_INQUIRY_TIMEOUT_MS),
+  };
+  pendingInquiry = inquiry;
+  await querySoundPeers(sourceId, inquiry);
+  if (pendingInquiry === inquiry) {
+    await inquiry.promise;
+  }
+}
+
+async function relaySoundInterrupt(sourceId, payload) {
+  try {
+    for (const client of await soundWindows()) {
+      if (client.id !== sourceId) postSoundInterrupt(client, payload);
     }
-    try {
-      client.postMessage(payload);
-    } catch {
-      /* client went away before the message landed */
-    }
+  } catch {
+    /* clients are unavailable */
   }
 }
 
@@ -333,7 +438,13 @@ async function handleAttention(msg, sourceId, wantsVisual, wantsSound) {
 
   pruneShownTags(Date.now());
   let soundHandled = Boolean(soundKey && shownTags.has(`sound:${soundKey}`));
-  if (wantsSound && !soundMuted && !soundHandled && sourceId) {
+  if (
+    wantsSound &&
+    !soundMuteAt &&
+    soundInquiryState !== "unresolved" &&
+    !soundHandled &&
+    sourceId
+  ) {
     const sourceClient = windows.find((client) => client.id === sourceId);
     if (sourceClient && claimRecentTag("sound", soundKey)) {
       const payload = {

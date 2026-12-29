@@ -16,6 +16,7 @@ import {
   adoptServiceWorker,
   emitOpen,
   emitPlaySound,
+  resetLocalNotificationSoundsForTests,
   type FocusCheckWorker,
 } from "./notifications";
 import {
@@ -28,19 +29,6 @@ let started = false;
 let registrationSeq = 0;
 let syncedWorker: FocusCheckWorker | null = null;
 let cleanupListeners: (() => void) | null = null;
-
-function messageSourceWorker(
-  source: MessageEventSource | null,
-  controller: ServiceWorker | null | undefined,
-): FocusCheckWorker | null {
-  if (
-    source &&
-    typeof (source as { postMessage?: unknown }).postMessage === "function"
-  ) {
-    return source as FocusCheckWorker;
-  }
-  return activeServiceWorker() ?? controller ?? null;
-}
 
 /** registerServiceWorker runs once per page, after the app has mounted. */
 export function registerServiceWorker(): void {
@@ -87,21 +75,24 @@ export function registerServiceWorker(): void {
       return;
     }
     if (data.type === SW_PLAY_SOUND) {
-      void emitPlaySound(data.kind, env, {
-        eventGeneration: data.eventGeneration,
-        worker: messageSourceWorker(msgEvent.source, container.controller),
-      });
+      const worker = activeServiceWorker();
+      if (worker && (!msgEvent.source || msgEvent.source === worker)) {
+        void emitPlaySound(data.kind, env, {
+          eventGeneration: data.eventGeneration,
+          worker,
+        });
+      }
       return;
     }
     if (data.type === SW_SOUND_INTERRUPT) {
-      handleNotificationSoundInterrupt(
-        data,
-        messageSourceWorker(msgEvent.source, container.controller),
-      );
+      const worker = activeServiceWorker();
+      if (worker && msgEvent.source === worker) {
+        handleNotificationSoundInterrupt(data, worker);
+      }
     }
   };
   const onControllerChange = () => {
-    syncWithWorker(container.controller);
+    syncWithWorker(activeServiceWorker());
   };
   container.addEventListener("message", onMessage);
   container.addEventListener("controllerchange", onControllerChange);
@@ -110,7 +101,7 @@ export function registerServiceWorker(): void {
     container.removeEventListener?.("controllerchange", onControllerChange);
     cleanupListeners = null;
   };
-  syncWithWorker(container.controller);
+  syncWithWorker(activeServiceWorker());
   container
     .register("/sw.js", { scope: "/" })
     .then((reg) => {
@@ -118,7 +109,7 @@ export function registerServiceWorker(): void {
         return;
       }
       adoptServiceWorker(reg);
-      syncWithWorker(container.controller ?? reg?.active ?? null);
+      syncWithWorker(activeServiceWorker());
     })
     .catch(() => {
       /* the page notifies by itself */
@@ -131,5 +122,6 @@ export function resetServiceWorkerForTests(): void {
   cleanupListeners?.();
   syncedWorker = null;
   adoptServiceWorker(null);
+  resetLocalNotificationSoundsForTests();
   started = false;
 }

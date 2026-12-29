@@ -26,6 +26,8 @@ import {
   type AttentionKind,
 } from "./attentionState";
 import {
+  activeServiceWorker,
+  adoptServiceWorker,
   currentNotificationEventGeneration,
   notificationSoundsActive,
   playNotificationSound,
@@ -33,6 +35,8 @@ import {
 
 export {
   ATTENTION_KINDS,
+  activeServiceWorker,
+  adoptServiceWorker,
   isAttentionKind,
   pageHasAttention,
   type AttentionKind,
@@ -50,6 +54,25 @@ export const SW_PLAY_SOUND = "coddy-play-sound";
 export const SW_CHECK_FOCUS = "coddy-check-focus";
 
 const FOCUS_CHECK_TIMEOUT_MS = 250;
+const LOCAL_SOUND_DEDUP_MS = 30 * 1000;
+
+const recentLocalSounds = new Map<string, number>();
+
+export function resetLocalNotificationSoundsForTests(): void {
+  recentLocalSounds.clear();
+}
+
+function claimRecentLocalSound(soundKey: string): boolean {
+  const now = Date.now();
+  for (const [seen, at] of recentLocalSounds) {
+    if (now - at > LOCAL_SOUND_DEDUP_MS) recentLocalSounds.delete(seen);
+  }
+  if (recentLocalSounds.has(soundKey)) {
+    return false;
+  }
+  recentLocalSounds.set(soundKey, now);
+  return true;
+}
 
 /**
  * ATTENTION_EVENT is fired on the window when a notice is shown: a session
@@ -116,20 +139,6 @@ function writeNotifyCookie(on: boolean): void {
       ? "; Secure"
       : "";
   document.cookie = `${CODDY_UI_NOTIFY_COOKIE}=on; Path=/; Max-Age=${MAX_AGE_SECONDS}; SameSite=Lax${secure}`;
-}
-
-let workerRegistration: ServiceWorkerRegistration | null = null;
-
-/** adoptServiceWorker hands notices to the registered worker (serviceWorker.ts). */
-export function adoptServiceWorker(
-  reg: ServiceWorkerRegistration | null,
-): void {
-  workerRegistration = reg;
-}
-
-/** activeServiceWorker is the worker a notice goes to, or null. */
-export function activeServiceWorker(): ServiceWorker | null {
-  return workerRegistration?.active ?? null;
 }
 
 const listeners = new Set<() => void>();
@@ -316,7 +325,9 @@ export function notifyAttention(notice: AttentionNotice): boolean {
       // Chrome on Android constructs no notification without a service worker.
     }
   }
-  if (sound) {
+  let soundDispatched = false;
+  if (sound && claimRecentLocalSound(soundKey)) {
+    soundDispatched = true;
     try {
       void playNotificationSound(notice.kind, {
         source: "event",
@@ -326,7 +337,7 @@ export function notifyAttention(notice: AttentionNotice): boolean {
       /* never let audio failure affect visual delivery */
     }
   }
-  return visualDispatched || sound;
+  return visualDispatched || soundDispatched;
 }
 
 const openListeners = new Set<(sessionId: string) => void>();
