@@ -176,8 +176,8 @@
           </div>
           <div></div>
           <div class="box purple">
-            <span class="num">8</span>merge the chain if it is too long
-            <small>over a third of the session's window: the earliest rows retold as one (compaction chain diagram)</small>
+            <span class="num">8</span>try a merge above 33% of the window
+            <small>adjacent blocks of equal depth only; keep the first and newest blocks intact</small>
           </div>
           <div class="no">failed: the chain stays as it was, the compaction is done</div>
           <div class="box green"><span class="num">9</span>after the row is in (panel 6)</div>
@@ -240,8 +240,8 @@
             <div class="box green">the head, as the turn sent it</div>
             <div class="box amber">Summarize the conversation above... (request-only)</div>
             <p class="note" style="margin: 6px 0 0; font-size: 12.5px">
-              + the words after <code>/compact</code>, the session goal. One request: the provider reads the rest
-              back from the cache the turn wrote.
+              + the words after <code>/compact</code>, the session goal. The provider can reuse the prefix
+              if it is still cached.
             </p>
           </div>
           <div class="box blue">

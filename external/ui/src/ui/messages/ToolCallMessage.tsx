@@ -55,6 +55,29 @@ import { formatStepDuration } from "./formatStepDuration";
 import { ToolImagePreviews } from "./ToolImagePreviews";
 import { ToolArtifactCards } from "./ToolArtifactCards";
 
+const LEGACY_MAX_TOKENS_CUTOFF =
+  "not run: the call was cut off at the model's output limit (max_tokens) before its arguments were complete";
+
+function maxTokensToolCutoff(data: unknown, display: unknown, result: string) {
+  const candidates = [data, display];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const value = candidate as Record<string, unknown>;
+    if (value.kind !== "max_tokens_tool_cutoff") continue;
+    const maxTokens = Number(value.max_tokens);
+    return Number.isFinite(maxTokens) && maxTokens > 0
+      ? Math.floor(maxTokens)
+      : undefined;
+  }
+  const normalized = result.trim().toLowerCase();
+  if (normalized === LEGACY_MAX_TOKENS_CUTOFF) return undefined;
+  const outputLimit = normalized.match(
+    /^tool not run: the model hit its max_tokens output limit \((\d+)\)/,
+  );
+  if (outputLimit) return Number(outputLimit[1]);
+  return null;
+}
+
 /**
  * What the `question` tool put up, as it put it up: every question with the
  * options behind their own letters, the free-answer slot unless the question
@@ -313,6 +336,11 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     [props.argsText, props.kind, props.title, props.todoPlan, t],
   );
   const status = (props.status || "").toLowerCase();
+  const cutoffMaxTokens =
+    status === "failed"
+      ? maxTokensToolCutoff(props.data, props.display, props.resultText || "")
+      : null;
+  const toolCutoff = cutoffMaxTokens !== null;
   const pendingLike = status === "pending" || status === "in_progress";
   const terminalStatus =
     status === "completed" || status === "failed" || status === "cancelled";
@@ -749,6 +777,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     (showToolPreview || !!spawnAgent) && (showPatchResult || showResult);
   const hasBody =
     showInputDraft ||
+    toolCutoff ||
     !!schedulerCard ||
     structuredCard ||
     !!spawnAgent ||
@@ -788,7 +817,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
       </span>,
     );
   }
-  if (status === "failed") {
+  if (status === "failed" && !toolCutoff) {
     trailElements.push(
       <span
         key="failed"
@@ -826,146 +855,168 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
       data-status={props.status}
       data-row-id={props.rowId}
     >
-      <details
-        className="thinking-details coddy-tool-details"
-        data-testid={`tool-details-${props.toolCallId}`}
-        onToggle={(e) => setDetailsOpen(e.currentTarget.open)}
-      >
-        <summary
-          className="thinking-summary"
-          aria-label={t("messages.toolSummaryAriaLabel")}
-        >
-          <span className="thinking-left">
-            <Chevron className="thinking-chevron" />
-            <span
-              className={
-                summaryTarget
-                  ? "thinking-head"
-                  : "thinking-head thinking-head--targetless"
-              }
-            >
-              <span className="thinking-label">{displayLabel}</span>
-              {!summaryTarget ? (
-                trailElements.map((element, index) => (
-                  <Fragment key={index}> {element}</Fragment>
-                ))
-              ) : trailElements.length > 0 ? (
-                <span
-                  className={
-                    status === "failed"
-                      ? "thinking-trail thinking-trail--failed"
-                      : "thinking-trail"
-                  }
-                >
-                  {trailElements}
-                </span>
-              ) : null}
-            </span>
-          </span>
-        </summary>
-        {hasBody ? (
+      {toolCutoff ? (
+        <div className="tool-cutoff-row" data-testid="tool-cutoff-row">
+          <span className="thinking-label">{displayLabel}</span>
           <div
-            className={[
-              "thinking-body coddy-tool-call-body",
-              isQuestionTool && "coddy-tool-call-body--question",
-              hasConnectedResult && "coddy-tool-call-body--connected-result",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            aria-label={t("messages.toolDetailsAriaLabel")}
+            className="tool-cutoff-info"
+            role="status"
+            data-testid="tool-cutoff-info"
           >
-            {showInputDraft ? (
-              <pre
-                className="structured-tool-output"
-                data-testid="tool-input-draft"
-              >
-                {props.inputPreview}
-              </pre>
-            ) : null}
-            {!showInputDraft && isQuestionTool ? (
-              <QuestionToolTimelineReadout
-                argsText={props.argsText}
-                resultText={resultBody}
-                status={props.status}
-              />
-            ) : null}
-            {!showInputDraft && showToolPreview ? (
-              <PermissionToolPreview
-                preview={toolPreview}
-                interactive={false}
-                overflowControls={isLargePreviewTool}
-                toolStatus={status}
-              />
-            ) : null}
-            {!showInputDraft && spawnAgent ? (
-              <SpawnAgentCard details={spawnAgent} />
-            ) : null}
-            {!showInputDraft && schedulerCard ? (
-              <SchedulerToolCard readout={schedulerCard} status={status} />
-            ) : null}
-            {!showInputDraft && structuredCard ? (
-              <StructuredToolCard
-                name={rawName}
-                task={props.referencedTask}
-                argsText={props.argsText}
-                resultText={resultBody}
-                status={status}
-                // A truncated answer caps the card's body, not the card: the bar
-                // naming the call stays in view while the body scrolls.
-                bodyRef={resultViewportRef}
-                bodyClassName={
-                  useTallViewport
-                    ? `tool-result-viewport tool-result-viewport--tall tool-result-viewport--${viewportMode}`
-                    : undefined
+            <p>
+              {cutoffMaxTokens
+                ? t("messages.toolCutoff.limit", {
+                    maxTokens: String(cutoffMaxTokens),
+                  })
+                : t("messages.toolCutoff.unknownLimit")}
+            </p>
+            <p>{t("messages.toolCutoff.unchanged")}</p>
+            <p>{t("messages.toolCutoff.guidance")}</p>
+          </div>
+        </div>
+      ) : null}
+      {!toolCutoff ? (
+        <details
+          className="thinking-details coddy-tool-details"
+          data-testid={`tool-details-${props.toolCallId}`}
+          onToggle={(e) => setDetailsOpen(e.currentTarget.open)}
+        >
+          <summary
+            className="thinking-summary"
+            aria-label={t("messages.toolSummaryAriaLabel")}
+          >
+            <span className="thinking-left">
+              <Chevron className="thinking-chevron" />
+              <span
+                className={
+                  summaryTarget
+                    ? "thinking-head"
+                    : "thinking-head thinking-head--targetless"
                 }
-              />
-            ) : null}
-            {showPatchResult || showResult ? (
-              <div
-                className={[
-                  "tool-call-result-card",
-                  status === "failed" && "tool-call-result-card--failed",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                aria-label={t("messages.toolResultAriaLabel")}
               >
+                <span className="thinking-label">{displayLabel}</span>
+                {!summaryTarget ? (
+                  trailElements.map((element, index) => (
+                    <Fragment key={index}> {element}</Fragment>
+                  ))
+                ) : trailElements.length > 0 ? (
+                  <span
+                    className={
+                      status === "failed"
+                        ? "thinking-trail thinking-trail--failed"
+                        : "thinking-trail"
+                    }
+                  >
+                    {trailElements}
+                  </span>
+                ) : null}
+              </span>
+            </span>
+          </summary>
+          {hasBody ? (
+            <div
+              className={[
+                "thinking-body coddy-tool-call-body",
+                isQuestionTool && "coddy-tool-call-body--question",
+                hasConnectedResult && "coddy-tool-call-body--connected-result",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              aria-label={t("messages.toolDetailsAriaLabel")}
+            >
+              {showInputDraft ? (
+                <pre
+                  className="structured-tool-output"
+                  data-testid="tool-input-draft"
+                >
+                  {props.inputPreview}
+                </pre>
+              ) : null}
+              {!showInputDraft && isQuestionTool ? (
+                <QuestionToolTimelineReadout
+                  argsText={props.argsText}
+                  resultText={resultBody}
+                  status={props.status}
+                />
+              ) : null}
+              {!showInputDraft && showToolPreview ? (
+                <PermissionToolPreview
+                  preview={toolPreview}
+                  interactive={false}
+                  overflowControls={isLargePreviewTool}
+                  toolStatus={status}
+                />
+              ) : null}
+              {!showInputDraft && spawnAgent ? (
+                <SpawnAgentCard details={spawnAgent} />
+              ) : null}
+              {!showInputDraft && schedulerCard ? (
+                <SchedulerToolCard readout={schedulerCard} status={status} />
+              ) : null}
+              {!showInputDraft && structuredCard ? (
+                <StructuredToolCard
+                  name={rawName}
+                  task={props.referencedTask}
+                  argsText={props.argsText}
+                  resultText={resultBody}
+                  status={status}
+                  // A truncated answer caps the card's body, not the card: the bar
+                  // naming the call stays in view while the body scrolls.
+                  bodyRef={resultViewportRef}
+                  bodyClassName={
+                    useTallViewport
+                      ? `tool-result-viewport tool-result-viewport--tall tool-result-viewport--${viewportMode}`
+                      : undefined
+                  }
+                />
+              ) : null}
+              {showPatchResult || showResult ? (
                 <div
-                  ref={resultViewportRef}
-                  data-testid="tool-result-viewport"
                   className={[
-                    "tool-call-result-content",
-                    showSkillBody && "tool-call-result-content--markdown",
-                    useTallViewport &&
-                      `tool-result-viewport tool-result-viewport--tall tool-result-viewport--${viewportMode}`,
+                    "tool-call-result-card",
+                    status === "failed" && "tool-call-result-card--failed",
                   ]
                     .filter(Boolean)
                     .join(" ")}
+                  aria-label={t("messages.toolResultAriaLabel")}
                 >
-                  {searchReport && searchReport.engines.length > 0 ? (
-                    <WebSearchEngines report={searchReport} />
-                  ) : null}
-                  {searchLoading ? (
-                    <div
-                      className="tool-result-loading"
-                      data-testid="tool-result-loading"
-                    >
-                      {t("messages.toolLoading")}
-                    </div>
-                  ) : showSkillBody ? (
-                    <Markdown text={markdownResultBody ?? resultBody} />
-                  ) : (
-                    <pre className="tool-result-pre">{resultBody}</pre>
-                  )}
+                  <div
+                    ref={resultViewportRef}
+                    data-testid="tool-result-viewport"
+                    className={[
+                      "tool-call-result-content",
+                      showSkillBody && "tool-call-result-content--markdown",
+                      useTallViewport &&
+                        `tool-result-viewport tool-result-viewport--tall tool-result-viewport--${viewportMode}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    {searchReport && searchReport.engines.length > 0 ? (
+                      <WebSearchEngines report={searchReport} />
+                    ) : null}
+                    {searchLoading ? (
+                      <div
+                        className="tool-result-loading"
+                        data-testid="tool-result-loading"
+                      >
+                        {t("messages.toolLoading")}
+                      </div>
+                    ) : showSkillBody ? (
+                      <Markdown text={markdownResultBody ?? resultBody} />
+                    ) : (
+                      <pre className="tool-result-pre">{resultBody}</pre>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ) : null}
-            {toggleButton ? (
-              <div className="tool-result-toggle-row">{toggleButton}</div>
-            ) : null}
-          </div>
-        ) : null}
-      </details>
+              ) : null}
+              {toggleButton ? (
+                <div className="tool-result-toggle-row">{toggleButton}</div>
+              ) : null}
+            </div>
+          ) : null}
+        </details>
+      ) : null}
       {status === "completed" && props.images && props.images.length > 0 ? (
         <ToolImagePreviews images={props.images} />
       ) : null}

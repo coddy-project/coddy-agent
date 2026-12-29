@@ -1454,6 +1454,12 @@ Every other built-in tool that answers in a known shape, and every tool of an MC
 
 A failed or cancelled call, and one whose arguments do not parse, keeps the raw panels. A truncated answer caps the card's body under the same **More…** / **Less** controls, so the bar stays in view.
 
+If the model reaches its output limit before it finishes the arguments, Coddy skips that call. Earlier calls may already have changed files. The card shows `max_tokens` when known. Reasoning can use part of this budget. Raise `models[].max_tokens` in **Settings** or lower the reasoning level, then retry. For a large file, ask the model to write it in parts.
+
+![A tool row cut off at the output limit: the limit and the guidance instead of an error](../assets/web-ui/tool-output-limit-dark-1280.png)
+
+*Coddy skipped a write at the 4096-token limit*
+
 ![Structured cards in the dark transcript: an http request through a proxy, the background task list and a task's output](../assets/web-ui/tool-structured-cards-dark-1280.png)
 
 *An http request, the background task list and a task's output*
