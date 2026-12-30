@@ -143,6 +143,43 @@ func TestPortableArchiveBusyAndLinks(t *testing.T) {
 	}
 }
 
+func TestPortableArchiveNormalizesTags(t *testing.T) {
+	m := archiveManager(t)
+	id, dir := archiveSeed(t, m)
+	raw := []string{"#Release", "release", strings.Repeat("я", 48), "a", "b", "c", "d", "e", "f", "g"}
+	want := NormalizeTags(raw)
+	meta, err := json.Marshal(SessionMeta{ID: id, Version: 1, Mode: string(ModeAgent), Tags: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivePut(t, dir, sessionMetaFile, meta)
+	check := func(tags []string, err error) {
+		t.Helper()
+		if err != nil || !slices.Equal(tags, want) {
+			t.Errorf("want %q, got %q, err %v", want, tags, err)
+		}
+	}
+	info, err := m.ExportSessionArchive(t.Context(), id, nil)
+	check(info.Tags, err)
+	// Bypass export sanitization, as an archive from an external source can.
+	var buf bytes.Buffer
+	manifest := archiveManifest{Format: archiveFormat, Version: 1, Files: []archiveEntry{
+		{Path: "session/session.json"}, {Path: "session/messages.json"},
+	}}
+	if _, err := writeArchive(t.Context(), &buf, dir, manifest); err != nil {
+		t.Fatal(err)
+	}
+	for _, preview := range []bool{true, false} {
+		info, err = m.ImportSessionArchive(t.Context(), bytes.NewReader(buf.Bytes()), ArchiveDestination{CWD: t.TempDir(), Preview: preview})
+		check(info.Tags, err)
+	}
+	saved, err := m.store.ReadSnapshot(info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(saved.Meta.Tags, nil)
+}
+
 func TestPortableArchiveRejectsInvalid(t *testing.T) {
 	dst := archiveManager(t)
 	dest := ArchiveDestination{CWD: t.TempDir()}

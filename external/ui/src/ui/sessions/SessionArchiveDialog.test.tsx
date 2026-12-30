@@ -39,6 +39,7 @@ afterEach(() => {
 const source = {
   id: "source",
   title: "Archived chat",
+  tags: ["release", "review"],
   cwd: "/source",
   model: "source-model",
   createdAt: "2026-01-01T12:00:00Z",
@@ -46,6 +47,7 @@ const source = {
   files: 2,
   bytes: 42,
   dependencies: ["/not/copied"],
+  excluded: ["search.txt", "subagents/sess_notes/search.txt"],
   modelAvailable: false,
 };
 
@@ -70,6 +72,86 @@ function mount(
   return onImported;
 }
 
+it("keeps just the chat summary visible until the export details are opened", async () => {
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValue(Response.json(source));
+  mount(request, { kind: "export", id: "source" });
+  const preview = await screen.findByTestId("session-archive-preview");
+  expect(preview).toHaveTextContent("Archived chat");
+  expect(screen.getByText("release")).toBeVisible();
+  expect(screen.getByText("review")).toBeVisible();
+  expect(preview.querySelector("time")).toHaveAttribute(
+    "datetime",
+    source.updatedAt,
+  );
+  const toggle = screen.getByRole("button", {
+    name: "Details",
+    expanded: false,
+  });
+  const details = document.getElementById(
+    toggle.getAttribute("aria-controls")!,
+  );
+  expect(details).not.toBeVisible();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(details).toBeVisible();
+  expect(screen.getByText(/^search\.txt/).textContent).toBe(
+    source.excluded.join("\n"),
+  );
+  for (const value of [
+    "relay/node-b",
+    source.cwd,
+    source.model,
+    "search.txt",
+    "/not/copied",
+    "42",
+  ]) {
+    expect(details).toHaveTextContent(value);
+  }
+  fireEvent.click(toggle);
+  expect(details).not.toBeVisible();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it("handles an older, untagged chat without exposing raw metadata in the summary", async () => {
+  mount(
+    async () =>
+      Response.json({
+        ...source,
+        title: "",
+        tags: undefined,
+        createdAt: "",
+        updatedAt: "",
+      }),
+    { kind: "export", id: "source" },
+  );
+  const preview = await screen.findByTestId("session-archive-preview");
+  expect(preview).toHaveTextContent("Untitled session");
+  expect(preview.querySelector("time")).toBeNull();
+  expect(preview.querySelector(".session-tag")).toBeNull();
+});
+
+it("folds the details again when a different ZIP is selected", async () => {
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValueOnce(Response.json(source))
+    .mockResolvedValueOnce(Response.json({ ...source, title: "Second chat" }));
+  mount(request, { kind: "import", cwd: "/destination" });
+  const picker = screen.getByLabelText("ZIP archive");
+  const pick = (name: string) =>
+    fireEvent.change(picker, { target: { files: [new File(["zip"], name)] } });
+  pick("first.zip");
+  fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+  expect(screen.getByText(source.cwd)).toBeVisible();
+  pick("second.zip");
+  expect(await screen.findByText("Second chat")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Details" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+});
+
 it("previews source metadata, accepts an explicit project, and opens the new id", async () => {
   const request = vi
     .fn<ArchiveRequest>()
@@ -81,6 +163,8 @@ it("previews source metadata, accepts an explicit project, and opens the new id"
       ),
     );
   const onImported = mount(request, { kind: "import", cwd: "/destination" });
+  expect(screen.getByText(/relay\/node-b/)).toBeVisible();
+  expect(request).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("Project"), {
     target: { value: "saved" },
   });
@@ -90,6 +174,11 @@ it("previews source metadata, accepts an explicit project, and opens the new id"
     target: { files: [file] },
   });
   expect(await screen.findByText("Archived chat")).toBeVisible();
+  expect(screen.getByText("review")).toBeVisible();
+  expect(screen.getByText(/\/not\/copied/)).not.toBeVisible();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Details", expanded: false }),
+  );
   expect(screen.getByText(/\/not\/copied/)).toBeVisible();
   expect(screen.getByText(/relay\/node-b/)).toBeVisible();
   const restore = screen.getByRole("button", {
@@ -214,7 +303,7 @@ it("offers export but never import in the session menu", async () => {
   expect(
     screen.queryByRole("menuitem", { name: /Import session/ }),
   ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("menuitem", { name: /Export session/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Export" }));
   await screen.findByText("Archived chat");
   expect(request.mock.lastCall?.[0]).toBe(
     "/coddy/sessions/row/export?preview=1",
@@ -242,7 +331,7 @@ it("imports into the folder from its menu, not the project of a chat in it", asy
   );
   fireEvent.click(trigger);
   expect(
-    screen.queryByRole("menuitem", { name: /Export session/ }),
+    screen.queryByRole("menuitem", { name: "Export" }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("menuitem", { name: /Import session/ }));
   expect(await screen.findByLabelText("Destination folder")).toHaveValue(
@@ -278,9 +367,7 @@ it("keeps just one actions menu when keyboard focus moves to a session", () => {
   sessionTrigger.focus();
   fireEvent.click(sessionTrigger);
   expect(screen.getAllByRole("menu")).toHaveLength(1);
-  expect(
-    screen.getByRole("menuitem", { name: /Export session/ }),
-  ).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Export" })).toBeVisible();
 });
 
 it("opens the folder menu at the pointer without folding the group or starting a transfer", () => {
@@ -336,9 +423,7 @@ it.each([undefined, "1"])(
         }),
       );
     mount(request, { kind: "export", id: "source" });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Download archive" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Export" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /64 MiB.*streaming/i,
     );
@@ -357,9 +442,7 @@ it("uses the session ID when the download has no filename header", async () => {
       new Response("zip", { headers: { "Content-Type": "application/zip" } }),
     );
   mount(request, { kind: "export", id: "source" });
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Download archive" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Export" }));
   expect(await screen.findByRole("link", { name: "Save ZIP" })).toHaveAttribute(
     "download",
     "coddy-session-source.zip",
@@ -383,9 +466,7 @@ it.each([false, true])(
         }),
       );
     mount(request, { kind: "export", id: "source" });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Download archive" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: "Export" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Archive transfer failed",
     );

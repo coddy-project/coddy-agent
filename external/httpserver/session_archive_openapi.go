@@ -7,6 +7,7 @@ func mergeSessionArchiveOpenAPI(doc map[string]interface{}) {
 	str := map[string]interface{}{"type": "string"}
 	info := map[string]interface{}{"type": "object", "required": []string{"id", "title", "cwd", "model", "createdAt", "updatedAt", "files", "bytes"}, "properties": map[string]interface{}{
 		"id": str, "title": str, "cwd": str, "model": str, "createdAt": str, "updatedAt": str,
+		"tags":  map[string]interface{}{"type": "array", "items": str, "description": "Root conversation tags; omitted when empty."},
 		"files": map[string]interface{}{"type": "integer"}, "bytes": map[string]interface{}{"type": "integer", "format": "int64"},
 		"excluded": map[string]interface{}{"type": "array", "items": str}, "dependencies": map[string]interface{}{"type": "array", "items": str}, "modelAvailable": map[string]interface{}{"type": "boolean"},
 	}}

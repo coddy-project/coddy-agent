@@ -245,8 +245,88 @@ func TestSessionArchiveOpenAPI(t *testing.T) {
 				t.Errorf("%s missing response %s", entry.path, code)
 			}
 		}
+		schema := responses["200"].(map[string]interface{})["content"].(map[string]interface{})["application/json"].(map[string]interface{})["schema"].(map[string]interface{})
+		tags, ok := schema["properties"].(map[string]interface{})["tags"].(map[string]interface{})
+		if !ok || tags["type"] != "array" {
+			t.Errorf("%s: missing tags array", entry.path)
+		} else if items, ok := tags["items"].(map[string]interface{}); !ok || items["type"] != "string" {
+			t.Errorf("%s: tags items must be strings", entry.path)
+		}
+		for _, required := range schema["required"].([]string) {
+			if required == "tags" {
+				t.Errorf("%s: tags must be optional", entry.path)
+			}
+		}
 		if _, overridden := operation["security"]; overridden {
 			t.Errorf("%s overrides authentication", entry.path)
 		}
+	}
+}
+
+func TestSessionArchiveRootTags(t *testing.T) {
+	for _, tagged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("tagged=%t", tagged), func(t *testing.T) {
+			s := &portableArchiveFeature{}
+			if err := s.source(); err != nil {
+				t.Fatal(err)
+			}
+			defer s.close()
+			if tagged {
+				st := s.mgr.SessionByID(s.sessionID)
+				st.SetTags([]string{"root-one", "root-two"})
+				if err := s.mgr.FileStore().Save(st); err != nil {
+					t.Fatal(err)
+				}
+			}
+			children := &session.FileStore{Root: filepath.Join(s.root, "sessions", s.sessionID, "subagents")}
+			child := &session.State{ID: session.NewSessionID(), CWD: s.workspace, Mode: session.ModeAgent, Tags: []string{"child-only"}}
+			var err error
+			if child.SessionDir, err = children.EnsureLayout(child.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := children.Save(child); err != nil {
+				t.Fatal(err)
+			}
+			for _, step := range []struct {
+				method, path string
+				status       int
+			}{
+				{"GET", "/coddy/sessions/" + s.sessionID + "/export?preview=1", http.StatusOK},
+				{"POST", "/coddy/sessions/import?preview=1", http.StatusOK},
+				{"POST", "/coddy/sessions/import?model=fake%2Fmodel", http.StatusCreated},
+			} {
+				if step.method == "POST" && s.archive == nil {
+					if err := s.download(); err != nil || s.status != http.StatusOK {
+						t.Fatalf("download: status %d, error %v", s.status, err)
+					}
+				}
+				if err := s.request(step.method, step.path, s.archive); err != nil {
+					t.Fatal(err)
+				}
+				if s.status != step.status {
+					t.Fatalf("%s: status %d: %s", step.path, s.status, s.body)
+				}
+				var info map[string]json.RawMessage
+				if err := json.Unmarshal(s.body, &info); err != nil {
+					t.Fatal(err)
+				}
+				if got, present := info["tags"]; tagged && string(got) != `["root-one","root-two"]` || !tagged && present {
+					t.Errorf("%s: unexpected tags: %s", step.path, s.body)
+				}
+				if step.status == http.StatusCreated {
+					var id string
+					if err := json.Unmarshal(info["id"], &id); err != nil {
+						t.Fatal(err)
+					}
+					snapshot, err := s.mgr.FileStore().ReadSnapshot(id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tagged && strings.Join(snapshot.Meta.Tags, ",") != "root-one,root-two" || !tagged && len(snapshot.Meta.Tags) != 0 {
+						t.Errorf("sanitized imported tags: %v", snapshot.Meta.Tags)
+					}
+				}
+			}
+		})
 	}
 }

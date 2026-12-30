@@ -122,7 +122,7 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   under **Group by → Folder**. The button matches a session row's **⋮** in size and opacity.
   It brightens on heading hover, keyboard focus or while the menu is open.
   Right-clicking the folder heading opens the same menu.
-  **Import session…** opens the dialog with the full folder path
+  **Import session…** opens **Import session** with the full folder path
   filled in. The folder does not select a project; the dialog still offers project selection.
   Project, pinned, date, tag and **No project** headings have no group menu. The History
   heading and empty view have no import action.
@@ -230,9 +230,13 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   the row sits or what it says about itself - then a hairline (**`.starts-group`**), then
   **archive** and **delete** together - both take the conversation out of the list, while pinning only
   moves it - with delete in the destructive colour. An icon per action cost the title a button's width each and made a
-  mis-click a delete; inside the menu the actions have room for their words. **Export session…** is
-  in this menu. A saved session row has no separate export button or import action. The menu is portaled and
+  mis-click a delete; inside the menu the actions have room for their words. **Export** opens **Export session**. A saved session row has no separate export button or import action. The menu is portaled and
   placed from the trigger, and flips above the row near the foot of the window.
+- **Session archive previews** show the chat title, tags when present, and the date and time of the last update.
+  Use the provider-style **Details** disclosure, collapsed by default, for the node, original folder, model,
+  file count, size, exclusions, and dependencies. Include the privacy note only in export **Details**.
+  Show the receiving node before file selection in **Import session**: selecting a file uploads it for preview.
+  Keep destination controls and unavailable-model notices outside **Details**.
 - **A pinned row carries no mark of its own**: it stands under the *Pinned* heading, which already says
   it, and a pushpin beside the title only took the title's room.
 - **Rename edits the row in place** (**`.session-title-input`**, the box the chat header already uses):

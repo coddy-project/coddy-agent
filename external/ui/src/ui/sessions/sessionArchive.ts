@@ -1,6 +1,7 @@
 export type ArchiveSummary = {
   id: string;
   title: string;
+  tags?: string[];
   cwd: string;
   model: string;
   createdAt: string;

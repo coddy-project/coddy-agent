@@ -783,7 +783,7 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 
 ## Session list
 
-In **History**, choose **Export session…** from the saved chat row's **⋮** menu. To import, select **Group by → Folder** and choose **Import session…** from **⋮** immediately to the left of **+** in the folder heading. The dialog fills in the full folder path and leaves the project unselected. See [Session export](../features/session-export.md#transfer-a-session-archive) for previewing and restoring archives and importing when History is empty.
+In **History**, choose **Export** from the saved chat row's **⋮** menu to open **Export session**. To import, select **Group by → Folder** and choose **Import session…** from **⋮** immediately to the left of **+** in the folder heading. The **Import session** dialog fills in the full folder path and defaults to **No project** in the **Project** field. Select a project if needed. See [Session export](../features/session-export.md#transfer-a-session-archive) for previewing and restoring archives and importing when History is empty.
 
 ![History grouped by folder, with a plus on the heading](../assets/sessions-history-grouping-dark-1280.png)
 

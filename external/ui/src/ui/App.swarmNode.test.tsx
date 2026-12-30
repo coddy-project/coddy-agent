@@ -702,13 +702,13 @@ test("archive import uses the authenticated two-hop mount and aborts on a node s
       "Bearer archive-token",
     );
     expect(init?.body).toBe(file);
+    const dialog = { name: /^import session$/i };
+    expect(screen.getByRole("dialog", dialog)).toBeVisible();
     act(() =>
       setEnv({ mode: "remote", baseUrl: NODE_MOUNT, token: "other-token" }),
     );
     await waitFor(() => expect(init?.signal?.aborted).toBe(true));
-    expect(
-      screen.queryByRole("dialog", { name: /import full session archive/i }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", dialog)).not.toBeInTheDocument();
     expect(calls()).toHaveLength(1);
   } finally {
     cleanup();

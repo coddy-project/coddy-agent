@@ -1110,10 +1110,9 @@
 }
 
 dialog.session-archive-dialog {
+  @include modal-panel;
   width: min(460px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
   box-sizing: border-box;
-  overflow: hidden;
   overflow-wrap: anywhere;
   color-scheme: inherit;
 
@@ -1121,42 +1120,56 @@ dialog.session-archive-dialog {
     background: var(--coddy-overlay-scrim-bg);
   }
 
-  .session-archive-body {
-    display: flex;
-    flex-direction: column;
-    gap: inherit;
+  .confirm-dialog-content {
     min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
+    grid-template-columns: minmax(0, 1fr);
   }
-  p {
-    margin: 0 0 6px;
+  .session-row-tags {
+    margin-top: 6px;
   }
-  fieldset {
-    display: grid;
-    gap: 8px;
-    min-width: 0;
+  .session-tag {
+    font-size: 12px;
+  }
+  time {
+    display: block;
+    margin-top: 6px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .settings-fieldset {
     margin: 0;
-    border: 1px solid mix-text(18%);
-    border-radius: 8px;
   }
-  label {
+  .settings-fieldset--collapsible {
+    margin-top: 14px;
+  }
+  .session-archive-facts {
+    margin: 0;
     display: grid;
+    grid-template-columns: fit-content(40%) minmax(0, 1fr);
+    gap: 6px 12px;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin: 0;
+  }
+  .archive-paths {
+    grid-column: 1 / -1;
+    white-space: pre-line;
+  }
+  .session-archive-destination {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .settings-field {
     gap: 4px;
   }
-  input,
-  select {
+  .settings-input {
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
-    min-height: 36px;
-    padding: 6px 8px;
-    border: 1px solid mix-text(18%);
-    border-radius: 8px;
-    background: var(--bg);
-    color: var(--text);
-    font: inherit;
-    font-size: 16px;
 
     &:focus-visible {
       outline: 2px solid var(--accent);
@@ -1175,8 +1188,6 @@ dialog.session-archive-dialog {
   progress {
     display: block;
     width: 100%;
-  }
-  .confirm-dialog-actions {
-    flex: none;
+    accent-color: var(--accent);
   }
 }

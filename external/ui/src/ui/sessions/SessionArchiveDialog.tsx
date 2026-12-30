@@ -2,6 +2,8 @@ import { formatDiffBytes } from "../changes/richDiff";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n/I18nProvider";
+import { CollapsibleFieldset } from "../settings/SchemaForm";
+import { formatRowTimestampFull } from "./sessionManagerRows";
 import {
   archiveFilename,
   archiveRequest,
@@ -18,6 +20,77 @@ const MAX_BUFFERED_ARCHIVE_BYTES = 64 * 1024 * 1024;
 type DestinationFile = {
   createWritable(): Promise<WritableStream<Uint8Array>>;
 };
+
+function ArchivePreview({
+  summary,
+  node,
+  importing,
+}: {
+  summary: ArchiveSummary;
+  node: string;
+  importing: boolean;
+}) {
+  const { t, locale } = useT();
+  const stamp = summary.updatedAt || summary.createdAt;
+  const date = formatRowTimestampFull(stamp);
+  const facts = [
+    [t("sessions.archive.node"), node],
+    [t("sessions.archive.sourceModel"), summary.model],
+    [t("sessions.archive.files"), summary.files.toLocaleString(locale)],
+    [t("sessions.archive.size"), formatDiffBytes(summary.bytes, locale)],
+    [t("sessions.archive.source"), summary.cwd, "archive-paths"],
+    [
+      t("sessions.archive.excluded"),
+      summary.excluded?.join("\n"),
+      "archive-paths",
+    ],
+    [
+      t("sessions.archive.dependencies"),
+      summary.dependencies?.join("\n"),
+      "archive-paths",
+    ],
+  ] as const;
+  return (
+    <section
+      aria-label={t("sessions.archive.preview")}
+      data-testid="session-archive-preview"
+    >
+      <h2 className="confirm-dialog-title">
+        {summary.title || t("dashboard.card.noTitle")}
+      </h2>
+      {!!summary.tags?.length && (
+        <div className="session-row-tags">
+          {summary.tags.map((tag) => (
+            <span className="session-tag" key={tag}>
+              {tag}
+            </span>
+          ))}
+        </div>
+      )}
+      {date && <time dateTime={stamp}>{date}</time>}
+      <CollapsibleFieldset legend={t("sessions.archive.details")}>
+        <dl className="session-archive-facts">
+          {facts.map(
+            ([label, value, className]) =>
+              value && (
+                <React.Fragment key={label}>
+                  <dt className={className}>{label}</dt>
+                  <dd className={className}>{value}</dd>
+                </React.Fragment>
+              ),
+          )}
+        </dl>
+        <p>
+          {t(
+            importing
+              ? "sessions.archive.importScope"
+              : "sessions.archive.exportScope",
+          )}
+        </p>
+      </CollapsibleFieldset>
+    </section>
+  );
+}
 
 export function SessionArchiveDialog({
   intent,
@@ -227,7 +300,7 @@ export function SessionArchiveDialog({
   return createPortal(
     <dialog
       ref={dialog}
-      className="confirm-dialog confirm-dialog--opaque session-archive-dialog"
+      className="confirm-dialog confirm-dialog--panel session-archive-dialog"
       aria-labelledby={heading}
       onKeyDown={(event) => {
         // The native modal takes Escape before the History drawer behind it.
@@ -239,22 +312,29 @@ export function SessionArchiveDialog({
         else onClose();
       }}
     >
-      <h2 className="confirm-dialog-title" id={heading}>
-        {title}
-      </h2>
-      <div className="session-archive-body">
-        <p>
-          {t(
-            importing
-              ? "sessions.archive.importScope"
-              : "sessions.archive.exportScope",
-          )}
-        </p>
-        <p>{t("sessions.archive.node", { node })}</p>
+      <header className="sessions-head">
+        <span id={heading}>{title}</span>
+        <button
+          type="button"
+          className="sessions-close"
+          aria-label={t("common.close")}
+          disabled={busy}
+          onClick={onClose}
+        >
+          ×
+        </button>
+      </header>
+      <div className="confirm-dialog-content">
+        {importing && !preview && (
+          <p>
+            {t("sessions.archive.node")} · <bdi>{node}</bdi>
+          </p>
+        )}
         {importing && (
-          <label>
+          <label className="settings-field settings-label">
             {t("sessions.archive.file")}
             <input
+              className="settings-input"
               type="file"
               accept=".zip,application/zip"
               disabled={busy}
@@ -271,58 +351,18 @@ export function SessionArchiveDialog({
           </label>
         )}
         {preview && (
-          <section
-            aria-label={t("sessions.archive.preview")}
-            data-testid="session-archive-preview"
-          >
-            <p>
-              <strong>{preview.title || preview.id}</strong>
-            </p>
-            <p>
-              {new Date(
-                preview.updatedAt || preview.createdAt,
-              ).toLocaleString()}{" "}
-              ·{" "}
-              {t("sessions.archive.size", {
-                files: preview.files.toLocaleString(),
-                bytes: formatDiffBytes(preview.bytes, locale),
-              })}
-            </p>
-            <p>
-              {t("sessions.archive.source", {
-                cwd: preview.cwd || "—",
-                model: preview.model || "—",
-              })}
-            </p>
-            {!!preview.excluded?.length && (
-              <p>
-                {t("sessions.archive.excluded", {
-                  items: preview.excluded.join(", "),
-                })}
-              </p>
-            )}
-            {!!preview.dependencies?.length && (
-              <p>
-                {t("sessions.archive.dependencies", {
-                  items: preview.dependencies.join(", "),
-                })}
-              </p>
-            )}
-            {importing &&
-              modelRequired &&
-              (models.length ? (
-                <p role="status">{t("sessions.archive.missingModel")}</p>
-              ) : (
-                <p role="alert">{t("sessions.archive.noModel")}</p>
-              ))}
-          </section>
+          <ArchivePreview summary={preview} node={node} importing={importing} />
         )}
         {importing && (
-          <fieldset disabled={busy}>
+          <fieldset
+            className="settings-fieldset session-archive-destination"
+            disabled={busy}
+          >
             <legend>{t("sessions.archive.destination")}</legend>
-            <label>
+            <label className="settings-field settings-label">
               {t("sessions.archive.project")}
               <select
+                className="settings-input"
                 value={projectId}
                 onChange={(event) => setProjectId(event.target.value)}
               >
@@ -349,9 +389,10 @@ export function SessionArchiveDialog({
               ) : (
                 <p role="status">{t("sessions.archive.projectsLoading")}</p>
               ))}
-            <label>
+            <label className="settings-field settings-label">
               {t("sessions.archive.folder")}
               <input
+                className="settings-input"
                 value={cwd}
                 onChange={(event) => setCwd(event.target.value)}
                 placeholder={t(
@@ -365,9 +406,16 @@ export function SessionArchiveDialog({
             {!absolute && (
               <p role="alert">{t("sessions.archive.absoluteFolder")}</p>
             )}
-            <label>
+            {modelRequired &&
+              (models.length ? (
+                <p role="status">{t("sessions.archive.missingModel")}</p>
+              ) : (
+                <p role="alert">{t("sessions.archive.noModel")}</p>
+              ))}
+            <label className="settings-field settings-label">
               {t("sessions.archive.model")}
               <select
+                className="settings-input"
                 value={model}
                 onChange={(event) => setModel(event.target.value)}
               >
@@ -405,7 +453,7 @@ export function SessionArchiveDialog({
           className="confirm-dialog-btn confirm-dialog-btn--cancel"
           onClick={() => (busy ? work.current?.abort() : onClose())}
         >
-          {t(busy ? "sessions.archive.cancelTransfer" : "common.close")}
+          {t(busy ? "sessions.archive.cancelTransfer" : "common.cancel")}
         </button>
         {!busy && !preview && (!importing || file) && (
           <button
@@ -429,7 +477,7 @@ export function SessionArchiveDialog({
             {t(
               importing
                 ? "sessions.archive.restore"
-                : "sessions.archive.download",
+                : "sessions.archive.exportAction",
             )}
           </button>
         )}

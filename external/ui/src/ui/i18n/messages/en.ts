@@ -2278,14 +2278,15 @@ export const messagesEn: Record<string, string> = {
   "nav.dashboard": "Dashboard",
 
   "sessions.archive.importAction": "Import session…",
-  "sessions.archive.exportAction": "Export session…",
-  "sessions.archive.import": "Import full session archive",
-  "sessions.archive.export": "Export full session archive",
+  "sessions.archive.exportAction": "Export",
+  "sessions.archive.import": "Import session",
+  "sessions.archive.export": "Export session",
+  "sessions.archive.details": "Details",
   "sessions.archive.importScope":
-    "Restore a new chat from a full session archive. Transcript exports and support reports cannot be restored.",
+    "Only session archives can be restored, not transcripts or support reports.",
   "sessions.archive.exportScope":
-    "A full, resumable archive, not a transcript export or support report. Prompts, tool logs and attachments may contain sensitive information.",
-  "sessions.archive.node": "Node: {node}",
+    "The archive includes prompts, tool logs and attachments. They may contain sensitive data.",
+  "sessions.archive.node": "Node",
   "sessions.archive.nodeChanged":
     "The owning node changed. Reopen this action from History on the intended node.",
   "sessions.archive.file": "ZIP archive",
@@ -2299,10 +2300,12 @@ export const messagesEn: Record<string, string> = {
   "sessions.archive.projectsFailed":
     "Could not load projects. Reopen Import session to retry or explicitly choose No project.",
   "sessions.archive.projectsLoading": "Loading projects…",
-  "sessions.archive.size": "Files: {files} · Unpacked size: {bytes}",
-  "sessions.archive.source": "Source folder: {cwd} · Model: {model}",
-  "sessions.archive.excluded": "Excluded: {items}",
-  "sessions.archive.dependencies": "External dependencies not copied: {items}",
+  "sessions.archive.files": "Files",
+  "sessions.archive.size": "Unpacked size",
+  "sessions.archive.source": "Source folder",
+  "sessions.archive.sourceModel": "Source model",
+  "sessions.archive.excluded": "Excluded",
+  "sessions.archive.dependencies": "External dependencies not copied",
   "sessions.archive.missingModel":
     "The source model is unavailable on this node. Select a replacement if one is configured.",
   "sessions.archive.destination": "Restore destination",
@@ -2321,7 +2324,6 @@ export const messagesEn: Record<string, string> = {
   "sessions.archive.error": "Archive transfer failed: {error}",
   "sessions.archive.cancelTransfer": "Cancel transfer",
   "sessions.archive.restore": "Restore as new session",
-  "sessions.archive.download": "Download archive",
   "sessions.archive.save": "Save ZIP",
   "sessions.archive.share": "Share ZIP",
   "sessions.history": "History",

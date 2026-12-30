@@ -2366,14 +2366,15 @@ export const messagesRu: Record<string, string> = {
   "nav.dashboard": "Дашборд",
 
   "sessions.archive.importAction": "Импортировать сессию…",
-  "sessions.archive.exportAction": "Экспортировать сессию…",
-  "sessions.archive.import": "Импорт полного архива сессии",
-  "sessions.archive.export": "Экспорт полного архива сессии",
+  "sessions.archive.exportAction": "Экспортировать",
+  "sessions.archive.import": "Импорт сессии",
+  "sessions.archive.export": "Экспорт сессии",
+  "sessions.archive.details": "Подробности",
   "sessions.archive.importScope":
-    "Восстановите новый чат из полного архива сессии. Экспорт переписки и отчёт для поддержки не подходят для восстановления.",
+    "Для восстановления нужен архив сессии. Транскрипты и отчёты для поддержки не подходят.",
   "sessions.archive.exportScope":
-    "Полный архив для продолжения чата. Это не экспорт переписки и не отчёт для поддержки. Запросы, журналы инструментов и вложения могут содержать конфиденциальные данные.",
-  "sessions.archive.node": "Узел: {node}",
+    "В архив входят промпты, журналы инструментов и вложения. В них могут быть конфиденциальные данные.",
+  "sessions.archive.node": "Узел",
   "sessions.archive.nodeChanged":
     "Узел сменился. Откройте это действие в истории нужного узла.",
   "sessions.archive.file": "ZIP-архив",
@@ -2387,11 +2388,12 @@ export const messagesRu: Record<string, string> = {
   "sessions.archive.projectsFailed":
     'Не удалось загрузить проекты. Откройте импорт сессии заново или выберите вариант "Без проекта".',
   "sessions.archive.projectsLoading": "Загрузка проектов…",
-  "sessions.archive.size": "Файлов: {files} · Размер после распаковки: {bytes}",
-  "sessions.archive.source": "Исходная папка: {cwd} · Модель: {model}",
-  "sessions.archive.excluded": "Исключено: {items}",
-  "sessions.archive.dependencies":
-    "Внешние зависимости не скопированы: {items}",
+  "sessions.archive.files": "Файлы",
+  "sessions.archive.size": "Размер после распаковки",
+  "sessions.archive.source": "Исходная папка",
+  "sessions.archive.sourceModel": "Исходная модель",
+  "sessions.archive.excluded": "Исключено",
+  "sessions.archive.dependencies": "Внешние зависимости вне архива",
   "sessions.archive.missingModel":
     "Исходная модель недоступна на этом узле. Выберите замену, если есть настроенные модели.",
   "sessions.archive.destination": "Место восстановления",
@@ -2411,7 +2413,6 @@ export const messagesRu: Record<string, string> = {
   "sessions.archive.error": "Не удалось передать архив: {error}",
   "sessions.archive.cancelTransfer": "Отменить передачу",
   "sessions.archive.restore": "Восстановить как новую сессию",
-  "sessions.archive.download": "Скачать архив",
   "sessions.archive.save": "Сохранить ZIP",
   "sessions.archive.share": "Поделиться ZIP",
   "sessions.history": "История",

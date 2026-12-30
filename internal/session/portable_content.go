@@ -104,7 +104,7 @@ func (b portableBinding) metadata(m SessionMeta) SessionMeta {
 	out := SessionMeta{
 		Version: sessionFileLayout, ID: b.ID, CWD: b.CWD, Mode: m.Mode,
 		SelectedReasoning: m.SelectedReasoning, SelectedServiceTier: m.SelectedServiceTier,
-		Title: m.Title, TitlePinned: m.TitlePinned, TitlePinnedGenerated: m.TitlePinnedGenerated, Tags: m.Tags,
+		Title: m.Title, TitlePinned: m.TitlePinned, TitlePinnedGenerated: m.TitlePinnedGenerated, Tags: NormalizeTags(m.Tags),
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, Archived: m.Archived, ArchivedAt: m.ArchivedAt,
 		Pinned: m.Pinned, PinnedAt: m.PinnedAt, PinnedRank: m.PinnedRank,
 		ActivitySeq: m.ActivitySeq, ReadActivitySeq: m.ReadActivitySeq, LastErrorSeq: m.LastErrorSeq,

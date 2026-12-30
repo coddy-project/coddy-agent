@@ -25,6 +25,7 @@ const importedMarker = ".imported"
 type ArchiveInfo struct {
 	ID             string   `json:"id"`
 	Title          string   `json:"title"`
+	Tags           []string `json:"tags,omitempty"`
 	CWD            string   `json:"cwd"`
 	Model          string   `json:"model"`
 	CreatedAt      string   `json:"createdAt"`
@@ -439,7 +440,7 @@ func (tree archiveTree) info(manifest archiveManifest, size int64) ArchiveInfo {
 		title = m.Title
 	}
 	return ArchiveInfo{
-		ID: m.ID, Title: title, CWD: m.CWD, Model: m.SelectedModelID,
+		ID: m.ID, Title: title, Tags: NormalizeTags(m.Tags), CWD: m.CWD, Model: m.SelectedModelID,
 		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, Files: len(manifest.Files), Bytes: size,
 		Excluded: manifest.Excluded, Dependencies: manifest.Dependencies, ModelAvailable: true,
 	}
