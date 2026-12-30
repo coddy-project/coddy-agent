@@ -24,11 +24,14 @@ func TestHostProviderConsent(t *testing.T) {
 	}
 	var approved atomic.Bool
 	var hits atomic.Int32
+	var checkedOther, received atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { received.Store(true) }))
+	defer other.Close()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		switch r.URL.Path {
 		case "/redirect":
-			http.Redirect(w, r, r.URL.Query().Get("target"), http.StatusFound)
+			http.Redirect(w, r, other.URL, http.StatusFound)
 			return
 		case "/retry/chat/completions":
 			if approved.Swap(false) {
@@ -50,6 +53,9 @@ func TestHostProviderConsent(t *testing.T) {
 	if err := providerconsent.Install(func(r providerconsent.Recipient) bool {
 		if r.Kind == providerconsent.HTTP && r.Origin == server.URL {
 			providerChecks.Add(1)
+		}
+		if r.Kind == providerconsent.HTTP && r.Origin == other.URL {
+			checkedOther.Store(true)
 		}
 		if r.Kind == providerconsent.ACP {
 			acpChecks.Add(1)
@@ -129,22 +135,19 @@ func TestHostProviderConsent(t *testing.T) {
 		}
 	})
 	t.Run("new recipient", func(t *testing.T) {
-		var received atomic.Bool
-		other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { received.Store(true) }))
-		defer other.Close()
 		approved.Store(true)
 		client, err := HTTPClientForProviderProxy("none")
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp, err := client.Get(server.URL + "/redirect?target=" + other.URL)
+		resp, err := client.Get(server.URL + "/redirect")
 		if resp != nil {
 			if closeErr := resp.Body.Close(); closeErr != nil {
 				t.Fatal(closeErr)
 			}
 		}
-		if received.Load() || !errors.Is(err, providerconsent.ErrDenied) {
-			t.Fatalf("unapproved redirect received: %t; error %v", received.Load(), err)
+		if !checkedOther.Load() || received.Load() || !errors.Is(err, providerconsent.ErrDenied) {
+			t.Fatalf("redirect checked: %t; received: %t; error %v", checkedOther.Load(), received.Load(), err)
 		}
 	})
 	t.Run("ACP", func(t *testing.T) {
