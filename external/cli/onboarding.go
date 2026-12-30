@@ -212,6 +212,16 @@ func presetAlreadySignedIn(cfg *config.Config, preset providerpreset.Preset, sel
 			row = *saved
 		}
 		if len(selection) >= 2 {
+			mode, region := row.Mode, row.Region
+			if mode == "" {
+				mode = "subscription"
+			}
+			if region == "" {
+				region = "global"
+			}
+			if mode == selection[0] && region == selection[1] && providerlogin.ProviderReady(cfg, preset.ProviderName) {
+				return true
+			}
 			row.Mode, row.Region = selection[0], selection[1]
 		}
 		return providerlogin.KimiSource(cfg, &row) != ""
@@ -401,7 +411,20 @@ func providerListInput(ctx context.Context, cfg *config.Config, run *providerSet
 	if saved == nil {
 		return in
 	}
+	if saved.Type != in.Type && (saved.Type == "kimi" || in.Type == "kimi") {
+		return in
+	}
 	if saved.Type == "kimi" && in.Type == "kimi" {
+		mode, region := saved.Mode, saved.Region
+		if mode == "" {
+			mode = "subscription"
+		}
+		if region == "" {
+			region = "global"
+		}
+		if mode != in.Mode || region != in.Region {
+			return in
+		}
 		in.KimiIdentity = saved.KimiIdentity
 		in.AuthPath = config.ProviderConfigAuthPath(cfg.Paths.Home, *saved)
 	}

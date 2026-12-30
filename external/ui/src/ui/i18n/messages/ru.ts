@@ -1148,7 +1148,7 @@ export const messagesRu: Record<string, string> = {
   "settings.schema.providers.region.desc":
     "По умолчанию используется kimi.ai. Для аккаунта в Китае выберите kimi.com.",
   "settings.schema.providers.mode.desc":
-    "Для подписки выберите Kimi Code, для входа по API-ключу - Kimi Platform.",
+    "Для Kimi Code используйте API-ключ или вход в аккаунт, для Kimi Platform - API-ключ.",
   "settings.schema.providers.api_base.label": "Базовый URL API",
   "settings.schema.providers.api_base.ph": "https://api.openai.com/v1",
   "settings.schema.providers.api_base.desc":
@@ -1839,9 +1839,7 @@ export const messagesRu: Record<string, string> = {
   "onboarding.provider.cursor.description":
     "Агент Cursor CLI на этой машине (сначала agent login)",
   "onboarding.provider.kimi.description":
-    "Подписка Kimi Code или ключ API платформы",
-  "onboarding.kimi.existingKey":
-    "У существующего провайдера Kimi задан ключ API или команда его получения. Оставьте Kimi Platform или измените учётные данные в настройках перед выбором Kimi Code. Изменения не сохранены.",
+    "API-ключ или вход в Kimi Code, либо API-ключ Kimi Platform",
   "kimiAuth.unsaved":
     "Вход ещё не сохранён. Сохраните настройки провайдера, чтобы его сохранить.",
   "kimiAuth.rowChanged":
@@ -1852,15 +1850,14 @@ export const messagesRu: Record<string, string> = {
     "Ответ о входе неполный или противоречивый. Начните вход заново.",
   "kimiAuth.statusAfterSaveFailed":
     "Провайдер сохранён, но подтвердить вход не удалось.",
-  "kimiAuth.removePlatformCredentials":
-    "Перед сохранением Kimi Code очистите существующий ключ API и команду его получения. Автоматически они не удаляются.",
   "onboarding.retryConfig": "Повторить загрузку конфигурации",
   "onboarding.retryKimiStatus": "Повторить проверку входа",
   "onboarding.savedChangesRemain":
     "Предыдущий выбор сохранён. Новые изменения ещё не сохранены.",
   "kimiAuth.account": "Аккаунт Kimi",
   "kimiAuth.waiting": "Ждём подтверждения от Kimi…",
-  "kimiAuth.apiKeyPlaceholder": "Оставьте пустым для входа через аккаунт Kimi",
+  "kimiAuth.apiKeyPlaceholder":
+    "Оставьте поле пустым, чтобы использовать ключ из {env} или войти в аккаунт Kimi",
   "kimiAuth.deviceCode": "Код устройства",
   "kimiAuth.copyCode": "Скопировать код",
   "providerAuth.codeCopied": "Код скопирован",
@@ -1872,7 +1869,11 @@ export const messagesRu: Record<string, string> = {
     "Учётными данными управляет Kimi CLI. Выйдите из аккаунта в нём.",
   "kimiAuth.open": "Открыть страницу входа",
   "kimiAuth.cancel": "Отменить вход",
-  "kimiAuth.signOut": "Выйти",
+  "kimiAuth.signOut": "Выйти из аккаунта Kimi",
+  "kimiAuth.credentialTargetConflict":
+    "Чтобы сменить сервис или регион Kimi, очистите поля API-ключа и команды получения ключа. Команда находится в расширенных настройках.",
+  "onboarding.kimi.credentialTargetConflict":
+    "Вернитесь к сохранённому сервису или удалите API-ключ либо команду получения ключа в настройках перед сменой сервиса.",
   "kimiAuth.failed": "Не удалось войти в Kimi",
   "kimiAuth.invalidResponse":
     "В ответе указан недопустимый адрес страницы входа.",

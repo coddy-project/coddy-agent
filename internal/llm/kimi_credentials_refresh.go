@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -221,6 +222,15 @@ func (r *KimiCredentialRefresher) credential(ctx context.Context, force bool) (K
 	return r.lockedRefresh(ctx, cred, force)
 }
 
+// The status UI must distinguish our live rotation from a leftover intent.
+// Never use this hint to authorize a request or retry a refresh.
+var kimiActiveRotations sync.Map // credential path -> starting generation
+
+func (s *KimiCredentialStore) RefreshInProgress(region string, generation uint64) bool {
+	active, ok := kimiActiveRotations.Load(s.CredentialPath(region))
+	return ok && active == generation
+}
+
 // lockedRefresh runs the refresh critical section under the identity lock:
 // re-read, intent, request, commit, intent cleanup.
 func (r *KimiCredentialRefresher) lockedRefresh(ctx context.Context, preLock KimiCredential, force bool) (KimiCredential, error) {
@@ -277,6 +287,9 @@ func (r *KimiCredentialRefresher) lockedRefresh(ctx context.Context, preLock Kim
 	if !kimiDeviceIDPattern.MatchString(deviceID) {
 		return KimiCredential{}, errKimiInvalidDeviceID
 	}
+	if err := ctx.Err(); err != nil {
+		return KimiCredential{}, err
+	}
 
 	// Intent before the request: a process that dies between here
 	// and the commit below leaves this marker, and the next load fails
@@ -288,11 +301,15 @@ func (r *KimiCredentialRefresher) lockedRefresh(ctx context.Context, preLock Kim
 		RefreshSHA256: kimiFingerprint(cred.RefreshToken),
 		StartedAt:     r.now(),
 	}
+	kimiActiveRotations.Store(credPath, cred.Generation)
+	defer kimiActiveRotations.Delete(credPath)
 	if err := r.store.writeIntent(r.region, intent); err != nil {
 		return KimiCredential{}, fmt.Errorf("kimi credentials: cannot write refresh intent: %w", err)
 	}
 
-	next, refreshErr := r.refreshRequest(ctx, cred.RefreshToken, deviceID)
+	// Once rotation starts, stopping a chat must not discard the only copy
+	// of the new refresh token. The OAuth POST has its own 30-second limit.
+	next, refreshErr := r.refreshRequest(context.WithoutCancel(ctx), cred.RefreshToken, deviceID)
 	if refreshErr != nil {
 		if errors.Is(refreshErr, ErrKimiCredentialUnauthorized) {
 			return r.resolveUnauthorized(cred, intentPath)
@@ -324,6 +341,9 @@ func (r *KimiCredentialRefresher) lockedRefresh(ctx context.Context, preLock Kim
 		// (its target matches the committed generation), so report the
 		// cleanup failure without misrepresenting the state.
 		return KimiCredential{}, fmt.Errorf("kimi credentials: rotated credential committed but intent cleanup failed: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return KimiCredential{}, err
 	}
 	return next, nil
 }

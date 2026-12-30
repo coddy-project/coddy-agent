@@ -23,6 +23,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+)
+
+const (
+	kimiProxyAPIKey     = "api-key-test"
+	kimiProxyOAuthToken = "rotated-test"
 )
 
 func TestKimiProxyE2E(t *testing.T) {
@@ -72,8 +79,18 @@ func kimiProxyE2EParent(t *testing.T, region string) {
 		w.Header().Set("Connection", "close")
 		w.Header().Set("Content-Type", "application/json")
 		key := r.Method + " " + r.Host + r.URL.Path
+		route := key
+		switch r.Header.Get("Authorization") {
+		case "Bearer " + kimiProxyAPIKey:
+			route += " key"
+		case "Bearer " + kimiProxyOAuthToken:
+			route += " oauth"
+		case "":
+		default:
+			t.Errorf("unexpected credential for %s", key)
+		}
 		mu.Lock()
-		requests[key]++
+		requests[route]++
 		mu.Unlock()
 		if r.TLS == nil || r.TLS.ServerName != r.Host {
 			t.Errorf("TLS server name mismatch for %s", key)
@@ -119,23 +136,14 @@ func kimiProxyE2EParent(t *testing.T, region string) {
 				w.WriteHeader(http.StatusBadRequest)
 			}
 		case "GET " + api + "/coding/v1/models", "GET " + platform + "/v1/models":
-			if r.Header.Get("Authorization") != "Bearer rotated-test" {
-				t.Errorf("wrong credential for %s", key)
-			}
 			if _, err := fmt.Fprint(w, `{"data":[{"id":"model-test","limit":{"context":8192},"context_length":8192}]}`); err != nil {
 				t.Errorf("write response: %v", err)
 			}
 		case "GET " + api + "/coding/v1/usages":
-			if r.Header.Get("Authorization") != "Bearer rotated-test" {
-				t.Errorf("wrong credential for %s", key)
-			}
 			if _, err := fmt.Fprint(w, `{"usages":{"limit_5h":{"used_ratio":0.25}}}`); err != nil {
 				t.Errorf("write response: %v", err)
 			}
 		case "POST " + api + "/coding/v1/chat/completions", "POST " + platform + "/v1/chat/completions":
-			if r.Header.Get("Authorization") != "Bearer rotated-test" {
-				t.Errorf("wrong credential for %s", key)
-			}
 			if _, err := fmt.Fprint(w, `{"choices":[{"message":{"content":"stand-answer"},"finish_reason":"stop"}]}`); err != nil {
 				t.Errorf("write response: %v", err)
 			}
@@ -204,12 +212,20 @@ func kimiProxyE2EParent(t *testing.T, region string) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	want := map[string]int{"POST " + auth + "/api/oauth/device_authorization": 1, "POST " + auth + "/api/oauth/token": 1, "GET " + platform + "/v1/models": 1, "POST " + platform + "/v1/chat/completions": 1}
+	want := map[string]int{
+		"POST " + auth + "/api/oauth/device_authorization": 1,
+		"POST " + auth + "/api/oauth/token":                1,
+		"GET " + platform + "/v1/models key":               1,
+		"POST " + platform + "/v1/chat/completions key":    1,
+		"GET " + api + "/coding/v1/models key":             1,
+		"GET " + api + "/coding/v1/usages key":             1,
+		"POST " + api + "/coding/v1/chat/completions key":  1,
+	}
 	if KimiRefreshSupported() {
 		want["POST "+auth+"/api/oauth/token"] = 2
-		want["GET "+api+"/coding/v1/models"] = 1
-		want["GET "+api+"/coding/v1/usages"] = 1
-		want["POST "+api+"/coding/v1/chat/completions"] = 1
+		want["GET "+api+"/coding/v1/models oauth"] = 1
+		want["GET "+api+"/coding/v1/usages oauth"] = 1
+		want["POST "+api+"/coding/v1/chat/completions oauth"] = 1
 	}
 	for k, n := range want {
 		if requests[k] != n {
@@ -219,10 +235,10 @@ func kimiProxyE2EParent(t *testing.T, region string) {
 	if len(requests) != len(want) {
 		t.Errorf("unexpected upstream routes: %v", requests)
 	}
-	hosts := map[string]int{auth + ":443": 2, platform + ":443": 2}
+	hosts := map[string]int{auth + ":443": 2, platform + ":443": 2, api + ":443": 3}
 	if KimiRefreshSupported() {
 		hosts[auth+":443"] = 3
-		hosts[api+":443"] = 3
+		hosts[api+":443"] = 6
 	}
 	for host, n := range hosts {
 		if connections[host] != n {
@@ -272,10 +288,11 @@ func kimiProxyE2EChild(t *testing.T) {
 	if err != nil || token.AccessToken != "access-test" || token.RefreshToken != "refresh-test" {
 		t.Fatalf("login token %#v: %v", token, err)
 	}
-	access := "rotated-test"
-	modes := []string{"platform"}
+	modes := map[string]string{"platform": kimiProxyAPIKey}
+	const identity = "0123456789abcdef0123456789abcdef"
+	authPath := config.KimiIdentityDir(privateKimiTestDir(t), identity)
 	if KimiRefreshSupported() {
-		store := NewKimiCredentialStore(privateKimiTestDir(t))
+		store := NewKimiCredentialStore(authPath)
 		attempt, err := store.BeginLogin(ctx, region)
 		if err != nil {
 			t.Fatal(err)
@@ -287,18 +304,18 @@ func kimiProxyE2EChild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		access, err = refresher.AccessToken(ctx)
-		if err != nil || access != "rotated-test" {
+		access, err := refresher.AccessToken(ctx)
+		if err != nil || access != kimiProxyOAuthToken {
 			t.Fatalf("refresh %q: %v", access, err)
 		}
-		modes = append(modes, "subscription")
+		modes["subscription"] = access
 	}
-	for _, mode := range modes {
-		models, err := ListKimiModels(ctx, mode, region, access, proxy)
+	for mode, credential := range modes {
+		models, err := ListKimiModels(ctx, mode, region, credential, proxy)
 		if err != nil || len(models) != 1 || models[0].ID != "model-test" || models[0].ContextWindow != 8192 {
 			t.Fatalf("%s models %#v: %v", mode, models, err)
 		}
-		provider, err := NewKimiChatProvider(ProviderInput{Mode: mode, Region: region, ProxyURL: proxy, Model: "model-test"}, func(context.Context) (string, error) { return access, nil })
+		provider, err := NewKimiChatProvider(ProviderInput{Mode: mode, Region: region, ProxyURL: proxy, Model: "model-test"}, func(context.Context) (string, error) { return credential, nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -307,8 +324,16 @@ func kimiProxyE2EChild(t *testing.T) {
 			t.Fatalf("%s inference %#v: %v", mode, response, err)
 		}
 	}
-	if KimiRefreshSupported() {
-		usage, err := FetchKimiUsage(ctx, region, access, proxy)
+	provider, err := NewProvider(ProviderInput{Type: "kimi", Mode: "subscription", Region: region, ProxyURL: proxy, Model: "model-test", APIKey: kimiProxyAPIKey, AuthPath: authPath, KimiIdentity: identity, RetryDisabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := provider.Complete(ctx, []Message{{Role: RoleUser, Content: "hello"}}, nil)
+	if err != nil || response.Content != "stand-answer" {
+		t.Fatalf("subscription API-key provider response %#v: %v", response, err)
+	}
+	for _, credential := range modes {
+		usage, err := FetchKimiUsage(ctx, region, credential, proxy)
 		if err != nil || usage.Limit5H == nil || usage.Limit5H.UsedRatio != .25 {
 			t.Fatalf("usage %#v: %v", usage, err)
 		}

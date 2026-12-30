@@ -191,11 +191,6 @@ func rowReady(cfg *config.Config, prov *config.ProviderConfig) bool {
 		return prov.ACP != nil && strings.TrimSpace(prov.ACP.Command) != ""
 	case "codex":
 		return signInStored(cfg, prov)
-	case "kimi":
-		if prov.Mode == "platform" {
-			return keySource(prov) != ""
-		}
-		return signInStored(cfg, prov)
 	}
 	if keySource(prov) != "" {
 		return true
@@ -247,11 +242,12 @@ func KimiSource(cfg *config.Config, prov *config.ProviderConfig) string {
 	}
 	dir := config.KimiIdentityDir(cfg.Paths.Home, prov.KimiIdentity)
 	if dir != "" {
-		cred, state, err := llm.NewKimiCredentialStore(dir).Load(prov.Region)
+		store := llm.NewKimiCredentialStore(dir)
+		cred, state, err := store.Load(prov.Region)
 		if err != nil {
 			return ""
 		}
-		if state == llm.KimiCredentialValid {
+		if state == llm.KimiCredentialValid || state == llm.KimiCredentialUncertain && store.RefreshInProgress(prov.Region, cred.Generation) {
 			if cred.AccessToken != "" && cred.RefreshToken != "" {
 				return "managed"
 			}

@@ -13,6 +13,7 @@ import (
 )
 
 func TestContextWindowKimiInputAndIsolation(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	home := t.TempDir()
 	if err := os.Chmod(home, 0700); err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestContextWindowKimiInputAndIsolation(t *testing.T) {
 }
 
 func TestContextWindowKimiCLIReplacementInvalidates(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	home := t.TempDir()
 	cli := t.TempDir()
 	t.Setenv("KIMI_CODE_HOME", cli)
@@ -75,6 +77,7 @@ func TestContextWindowKimiCLIReplacementInvalidates(t *testing.T) {
 }
 
 func TestContextWindowKimiManagedReplacementInvalidates(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	if !llm.KimiRefreshSupported() {
 		t.Skip("managed Kimi storage requires secure durable locking")
 	}
@@ -109,6 +112,7 @@ func TestContextWindowKimiManagedReplacementInvalidates(t *testing.T) {
 }
 
 func TestContextWindowKimiInFlightCredentialChange(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	cli := t.TempDir()
 	t.Setenv("KIMI_CODE_HOME", cli)
 	path := filepath.Join(cli, "credentials", "kimi-code.json")
@@ -141,6 +145,7 @@ func TestContextWindowKimiInFlightCredentialChange(t *testing.T) {
 }
 
 func TestContextWindowKimiForgetDoesNotServeOldWindow(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	cfg := &config.Config{Paths: config.Paths{Home: t.TempDir()}, Providers: []config.ProviderConfig{{Name: "kimi", Type: "kimi"}}, Models: []config.ModelEntry{{Model: "kimi/model"}}}
 	l := &windowListing{windows: map[string]int{"model": 77777}}
 	m := newWindowTestManager(t, cfg, l, nil)
@@ -151,5 +156,16 @@ func TestContextWindowKimiForgetDoesNotServeOldWindow(t *testing.T) {
 	m.ForgetContextWindows("kimi")
 	if n, _ := m.ContextWindow(cfg, "kimi/model"); n != config.DefaultContextWindowTokens {
 		t.Fatalf("forgotten window leaked %d", n)
+	}
+}
+
+func TestContextWindowKimiEnvironmentKey(t *testing.T) {
+	cfg := &config.Config{Paths: config.Paths{Home: t.TempDir()}}
+	p := &config.ProviderConfig{Name: "kimi", Type: "kimi"}
+	t.Setenv("KIMI_API_KEY", "first")
+	first := contextWindowCacheKey(cfg, p)
+	t.Setenv("KIMI_API_KEY", "second")
+	if first == contextWindowCacheKey(cfg, p) {
+		t.Fatal("rotating the environment key did not invalidate the catalog")
 	}
 }

@@ -3725,60 +3725,85 @@ test("a deleted and recreated Kimi row never receives the old login identity", a
   expect(screen.queryByDisplayValue("1234")).toBeNull();
 });
 
-test("Kimi subscription retains visible credential fields until explicitly cleared", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async () =>
-        new Response(JSON.stringify({ connected: false }), { status: 200 }),
-    ),
-  );
-  const onDoc = vi.fn();
-  render(
-    <Harness
-      provider={{
-        name: "kimi",
-        type: "kimi",
-        mode: "platform",
-        region: "global",
-        api_key: "secret",
-        api_key_command: "get-key",
-      }}
-      onDoc={onDoc}
-    />,
-  );
-  fireEvent.click(screen.getByTestId("settings-master-item-0"));
-  fireEvent.click(screen.getByRole("combobox", { name: "Kimi mode" }));
-  fireEvent.mouseDown(screen.getByRole("option", { name: "Kimi Code" }));
-  expect((screen.getByLabelText("API key") as HTMLInputElement).value).toBe(
-    "secret",
-  );
-  openAdvanced();
-  expect(
-    (screen.getByLabelText("API key command") as HTMLInputElement).value,
-  ).toBe("get-key");
-  const row = onDoc.mock.lastCall?.[0].providers[0];
-  expect(
-    buildSettingsSearchIndex({
-      sections: [providersSection],
-      schema: rootSchema,
-      doc: { providers: [row] },
-    }).some((e) => e.keyPath === "providers[].api_key"),
-  ).toBe(true);
-  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "" } });
-  fireEvent.change(screen.getByLabelText("API key command"), {
-    target: { value: "" },
-  });
-  expect((screen.getByLabelText("API key") as HTMLInputElement).value).toBe("");
-  expect(
-    (screen.getByLabelText("API key command") as HTMLInputElement).value,
-  ).toBe("");
-  expect(
-    screen.queryByText(
-      "Clear the existing API key and key command before saving Kimi Code. They are not removed automatically.",
-    ),
-  ).toBeNull();
-});
+test.each(["api_key", "api_key_command"])(
+  "Kimi settings blocks mode and region changes without removing a stored %s",
+  async (field) => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        Response.json({ ok: true, connected: false, models: [] }),
+    );
+    const catalogRequests = () =>
+      fetchMock.mock.calls.flatMap(([url, init]) =>
+        url === "/coddy/providers/models"
+          ? [JSON.parse(String(init?.body))]
+          : [],
+      );
+    const refresh = async () => {
+      const button = screen.getByTestId("provider-models-refresh");
+      await waitFor(() => expect(button).toBeEnabled());
+      const count = catalogRequests().length;
+      fireEvent.click(button);
+      expect(catalogRequests()).toHaveLength(count + 1);
+      return catalogRequests().at(-1);
+    };
+    vi.stubGlobal("fetch", fetchMock);
+    const onDoc = vi.fn();
+    render(
+      <Harness
+        provider={{
+          name: "kimi",
+          type: "kimi",
+          mode: "platform",
+          region: "global",
+          [field]: "saved",
+        }}
+        onDoc={onDoc}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("settings-master-item-0"));
+    for (const [label, option, current] of [
+      ["Kimi mode", "Kimi Code", "Kimi Platform"],
+      ["Kimi region", "kimi.com", "kimi.ai"],
+    ] as const) {
+      const select = screen.getByRole("combobox", { name: label });
+      fireEvent.click(select);
+      fireEvent.mouseDown(screen.getByRole("option", { name: option }));
+      expect(select).toHaveValue(current);
+    }
+    expect(
+      screen.getByText(/clear the API key and key command/i),
+    ).toBeVisible();
+    expect(onDoc).not.toHaveBeenCalled();
+    expect(await refresh()).toMatchObject({
+      mode: "platform",
+      region: "global",
+      [field]: "saved",
+    });
+    openAdvanced();
+    const fieldLabel = field === "api_key" ? "API key" : "API key command";
+    expect(screen.getByLabelText(fieldLabel)).toHaveValue("saved");
+    fireEvent.change(screen.getByLabelText(fieldLabel), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("combobox", { name: "Kimi region" }));
+    fireEvent.mouseDown(screen.getByRole("option", { name: "kimi.com" }));
+    expect(screen.getByRole("combobox", { name: "Kimi region" })).toHaveValue(
+      "kimi.com",
+    );
+    expect(onDoc.mock.lastCall?.[0].providers[0]?.[field] || "").toBe("");
+    expect(await refresh()).toMatchObject({
+      mode: "platform",
+      region: "china",
+      api_key: "",
+      api_key_command: "",
+    });
+    expect(
+      catalogRequests()
+        .filter(({ region }) => region === "china")
+        .every((request) => !request.api_key && !request.api_key_command),
+    ).toBe(true);
+  },
+);
 
 test("Kimi credential search targets stay stable when switching mode and clearing secrets", () => {
   const fields = (provider: Record<string, unknown>) =>

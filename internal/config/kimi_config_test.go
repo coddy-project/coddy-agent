@@ -20,8 +20,8 @@ func TestKimiProviderContract(t *testing.T) {
 		{"china platform helper", "mode: platform\nregion: china\napi_key_command: echo-key\n", true, ""},
 		{"invalid mode", "mode: other\n", false, "mode"},
 		{"invalid region", "region: other\n", false, "region"},
-		{"subscription key", "api_key: key\n", false, "api_key"},
-		{"subscription command", "api_key_command: echo-key\n", false, "api_key_command"},
+		{"subscription key", "api_key: key\n", true, ""},
+		{"subscription command", "api_key_command: echo-key\n", true, ""},
 		{"subscription base", "api_base: https://example.com\n", false, "api_base"},
 		{"platform missing key", "mode: platform\n", true, ""},
 	} {
@@ -42,11 +42,23 @@ func TestKimiProviderContract(t *testing.T) {
 	}
 }
 
-func TestKimiSubscriptionDoesNotResolveEnvironmentKey(t *testing.T) {
-	t.Setenv("KIMI_API_KEY", "secret")
-	p := ProviderConfig{Name: "kimi", Type: "kimi"}
-	if got := p.EffectiveAPIKey(); got != "" {
-		t.Fatalf("subscription resolved key %q", got)
+func TestKimiSubscriptionKeyResolution(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "env-key")
+	p := ProviderConfig{Name: "kimi", Type: "kimi", APIKey: "explicit-key"}
+	if got := p.EffectiveAPIKey(); got != "explicit-key" {
+		t.Fatalf("explicit key = %q", got)
+	}
+	p.APIKey = ""
+	if got := p.EffectiveAPIKey(); got != "env-key" {
+		t.Fatalf("environment key = %q", got)
+	}
+}
+
+func TestKimiAPIKeyHelperPrecedesEnvironment(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "env-key")
+	p := ProviderConfig{Name: "kimi", Type: "kimi", APIKeyCommand: apiKeyOutputCommand("helper-key")}
+	if got := p.EffectiveAPIKey(); got != "helper-key" {
+		t.Fatalf("helper key = %q, want helper-key", got)
 	}
 }
 

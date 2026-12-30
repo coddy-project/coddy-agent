@@ -342,11 +342,11 @@ func listKimiProviderModels(ctx context.Context, in ProviderInput) ([]ModelEntry
 	}
 	var models []KimiModel
 	var err error
-	if in.Mode == "" || in.Mode == "subscription" {
-		if strings.TrimSpace(in.APIKey) != "" {
-			return nil, fmt.Errorf("kimi: subscription does not accept an API key")
-		}
-		source, err := kimiInputSource(in)
+	if key := strings.TrimSpace(in.APIKey); key != "" || in.Mode == "platform" {
+		models, err = ListKimiModels(ctx, in.Mode, in.Region, key, in.ProxyURL)
+	} else {
+		var source *KimiSubscriptionSource
+		source, err = kimiInputSource(in)
 		if err != nil {
 			return nil, err
 		}
@@ -355,11 +355,6 @@ func listKimiProviderModels(ctx context.Context, in ProviderInput) ([]ModelEntry
 			models, e = ListKimiModels(ctx, in.Mode, in.Region, token, in.ProxyURL)
 			return e
 		})
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		models, err = ListKimiModels(ctx, in.Mode, in.Region, in.APIKey, in.ProxyURL)
 	}
 	if err != nil {
 		return nil, err

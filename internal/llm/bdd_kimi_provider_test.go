@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -164,6 +165,48 @@ func (s *kimiBDDState) ask() error {
 	}
 	var err error
 	s.answer, err = newKimiChatProvider(transport, ProviderInput{Model: "kimi-stand"}).Complete(context.Background(), []Message{{Role: RoleUser, Content: "Hello"}}, nil)
+	return err
+}
+
+func (s *kimiBDDState) cancelDuringRefresh() error {
+	if err := s.store.saveForTest("global", expiringKimiCredential()); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, srv := newKimiRefreshServer(s.t, func(n int32, w http.ResponseWriter) {
+		cancel()
+		okReply(n, w)
+	})
+	_, err := newTestRefresher(s.t, s.store, srv.URL, srv.Client()).AccessToken(ctx)
+	if !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("expected caller cancellation, got %v", err)
+	}
+	return nil
+}
+
+func (s *kimiBDDState) rotatedCredential() error {
+	r := newTestRefresher(s.t, s.store, s.server.URL, s.server.Client())
+	token, err := r.AccessToken(context.Background())
+	if err != nil || token != "a2" {
+		return fmt.Errorf("rotated credential unavailable: %v", err)
+	}
+	return nil
+}
+
+func (s *kimiBDDState) askAPIKey() error {
+	provider, err := newKimiLazyProvider(ProviderInput{Type: "kimi", Mode: "subscription", Model: "kimi-stand", APIKey: kimiBDDToken, ProxyURL: "none"})
+	if err != nil {
+		return err
+	}
+	built, err := provider.(*kimiLazyProvider).build("kimi")
+	if err != nil {
+		return err
+	}
+	chat := built.(*kimiChatProvider)
+	chat.transport.endpoint = s.server.URL + "/chat/completions"
+	chat.transport.client = s.server.Client()
+	s.answer, err = chat.Complete(context.Background(), []Message{{Role: RoleUser, Content: "Hello"}}, nil)
 	return err
 }
 
@@ -395,13 +438,15 @@ func TestKimiProviderFeature(t *testing.T) {
 	paths := []string{"../../features/kimi_provider.feature"}
 	if !KimiRefreshSupported() {
 		// The scenarios that need no managed credential store.
-		paths = []string{"../../features/kimi_provider.feature:15", "../../features/kimi_provider.feature:30"}
+		paths = []string{"../../features/kimi_provider.feature:15", "../../features/kimi_provider.feature:20", "../../features/kimi_provider.feature:35"}
 	}
 	suite := godog.TestSuite{
 		Name:    "kimi-provider",
 		Options: &godog.Options{Format: "pretty", Paths: paths, TestingT: t, Strict: true},
 		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
 			ctx.Step(`^a Kimi subscription stand in the global region$`, state.stand)
+			ctx.Step(`^the caller cancels after Kimi accepts a token refresh$`, state.cancelDuringRefresh)
+			ctx.Step(`^the next request uses the rotated credential without signing in again$`, state.rotatedCredential)
 			ctx.Step(`^Kimi streams a named tool call without an id$`, state.streamCallWithoutID)
 			ctx.Step(`^Coddy sends the tool result with the id it announced$`, state.sendToolResult)
 			ctx.Step(`^the operator completes the Kimi device authorization$`, state.signIn)
@@ -409,6 +454,7 @@ func TestKimiProviderFeature(t *testing.T) {
 			ctx.Step(`^the subscription model catalog uses that credential$`, state.catalog)
 			ctx.Step(`^the subscription usage contains its independent limits$`, state.usage)
 			ctx.Step(`^Coddy sends a model request with its stored credential$`, state.ask)
+			ctx.Step(`^Coddy sends a model request with a Kimi Code API key$`, state.askAPIKey)
 			ctx.Step(`^the model answers with the stand's response$`, state.answered)
 			ctx.Step(`^Coddy sends a model request for a model row that configures a temperature$`, state.askConfiguredTemperature)
 			ctx.Step(`^the subscription request carries no temperature and the model answers$`, state.answeredWithoutTemperature)

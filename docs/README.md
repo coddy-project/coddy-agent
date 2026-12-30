@@ -62,7 +62,7 @@ What the agent can do and how each capability is configured.
 - [Messenger extensions](features/messenger-extensions.md) - Platform-neutral messenger SDK, independent WASM channels for MAX, Yandex, VK Teams, Viber, eXpress and Bitrix24, file delivery, webhooks and daemon operation.
 - [MCP servers](features/mcp.md) - Connecting MCP servers over stdio, streamable HTTP and SSE, mcp.json files, workspace trust, enable switches, the management API.
 - [Tool scripts](features/tool-scripts.md) - Call tools offered on the current turn from sandboxed JavaScript and return one JSON result to the model.
-- [Kimi](features/kimi.md) - Kimi Code subscription and Platform configuration, regional endpoints, CLI credentials, usage and security.
+- [Kimi](features/kimi.md) - Kimi Code API keys and subscription, Platform configuration, regional endpoints, CLI credentials, usage and security.
 - [Grok](features/grok.md) - xAI Grok subscription through the Grok CLI login, the client version header, and where that login token is sent.
 - [Devin](features/devin.md) - Using the models of a Devin (Cognition) account - browser sign-in or the Devin CLI login, one model per family with reasoning levels mapped to its variants, where the session token comes from.
 - [OpenCode](features/opencode.md) - Using the OpenCode Go and Console gateways with account login or a service account key - model protocols, client headers and gateway selection.

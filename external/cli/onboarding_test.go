@@ -703,3 +703,54 @@ func TestProviderSetupUsesAdvertisedModalities(t *testing.T) {
 		t.Fatalf("provider metadata ignored: %s", entry)
 	}
 }
+
+func TestKimiConfiguredKeySkipsLoginOnlyForSavedTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, command, env string
+	}{
+		{name: "key", key: "fixture"},
+		{name: "helper", command: "nonexistent-credential-helper"},
+		{name: "environment", env: "fixture"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KIMI_API_KEY", tc.env)
+			cfg := &config.Config{Providers: []config.ProviderConfig{{Name: "kimi", Type: "kimi", APIKey: tc.key, APIKeyCommand: tc.command}}}
+			p := preset(t, "kimi")
+			if !presetAlreadySignedIn(cfg, p, "subscription", "global") {
+				t.Fatal("configured key source should skip device login")
+			}
+			if presetAlreadySignedIn(cfg, p, "subscription", "china") {
+				t.Fatal("key must not be reused for another region")
+			}
+		})
+	}
+}
+
+func TestKimiProviderListInputDoesNotReuseKeyAcrossTargets(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
+	cfg := &config.Config{Providers: []config.ProviderConfig{{Name: "kimi", Type: "kimi", Mode: "subscription", Region: "global", APIKey: "fixture"}}}
+	p := preset(t, "kimi")
+	if in := providerListInput(context.Background(), cfg, &providerSetupRun{preset: p, kimiMode: "subscription", kimiRegion: "global"}); in.APIKey != "fixture" {
+		t.Fatal("matching target lost configured key")
+	}
+	if in := providerListInput(context.Background(), cfg, &providerSetupRun{preset: p, kimiMode: "subscription", kimiRegion: "china"}); in.APIKey != "" {
+		t.Fatal("different target received configured key")
+	}
+}
+
+func TestKimiProviderListInputDoesNotReuseOtherProviderKey(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
+	cfg := &config.Config{Providers: []config.ProviderConfig{{Name: "kimi", Type: "openai", APIKey: "fixture"}}}
+	in := providerListInput(context.Background(), cfg, &providerSetupRun{preset: preset(t, "kimi"), kimiMode: "subscription", kimiRegion: "global"})
+	if in.APIKey != "" {
+		t.Fatal("Kimi probe received another provider type's key")
+	}
+}
+
+func TestKimiPresetRejectsDifferentSavedType(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "fixture")
+	cfg := &config.Config{Providers: []config.ProviderConfig{{Name: "kimi", Type: "openai", APIKey: "fixture"}}}
+	if presetAlreadySignedIn(cfg, preset(t, "kimi"), "subscription", "global") {
+		t.Fatal("different provider type must not make Kimi ready")
+	}
+}

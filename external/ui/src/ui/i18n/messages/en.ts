@@ -1105,7 +1105,7 @@ export const messagesEn: Record<string, string> = {
   "settings.schema.providers.region.desc":
     "kimi.ai is the default. Choose kimi.com for an account in China.",
   "settings.schema.providers.mode.desc":
-    "Use Kimi Code with a subscription or Kimi Platform with an API key.",
+    "Use Kimi Code with an API key or account sign-in, or Kimi Platform with an API key.",
   "settings.schema.providers.api_base.label": "API base URL",
   "settings.schema.providers.api_base.ph": "https://api.openai.com/v1",
   "settings.schema.providers.api_base.desc":
@@ -1775,9 +1775,7 @@ export const messagesEn: Record<string, string> = {
   "onboarding.provider.cursor.description":
     "Cursor CLI agent on this machine (agent login first)",
   "onboarding.provider.kimi.description":
-    "Kimi Code subscription or Platform API key",
-  "onboarding.kimi.existingKey":
-    "The existing Kimi provider has an API key or key command. Keep Kimi Platform, or change its credentials in Settings before choosing Kimi Code. Nothing was saved.",
+    "Kimi Code API key or sign-in, or Kimi Platform API key",
   "kimiAuth.unsaved":
     "Sign-in is not saved yet. Save the provider settings to keep it.",
   "kimiAuth.rowChanged": "The provider changed during sign-in. Start again.",
@@ -1787,15 +1785,13 @@ export const messagesEn: Record<string, string> = {
     "The sign-in response was incomplete or contradictory. Start again.",
   "kimiAuth.statusAfterSaveFailed":
     "The provider was saved, but its sign-in could not be confirmed.",
-  "kimiAuth.removePlatformCredentials":
-    "Clear the existing API key and key command before saving Kimi Code. They are not removed automatically.",
   "onboarding.retryConfig": "Retry loading configuration",
   "onboarding.retryKimiStatus": "Retry sign-in status",
   "onboarding.savedChangesRemain":
     "The previous selection was saved. Your newer changes are not saved yet.",
   "kimiAuth.account": "Kimi account",
   "kimiAuth.waiting": "Waiting for confirmation from Kimi…",
-  "kimiAuth.apiKeyPlaceholder": "Leave empty to sign in with your Kimi account",
+  "kimiAuth.apiKeyPlaceholder": "Leave empty for {env} or Kimi account sign-in",
   "kimiAuth.deviceCode": "Device code",
   "kimiAuth.copyCode": "Copy code",
   "providerAuth.codeCopied": "Code copied",
@@ -1807,7 +1803,11 @@ export const messagesEn: Record<string, string> = {
     "CLI credentials are managed by Kimi CLI; sign out there.",
   "kimiAuth.open": "Open verification page",
   "kimiAuth.cancel": "Cancel sign-in",
-  "kimiAuth.signOut": "Sign out",
+  "kimiAuth.signOut": "Sign out of Kimi account",
+  "kimiAuth.credentialTargetConflict":
+    "Clear the API key and key command before changing the Kimi service or region. The key command is in Advanced settings.",
+  "onboarding.kimi.credentialTargetConflict":
+    "Switch back to the saved service, or clear the stored API key or key command in Settings before changing services.",
   "kimiAuth.failed": "Kimi sign-in failed",
   "kimiAuth.invalidResponse":
     "The sign-in response contained an invalid verification URL.",

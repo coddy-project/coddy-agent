@@ -176,3 +176,19 @@ agent:
 		})
 	}
 }
+
+func TestOnboardingKimiSubscriptionKeySources(t *testing.T) {
+	for _, tc := range []struct{ name, field, env string }{
+		{"key", "    api_key: fixture\n", ""},
+		{"helper", "    api_key_command: echo fixture\n", ""},
+		{"environment", "", "fixture"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KIMI_API_KEY", tc.env)
+			body := onboardingStatusFor(t, "providers:\n  - name: kimi\n    type: kimi\n    mode: subscription\n"+tc.field+"models:\n  - model: kimi/k2\nagent:\n  model: kimi/k2\n")
+			if !body.HasAgentCredentials || len(body.MissingAPIKeys) != 0 {
+				t.Fatalf("subscription key source not ready: %+v", body)
+			}
+		})
+	}
+}

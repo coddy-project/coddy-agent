@@ -25,10 +25,11 @@ func newKimiLazyProvider(in ProviderInput) (Provider, error) {
 	}
 	var source KimiCredentialSource
 	var selected *KimiSubscriptionSource
-	if in.Mode == "" || in.Mode == "subscription" {
-		if strings.TrimSpace(in.APIKey) != "" {
-			return nil, fmt.Errorf("kimi: subscription does not accept an API key")
-		}
+	if key := strings.TrimSpace(in.APIKey); key != "" {
+		source = func(context.Context) (string, error) { return key, nil }
+	} else if in.Mode == "platform" {
+		return nil, fmt.Errorf("kimi: platform API key is required")
+	} else {
 		var err error
 		selected, err = kimiInputSource(in)
 		if err != nil {
@@ -38,11 +39,6 @@ func newKimiLazyProvider(in ProviderInput) (Provider, error) {
 			token, _, err := selected.AccessToken(ctx)
 			return token, err
 		}
-	} else {
-		if strings.TrimSpace(in.APIKey) == "" {
-			return nil, fmt.Errorf("kimi: platform API key is required")
-		}
-		source = func(context.Context) (string, error) { return in.APIKey, nil }
 	}
 	p := &kimiLazyProvider{input: in}
 	p.list = listKimiProviderModels

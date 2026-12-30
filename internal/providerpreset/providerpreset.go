@@ -159,7 +159,7 @@ var Presets = []Preset{
 		EnvKey:       "DEVIN_API_KEY",
 	},
 	{
-		ID: "kimi", Label: "Kimi", Description: "Kimi Code subscription or Platform API key",
+		ID: "kimi", Label: "Kimi", Description: "Kimi Code API key or sign-in, or Platform API key",
 		ProviderName: "kimi", ProviderType: "kimi", DefaultModel: "kimi/kimi-for-coding",
 		EnvKey: "KIMI_API_KEY",
 	},

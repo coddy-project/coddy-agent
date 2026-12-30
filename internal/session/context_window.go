@@ -15,9 +15,7 @@ package session
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -167,8 +165,7 @@ func contextWindowCacheKey(cfg *config.Config, p *config.ProviderConfig) string 
 		return key
 	}
 	fingerprint := providerUsageFingerprint(*p, config.ProviderConfigAuthPath(cfg.Paths.Home, *p), cfg.ProviderMayUseCLILogin(p.Name, p.Type))
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s", fingerprint, p.Mode, p.Region, p.APIKey, p.APIKeyCommand, os.Getenv(config.ProviderAPIKeyEnvVarName(p.Name)))))
-	return fmt.Sprintf("%s|%x", key, sum)
+	return key + "|" + fingerprint
 }
 
 // ContextWindowFor resolves the window of an arbitrary configured model on the
