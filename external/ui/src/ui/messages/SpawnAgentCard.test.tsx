@@ -77,13 +77,13 @@ test("spawn_agent displays identity and bottom model/reasoning/timeout metadata"
     />,
   );
   expect(screen.getByLabelText("Agent details")).toBeInTheDocument();
-  // The agent is named twice on purpose: on the collapsed summary row and on the card.
   expect(screen.getByTestId("tool-summary-target")).toHaveTextContent(
     "explore",
   );
-  expect(
-    screen.getByLabelText("Agent details").querySelector(".spawn-agent-name"),
-  ).toHaveTextContent("explore");
+  const card = screen.getByLabelText("Agent details");
+  expect(card).not.toHaveTextContent("explore");
+  expect(card).toHaveClass("agent-message-card");
+  expect(card.querySelector(".spawn-agent-icon")).toBeNull();
   expect(screen.getByText("Investigate tests and agents")).toBeInTheDocument();
   expect(screen.getByLabelText("Agent prompt").textContent).toBe(
     JSON.parse(args).prompt,

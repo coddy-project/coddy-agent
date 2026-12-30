@@ -1352,7 +1352,7 @@ test("a tool outside the catalogue keeps its own id in the summary row", () => {
   expect(screen.getByText("something_new")).toHaveClass("thinking-label");
 });
 
-test("a call with no arguments shows an action card instead of an empty JSON object", () => {
+test("a completed no-argument call shows its result without an empty Done bar", () => {
   const { container } = render(
     <ToolCallMessage
       toolCallId="tc-empty"
@@ -1365,21 +1365,28 @@ test("a call with no arguments shows an action card instead of an empty JSON obj
   );
   openToolDetails();
 
-  // Same bar chrome and same status mark as the other plan tools.
-  const card = screen.getByTestId("tool-action-preview");
-  expect(card).toHaveClass("permission-preview-bar--standalone");
   expect(container.querySelector("summary")).toHaveTextContent(
     "archiving the plan",
   );
-  expect(card).not.toHaveTextContent("archiving the plan");
-  expect(card).toHaveTextContent("Done");
-  expect(
-    card.querySelector(".todo-tool-preview-mark--completed"),
-  ).not.toBeNull();
+  expect(screen.queryByTestId("tool-action-preview")).toBeNull();
   expect(container.textContent).not.toContain("{}");
   expect(container.querySelector(".permission-preview-code")).toBeNull();
   // The returned output still gets its own panel.
   expect(screen.getByText("archived plan (3 items)")).toBeTruthy();
+});
+
+test("a successful action without output keeps its completion state", () => {
+  render(
+    <ToolCallMessage
+      toolCallId="empty"
+      title="coddy_todo_plan_archive"
+      status="completed"
+      argsText="{}"
+      resultText=""
+    />,
+  );
+  openToolDetails();
+  expect(screen.getByTestId("tool-action-preview")).toHaveTextContent("Done");
 });
 
 test("the action card tracks the call it belongs to", () => {

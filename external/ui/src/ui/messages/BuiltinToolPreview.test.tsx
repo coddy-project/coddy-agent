@@ -439,3 +439,27 @@ test.each(["completed", "in_progress"])(
     expect(root.querySelector(".coddy-tool-call-body")).toBeNull();
   },
 );
+
+test("a short query belongs to the summary, not a second field beside the result", () => {
+  const root = call(
+    "session_search",
+    { query: "release", limit: 5 },
+    '{"sessions":[]}',
+  );
+  expect(root.querySelector("summary")).toHaveTextContent("release");
+  const fields = root.querySelector(".tool-preview-fields");
+  expect(fields).not.toHaveTextContent("release");
+  expect(fields).toHaveTextContent("5");
+});
+
+test("a long query remains readable under the disclosure", () => {
+  const query = "release ".repeat(12) + "notes";
+  const root = call("session_search", { query }, '{"sessions":[]}');
+  expect(root.querySelector(".tool-preview-fields")).toHaveTextContent(query);
+});
+
+test("a query alone leaves no empty copy bar above the result", () => {
+  const root = call("session_search", { query: "release" }, '{"sessions":[]}');
+  expect(root.querySelector(".permission-preview")).toBeNull();
+  expect(root.querySelector(".tool-record")).toBeInTheDocument();
+});

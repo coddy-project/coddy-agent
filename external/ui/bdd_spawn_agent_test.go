@@ -38,6 +38,12 @@ func TestSpawnAgentCardFeature(t *testing.T) {
 				return runVitestScenario("src/ui/messages/SpawnAgentCard.test.tsx",
 					"the task card alone links to the child transcript")
 			})
+			sc.Step(`^the inbox shows peers and messages as separate rows$`, func() error {
+				return runVitestScenario("src/ui/messages/SteerCard.test.tsx", "the inbox shows peers and messages as separate rows")
+			})
+			sc.Step(`^a message to a peer uses the same receipt as steering$`, func() error {
+				return runVitestScenario("src/ui/messages/SteerCard.test.tsx", "a message to a peer uses the same receipt as steering")
+			})
 		},
 		Options: &godog.Options{
 			Format:   "pretty",

@@ -4,11 +4,10 @@ import { useT } from "../i18n/I18nProvider";
 import { appNavHrefSession } from "../scheduler/hashRoute";
 import { agentTaskName, taskTitle } from "../tasks/taskStatus";
 import type { BackgroundTask } from "../tasks/types";
-import { CodeBlockCopyButton } from "./CodeBlockCopyButton";
-import { AgentPrompt } from "./SpawnAgentCard";
+import { AgentMessageCard } from "./SpawnAgentCard";
 
 // Keep the full field preview for unknown arguments, duplicate keys and partial calls.
-export function steerDetails(preview: PermissionToolPreview) {
+export function agentMessageDetails(preview: PermissionToolPreview) {
   if (preview.kind !== "fields") return null;
   let sessionId = "";
   let message = "";
@@ -33,12 +32,14 @@ export function steerDetails(preview: PermissionToolPreview) {
     : null;
 }
 
-export function SteerCard({
+export function AgentMessage({
+  peer,
   details,
   task,
   queued,
 }: {
-  details: NonNullable<ReturnType<typeof steerDetails>>;
+  peer: boolean;
+  details: NonNullable<ReturnType<typeof agentMessageDetails>>;
   task?: BackgroundTask | undefined;
   queued: boolean;
 }) {
@@ -50,45 +51,34 @@ export function SteerCard({
   const heading =
     task && title && title !== agentTaskName(task) ? title : label;
   return (
-    <section
-      className="bgtask-card is-readonly steer-card"
-      data-testid="steer-card"
-      aria-label={label}
+    <AgentMessageCard
+      testId={peer ? "peer-message-card" : "steer-card"}
+      label={label}
+      title={heading}
+      body={hasMessage ? message : ""}
+      bodyLabel={label}
     >
-      <div className="bgtask-card-summary">
-        <div className="bgtask-card-head">
-          <span className="bgtask-card-label" title={heading}>
-            {heading}
-          </span>
-          {hasMessage && (
-            <CodeBlockCopyButton
-              textToCopy={message}
-              ariaLabel={t("messages.copyMessage")}
-              dataTestId="tool-preview-copy"
-            />
+      {files.length > 0 && (
+        <ul
+          className="tool-field-list tool-field-list--inline"
+          aria-label={t("toolField.files")}
+        >
+          {files.map((file, i) => (
+            <li key={i}>
+              <PaperclipIcon /> {file}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(queued || task) && (
+        <div className="bgtask-card-meta">
+          {queued && (
+            <span className="steer-receipt">
+              <span className="bgtask-dot bgtask-dot--success" aria-hidden />
+              {t("toolPreview.steerQueued")}
+            </span>
           )}
-        </div>
-        {hasMessage && <AgentPrompt body={message} label={label} />}
-        {files.length > 0 && (
-          <ul
-            className="tool-field-list tool-field-list--inline"
-            aria-label={t("toolField.files")}
-          >
-            {files.map((file, i) => (
-              <li key={i}>
-                <PaperclipIcon /> {file}
-              </li>
-            ))}
-          </ul>
-        )}
-        {(queued || task) && (
-          <div className="bgtask-card-meta">
-            {queued && (
-              <span className="steer-receipt">
-                <span className="bgtask-dot bgtask-dot--success" aria-hidden />
-                {t("toolPreview.steerQueued")}
-              </span>
-            )}
+          {!peer && (
             <a
               className="bgtask-card-transcript"
               href={appNavHrefSession(sessionId)}
@@ -99,9 +89,9 @@ export function SteerCard({
             >
               {t("tasks.openTranscript")}
             </a>
-          </div>
-        )}
-      </div>
-    </section>
+          )}
+        </div>
+      )}
+    </AgentMessageCard>
   );
 }

@@ -83,6 +83,16 @@ function renderValue(
   );
 }
 
+function isGroup(value: JsonNode) {
+  return (
+    value.kind === "object" ||
+    (value.kind === "array" &&
+      value.items.some(
+        (item) => item.kind === "object" || item.kind === "array",
+      ))
+  );
+}
+
 function fields(name: string, entries: JsonEntry[], depth: number) {
   if (!entries.length)
     return (
@@ -91,7 +101,14 @@ function fields(name: string, entries: JsonEntry[], depth: number) {
   return (
     <dl className="scheduler-tool-fields">
       {entries.map(({ key, value }, index) => (
-        <div className="scheduler-tool-field" key={index}>
+        <div
+          className={
+            isGroup(value)
+              ? "scheduler-tool-field tool-field-group"
+              : "scheduler-tool-field"
+          }
+          key={index}
+        >
           <dt>{toolFieldLabel(key)}</dt>
           <dd
             className={
@@ -118,6 +135,83 @@ export function ToolPreviewFields({
   return <div className="tool-preview-fields">{fields(name, entries, 0)}</div>;
 }
 
+// A peer's text is untrusted. Keep it literal, and fall back to the full record
+// rather than discarding a repeated field or data from a newer server.
+function peerRow(node: JsonNode, inbox: boolean, index: number) {
+  if (node.kind !== "object") return null;
+  const fields = new Map(node.entries.map(({ key, value }) => [key, value]));
+  if (fields.size !== node.entries.length) return null;
+  function take(key: string) {
+    const value = fields.get(key);
+    if (value?.kind !== "string") return undefined;
+    fields.delete(key);
+    return value.value;
+  }
+  const id = take(inbox ? "from_id" : "session_id");
+  const name = take(inbox ? "from_name" : "name");
+  const status = !inbox && take("status");
+  const text = take(inbox ? "text" : "task");
+  const error = inbox && take("file_error");
+  const files = inbox ? fields.get("files") : undefined;
+  if (files?.kind === "array") fields.delete("files");
+  if (!id || !name || fields.size) return null;
+  return (
+    <li className="peer-row" key={index}>
+      <div className="peer-identity">
+        <span className="bgtask-tag">{name}</span>
+        <span className="structured-tool-mono">{id}</span>
+        {status && (
+          <span>
+            {status === "running" ? t("tasks.status.running") : status}
+          </span>
+        )}
+      </div>
+      {text && <div className="structured-tool-text">{text}</div>}
+      {files && renderValue("subagent_peers", "files", files, 1)}
+      {error && <span className="structured-tool-warning">{error}</span>}
+    </li>
+  );
+}
+
+function peerInbox(node: JsonNode) {
+  if (node.kind !== "object" || node.entries.length !== 2) return null;
+  const peers = node.entries.find((e) => e.key === "peers")?.value;
+  const messages = node.entries.find((e) => e.key === "messages")?.value;
+  if (
+    peers?.kind !== "array" ||
+    messages?.kind !== "array" ||
+    peers.items.length + messages.items.length > 100
+  )
+    return null;
+  const people = peers.items.map((item, index) => peerRow(item, false, index));
+  const inbox = messages.items.map((item, index) => peerRow(item, true, index));
+  if (people.includes(null) || inbox.includes(null)) return null;
+  return (
+    <div className="peer-inbox">
+      {people.length ? (
+        <ul className="tool-field-list" aria-label={t("toolField.peers")}>
+          {people}
+        </ul>
+      ) : (
+        <span>{t("toolPreview.noPeers")}</span>
+      )}
+      {inbox.length ? (
+        <div className="peer-messages">
+          <strong>{t("toolField.messages")}</strong>
+          <ul className="tool-field-list" aria-label={t("toolField.messages")}>
+            {inbox}
+          </ul>
+        </div>
+      ) : (
+        <span>{t("toolPreview.noMessages")}</span>
+      )}
+    </div>
+  );
+}
+
 export function ToolRecord({ name, node }: { name: string; node: JsonNode }) {
-  return <div className="tool-record">{renderValue(name, "", node, 0)}</div>;
+  const inbox = name === "subagent_peers" ? peerInbox(node) : null;
+  return (
+    <div className="tool-record">{inbox ?? renderValue(name, "", node, 0)}</div>
+  );
 }

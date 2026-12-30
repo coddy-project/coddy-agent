@@ -1,7 +1,53 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { SpawnAgentDetails } from "../chat/spawnAgentDisplay";
 import { useT } from "../i18n/I18nProvider";
+import { CodeBlockCopyButton } from "./CodeBlockCopyButton";
 import "./SpawnAgentCard.css";
+
+export function AgentMessageCard(props: {
+  title: string;
+  label: string;
+  body: string;
+  bodyLabel: string;
+  testId?: string;
+  children?: ReactNode;
+}) {
+  const { t } = useT();
+  return (
+    <section
+      className="bgtask-card is-readonly agent-message-card"
+      aria-label={props.label}
+      data-testid={props.testId}
+    >
+      <div className="bgtask-card-summary">
+        {(props.title || props.body) && (
+          <div className="bgtask-card-head">
+            <span className="bgtask-card-label">
+              {props.title || props.bodyLabel}
+            </span>
+            {props.body && (
+              <CodeBlockCopyButton
+                textToCopy={props.body}
+                ariaLabel={t("messages.copyMessage")}
+                dataTestId="tool-preview-copy"
+              />
+            )}
+          </div>
+        )}
+        {props.body && (
+          <AgentPrompt body={props.body} label={props.bodyLabel} />
+        )}
+        {props.children}
+      </div>
+    </section>
+  );
+}
 
 /**
  * The original request when there is no linked child task, or the launch failed.
@@ -12,45 +58,23 @@ export function SpawnAgentCard(props: {
 }) {
   const { t } = useT();
   const body = props.details.prompt || props.details.files;
+  const description = props.details.description;
+  const bodyLabel = t(
+    props.details.prompt ? "messages.spawnAgentPrompt" : "files.title",
+  );
   return (
-    <section
-      className="spawn-agent-card"
-      aria-label={t("messages.spawnAgentDetails")}
+    <AgentMessageCard
+      label={t("messages.spawnAgentDetails")}
+      title={
+        props.taskHeading ||
+        description === props.details.agent ||
+        description === body
+          ? ""
+          : description
+      }
+      body={body ?? ""}
+      bodyLabel={bodyLabel}
     >
-      {props.taskHeading ? null : (
-        <div className="spawn-agent-header">
-          <span className="spawn-agent-icon" aria-hidden="true">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M12 3v3M9 3h6M3 11v5m18-5v5" />
-              <rect x="6" y="6" width="12" height="14" rx="4" />
-              <path d="M9 11v1m6-1v1m-6 4h6" />
-            </svg>
-          </span>
-          <div className="spawn-agent-identity">
-            <div className="spawn-agent-name">{props.details.agent}</div>
-            {props.details.description ? (
-              <div className="spawn-agent-description">
-                {props.details.description}
-              </div>
-            ) : null}
-          </div>
-        </div>
-      )}
-      {body ? (
-        <AgentPrompt
-          body={body}
-          label={t(
-            props.details.prompt ? "messages.spawnAgentPrompt" : "files.title",
-          )}
-        />
-      ) : null}
       {props.details.model || props.details.timeoutSeconds !== undefined ? (
         <div className="spawn-agent-meta" data-testid="spawn-agent-meta">
           {props.details.model ? (
@@ -77,11 +101,11 @@ export function SpawnAgentCard(props: {
           ) : null}
         </div>
       ) : null}
-    </section>
+    </AgentMessageCard>
   );
 }
 
-export function AgentPrompt({ body, label }: { body: string; label: string }) {
+function AgentPrompt({ body, label }: { body: string; label: string }) {
   const { t } = useT();
   const [promptExpanded, setPromptExpanded] = useState(false);
   // More is offered only for what the collapsed box actually cuts off.

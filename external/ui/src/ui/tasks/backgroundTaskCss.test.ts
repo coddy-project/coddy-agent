@@ -16,13 +16,14 @@ function ruleBody(selector: string): string {
 test("task colors are derived from theme tokens, not hardcoded greys", () => {
   // mix-text() mixes the theme's --text token; both spellings name it.
   const fromText = /mix-text\(|var\(--text\)/;
+  // Match the base rules, not nested overrides in a transcript card.
   for (const selector of [
     ".bgtask-card-label {",
     ".bgtask-card-meta {",
     ".bgtask-card-foot {",
     ".bgtask-card-output-head {",
   ]) {
-    expect(ruleBody(selector)).toMatch(fromText);
+    expect(ruleBody(`\n${selector}`)).toMatch(fromText);
   }
 });
 
@@ -242,7 +243,7 @@ test("the stop glyph is centred in its circle by the rule, not by luck", () => {
 });
 
 test("the tag that leads a card is derived from theme tokens and never pushes the title out", () => {
-  const tag = ruleBody(".bgtask-tag {");
+  const tag = ruleBody("\n.bgtask-tag {");
   expect(tag).toContain("var(--accent)");
   // A long agent name gives way to the title instead of taking the row.
   expect(tag).toContain("max-width:");

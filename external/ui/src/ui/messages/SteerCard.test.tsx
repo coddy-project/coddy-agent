@@ -163,3 +163,97 @@ test("unexpected arguments and duplicate keys keep the ordinary field preview", 
   expect(row).toHaveTextContent("third");
   expect(screen.queryByTestId("steer-card")).toBeNull();
 });
+
+const peerReceipt = "Queued for peer polling; not necessarily read.";
+
+test("a message to a peer uses the same receipt as steering", () => {
+  setLocale("ru");
+  const row = show({ title: "subagent_message", resultText: peerReceipt });
+  expect(row.querySelector("summary")).toHaveTextContent(child);
+  const card = screen.getByTestId("peer-message-card");
+  expect(card).toHaveClass("agent-message-card");
+  expect(card.textContent).toContain(message);
+  expect(card).not.toHaveTextContent(child);
+  expect(card).toHaveTextContent("Добавлено в очередь");
+  expect(row).not.toHaveTextContent(/Queued for peer|Прочитано/);
+  expect(row.querySelector("a")).toBeNull();
+  fireEvent.click(
+    within(card).getByRole("button", { name: "Копировать сообщение" }),
+  );
+  expect(copyText).toHaveBeenCalledWith(message);
+});
+
+test("the inbox shows peers and messages as separate rows", () => {
+  setLocale("ru");
+  const row = show({
+    title: "subagent_peers",
+    argsText: "{}",
+    resultText: JSON.stringify({
+      peers: [
+        {
+          session_id: "sess_editor",
+          name: "editor",
+          task: "Review links",
+          status: "running",
+        },
+      ],
+      messages: [
+        {
+          from_id: "sess_peer",
+          from_name: "reviewer",
+          text: "See <main>",
+          files: [{ name: "help.md", path: "notes/help.md" }],
+          file_error: "copy failed",
+        },
+      ],
+    }),
+  });
+  expect(screen.queryByTestId("tool-action-preview")).toBeNull();
+  expect(row).not.toHaveTextContent(/Готово|from_id|file_error|running/);
+  const peers = within(row).getByRole("list", { name: "Другие субагенты" });
+  expect(peers).toHaveTextContent("editor");
+  expect(peers).toHaveTextContent("Review links");
+  expect(peers).toHaveTextContent("sess_editor");
+  const messages = within(row).getByRole("list", { name: "Сообщения" });
+  for (const value of [
+    "reviewer",
+    "sess_peer",
+    "See <main>",
+    "notes/help.md",
+    "copy failed",
+  ])
+    expect(messages).toHaveTextContent(value);
+  expect(row.querySelector("main")).toBeNull();
+});
+
+test("empty mailboxes remain explicit without nested field labels", () => {
+  const row = show({
+    title: "subagent_peers",
+    argsText: "{}",
+    resultText: '{"peers":[],"messages":[]}',
+  });
+  expect(row).toHaveTextContent("No other subagents");
+  expect(row).toHaveTextContent("No new messages");
+  expect(row.querySelector("dl")).toBeNull();
+});
+
+test("unknown peer fields and duplicate keys keep the complete record", () => {
+  const row = show({
+    title: "subagent_peers",
+    argsText: "{}",
+    resultText:
+      '{"peers":[{"name":"One","name":"Two","session_id":"sess_second","future_key":"Three"}],"messages":[]}',
+  });
+  for (const s of ["One", "Two", "Three", "future_key", "sess_second"])
+    expect(row).toHaveTextContent(s);
+});
+
+test.each([peerReceipt + "\nCheck the recipient.", receipt])(
+  "peer calls do not swallow additional or unrelated output: %s",
+  (resultText) => {
+    const row = show({ title: "subagent_message", resultText });
+    expect(row.textContent).toContain(resultText);
+    expect(row).not.toHaveTextContent("Added to queue");
+    expect(row.querySelector("a")).toBeNull();
+  },
+);

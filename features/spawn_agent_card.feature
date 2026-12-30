@@ -13,3 +13,7 @@ Feature: Spawn agent tool card
 
   Scenario: Open a background subagent without a second prompt or launch notice
     Then the task card alone links to the child transcript
+
+  Scenario: Inspect a peer conversation without repeated fields
+    Then the inbox shows peers and messages as separate rows
+    And a message to a peer uses the same receipt as steering

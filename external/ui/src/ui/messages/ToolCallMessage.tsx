@@ -46,7 +46,7 @@ import type { ToolArtifact } from "../chat/toolArtifacts";
 import { useT } from "../i18n/I18nProvider";
 import { parseSpawnAgentArgs } from "../chat/spawnAgentDisplay";
 import { SpawnAgentCard } from "./SpawnAgentCard";
-import { SteerCard, steerDetails } from "./SteerCard";
+import { AgentMessage, agentMessageDetails } from "./SteerCard";
 import { SchedulerToolCard } from "./SchedulerToolCard";
 import {
   StructuredToolCard,
@@ -62,6 +62,14 @@ import { Markdown } from "../markdown/Markdown";
 import { formatStepDuration } from "./formatStepDuration";
 import { ToolImagePreviews } from "./ToolImagePreviews";
 import { ToolArtifactCards } from "./ToolArtifactCards";
+
+// Keep paths, commands and ambiguous input in the body. These scalar targets
+// already appear verbatim beside the disclosure and have no separate action.
+const summaryFields: Readonly<Record<string, string>> = {
+  session_search: "query",
+  worktree_open: "branch",
+  preview_unpublish: "name",
+};
 
 const LEGACY_MAX_TOKENS_CUTOFF =
   "not run: the call was cut off at the model's output limit (max_tokens) before its arguments were complete";
@@ -360,12 +368,16 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     (props.kind || "").toLowerCase() === "question";
 
   const rawNameLower = rawName.toLowerCase();
-  const steer =
-    rawNameLower === "subagent_steer" ? steerDetails(toolPreview) : null;
+  const peerMessage = rawNameLower === "subagent_message";
+  const agentMessage =
+    peerMessage || rawNameLower === "subagent_steer"
+      ? agentMessageDetails(toolPreview)
+      : null;
   const recipient =
-    steer &&
+    !peerMessage &&
+    agentMessage &&
     props.steerRecipient &&
-    agentTranscriptSessionId(props.steerRecipient) === steer.sessionId
+    agentTranscriptSessionId(props.steerRecipient) === agentMessage.sessionId
       ? props.steerRecipient
       : undefined;
   const kindLower = (props.kind || "").trim().toLowerCase();
@@ -840,12 +852,50 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
         )?.[1]
       : undefined;
   const launchNotice = compactLaunch && !!launchSnapshot;
-  const steerQueued =
-    !!steer &&
+  const messageQueued =
+    !!agentMessage &&
     status === "completed" &&
-    resultBody.trim() === "Queued steering in the child's current run.";
+    resultBody.trim() ===
+      (peerMessage
+        ? "Queued for peer polling; not necessarily read."
+        : "Queued steering in the child's current run.");
+  const visiblePreview = useMemo(() => {
+    const key = summaryFields[rawNameLower];
+    if (
+      !key ||
+      status !== "completed" ||
+      !resultBody.trim() ||
+      toolPreview.kind !== "fields" ||
+      !summaryTarget ||
+      !summaryLabels.includes(summaryTarget)
+    )
+      return toolPreview;
+    const fields = toolPreview.entries.filter((entry) => entry.key === key);
+    const target = fields[0]?.value;
+    if (
+      fields.length !== 1 ||
+      target?.kind !== "string" ||
+      target.value !== summaryTarget
+    )
+      return toolPreview;
+    const entries = toolPreview.entries.filter((entry) => entry.key !== key);
+    return entries.length ? { ...toolPreview, entries } : null;
+  }, [
+    rawNameLower,
+    status,
+    resultBody,
+    toolPreview,
+    summaryTarget,
+    summaryLabels,
+  ]);
   const showToolPreview =
-    !steer &&
+    !!visiblePreview &&
+    !agentMessage &&
+    !(
+      toolPreview.kind === "action" &&
+      status === "completed" &&
+      resultBody.trim()
+    ) &&
     !compactLaunch &&
     !isQuestionTool &&
     !spawnAgent &&
@@ -874,10 +924,10 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
       (toolPreview.kind === "todo" || toolPreview.kind === "plan_exit")
     ) &&
     !launchNotice &&
-    !steerQueued &&
+    !messageQueued &&
     !!resultBody;
   const hasConnectedResult =
-    (showToolPreview || !!spawnAgent || !!steer) &&
+    (showToolPreview || !!spawnAgent || !!agentMessage) &&
     (showPatchResult || showResult);
   const hasBody =
     showInputDraft ||
@@ -885,7 +935,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     !!schedulerCard ||
     structuredCard ||
     !!launchTask ||
-    !!steer ||
+    !!agentMessage ||
     !!spawnAgent ||
     isQuestionTool ||
     showToolPreview ||
@@ -1046,11 +1096,12 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
                 />
               ) : null}
               <ToolSummary.Provider value={summaryLabels}>
-                {!showInputDraft && steer ? (
-                  <SteerCard
-                    details={steer}
+                {!showInputDraft && agentMessage ? (
+                  <AgentMessage
+                    peer={peerMessage}
+                    details={agentMessage}
                     task={recipient}
-                    queued={steerQueued}
+                    queued={messageQueued}
                   />
                 ) : null}
                 {!showInputDraft && launchTask ? (
@@ -1072,9 +1123,9 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
                     showId
                   />
                 ) : null}
-                {!showInputDraft && showToolPreview ? (
+                {!showInputDraft && showToolPreview && visiblePreview ? (
                   <PermissionToolPreview
-                    preview={toolPreview}
+                    preview={visiblePreview}
                     interactive={false}
                     overflowControls={isLargePreviewTool}
                     toolStatus={status}

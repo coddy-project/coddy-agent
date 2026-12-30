@@ -292,7 +292,7 @@
   border-radius: 12px 12px 0 0;
 }
 
-.steer-card {
+.agent-message-card {
   .bgtask-card-head .md-copy {
     position: static;
     margin-left: auto;
@@ -302,17 +302,9 @@
     border-color: transparent;
   }
 
-  .spawn-agent-prompt {
-    padding: 0;
-    margin-top: 4px;
-    border: 0;
-    background: transparent;
-    color: var(--text);
-    border-radius: 0;
-  }
-
-  .spawn-agent-prompt--collapsed {
-    max-height: 6.4em;
+  .bgtask-card-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .bgtask-card-meta {
@@ -332,9 +324,60 @@
   }
 }
 
-.coddy-tool-call-body--connected-result > .steer-card {
+.coddy-tool-call-body--connected-result > .agent-message-card {
   border-radius: 12px 12px 0 0;
   margin-bottom: -8px;
+}
+
+.coddy-tool-call-body--connected-result
+  > .agent-message-card
+  + .tool-call-result-card {
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+}
+
+.peer-messages {
+  border-top: 1px solid mix-text(12%);
+  padding-top: 8px;
+  color: var(--text);
+}
+
+.peer-inbox,
+.peer-messages,
+.peer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.peer-inbox > span,
+.peer-identity {
+  color: mix-text(72%);
+  font-size: 12px;
+}
+
+.peer-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+
+  .bgtask-tag {
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
+.tool-field-group {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+
+  > dt {
+    color: var(--text);
+    font-weight: 600;
+  }
 }
 
 .tool-field-list {
@@ -649,18 +692,6 @@ html:not([data-theme="light"]) .permission-prompt-btn--session-bypass {
 
   .permission-preview-meta {
     order: 1;
-  }
-
-  .scheduler-tool-fields .scheduler-tool-fields {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1px;
-  }
-
-  .scheduler-tool-fields
-    .scheduler-tool-fields
-    .scheduler-tool-field:not(:last-child)
-    dd {
-    margin-bottom: 4px;
   }
 
   /* Only the measured viewport is capped: a static one (a command block) has no
