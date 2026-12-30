@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Provider consent at dispatch</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow { grid-template-columns: repeat(3, 1fr); gap: 24px; }
+      .box { margin: 10px 0; }
+    </style>
+  </head>
+  <body style="--width: 1080px">
+    <h1>Provider consent at dispatch</h1>
+    <p class="lead">One host per process. A client built before withdrawal still checks the current decision.</p>
+    <div class="cols flow">
+      <div>
+        <h2>1. Host decision</h2>
+        <div class="box amber">Host + recipients + disclosure version</div>
+        <div class="box gray">Missing or stale receipt: deny</div>
+        <div class="box green">Saved acceptance: allow</div>
+      </div>
+      <div>
+        <h2>2. Every dispatch</h2>
+        <div class="box blue">HTTP origin or delegation class</div>
+        <div class="box core">Read the live host decision</div>
+        <div class="box gray">Recheck on retry and redirect</div>
+      </div>
+      <div>
+        <h2>3. Withdrawal</h2>
+        <div class="box red">Block new sends immediately</div>
+        <div class="box blue">Host saves the refusal</div>
+        <div class="box amber">Write failed: keep blocking and retry</div>
+      </div>
+    </div>
+    <div class="footer"><p>An admitted stream may finish. Cancel a turn on the server that runs it. Disconnecting is a separate action.</p></div>
+    <script src="diagram.js"></script>
+    <script>wires([]);</script>
+  </body>
+</html>

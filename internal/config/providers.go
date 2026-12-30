@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 )
 
 // apiKeyCommandTimeout bounds how long a provider api_key_command may run.
@@ -292,9 +294,9 @@ func (p *ProviderConfig) EffectiveAPIKeyContext(ctx context.Context) string {
 	return key
 }
 
-// EffectiveAPIKeyContextErr is EffectiveAPIKeyContext that also reports why
-// the credential helper yielded nothing when it ran out of time or was
-// cancelled (context.DeadlineExceeded, context.Canceled): a caller can then
+// EffectiveAPIKeyContextErr stops immediately if the host denies the helper.
+// For ordinary helper failures, it reports a timeout or cancellation
+// (context.DeadlineExceeded, context.Canceled) so a caller can
 // tell "no credential" from "the helper did not answer in time". A helper
 // that exited without output is not an error; the environment variable is
 // the fallback for ordinary rows. A host reference never falls back.
@@ -314,6 +316,9 @@ func (p *ProviderConfig) EffectiveAPIKeyContextErr(ctx context.Context) (string,
 	var helperErr error
 	if cmd := strings.TrimSpace(p.APIKeyCommand); cmd != "" {
 		k, err := runAPIKeyCommandContext(ctx, cmd)
+		if errors.Is(err, providerconsent.ErrDenied) {
+			return "", err
+		}
 		if k != "" {
 			return k, nil
 		}
@@ -333,9 +338,12 @@ func (p *ProviderConfig) EffectiveAPIKeyContextErr(ctx context.Context) (string,
 // the detected host shell, under the caller's context on top of the usual
 // timeout, and returns its trimmed stdout. It returns "" on any failure
 // (non-zero exit, timeout, cancellation, spawn failure) so the resolution can
-// fall back to the conventional env var; the error is set only when the
-// helper was cut short by the timeout or the caller's context.
+// fall back to the conventional env var; the error is set when consent is
+// denied or the helper was cut short by the timeout or the caller's context.
 func runAPIKeyCommandContext(parent context.Context, command string) (string, error) {
+	if err := providerconsent.Check(providerconsent.Recipient{Kind: providerconsent.CredentialHelper}); err != nil {
+		return "", err
+	}
 	if parent == nil {
 		parent = context.Background()
 	}

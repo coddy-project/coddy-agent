@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 )
 
 const maxHTTPTraceRequests = 8
@@ -142,6 +144,13 @@ func (t *httpTraceTransport) CloseIdleConnections() {
 }
 
 func (t *httpTraceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Both SDK and account clients pass here, once per attempt and redirect.
+	if err := providerconsent.CheckHTTP(req.URL); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
 	resp, err := t.roundTrip(req)
 	// WroteRequest can run before HTTP/1.1 flushes its buffered writer.
 	// Require a response, even an error status, as evidence of delivery.

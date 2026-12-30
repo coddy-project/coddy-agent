@@ -19,6 +19,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 )
 
 const (
@@ -203,6 +204,9 @@ func commandHasDir(command string) bool {
 }
 
 func readPiUltraBearer(ctx context.Context, piBin string, spec acpSpec) (string, error) {
+	if err := providerconsent.Check(providerconsent.Recipient{Kind: providerconsent.PiCLI}); err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, googleAIUltraReadTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, piBin, "auth", "print-bearer-token", "--provider", googleAIUltraProviderID)

@@ -151,6 +151,9 @@ groups:
       - path: features/opencode.md
         title: OpenCode
         summary: Using the OpenCode Go and Console gateways with account login or a service account key - model protocols, client headers and gateway selection.
+      - path: features/provider-consent.md
+        title: Consent to share data with providers
+        summary: How an embedding app checks consent before each provider request and what withdrawal stops.
       - path: features/acp-provider.md
         title: ACP agent as a model
         summary: Serving a local ACP agent (Claude Code, Codex, OpenCode, ZCode, Pi, another Coddy) as a model - the acp block, one agent session per Coddy session, its permission requests, plan and ask modes, the agent process.
