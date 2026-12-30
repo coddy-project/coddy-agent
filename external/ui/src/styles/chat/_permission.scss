@@ -107,8 +107,9 @@
   padding: 6px 8px 6px 12px;
   box-sizing: border-box;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: 0;
 }
 
@@ -117,11 +118,10 @@
 }
 
 .permission-preview-location {
-  flex: 1 1 auto;
+  flex: 1 1 10em;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   color: mix-text(70%);
   font-family: $coddy-mono-ui;
   font-size: 11px;
@@ -130,13 +130,16 @@
 
 .permission-preview-meta {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-  color: mix-text(38%);
+  gap: 2px 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: mix-text(64%);
   font-family: $coddy-mono-ui;
-  font-size: 10px;
-  white-space: nowrap;
+  font-size: 11px;
+  white-space: normal;
 }
 
 .permission-preview-meta span + span::before {

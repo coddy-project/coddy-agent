@@ -46,9 +46,11 @@ test("a pending background wait identifies the task without task actions", () =>
   const card = screen.getByTestId("structured-tool-card");
   expect(card).toHaveTextContent("Build the project");
   expect(card).toHaveTextContent("shell");
-  expect(card).toHaveTextContent("npm run build");
+  expect(card).not.toHaveTextContent("npm run build");
   expect(card).toHaveTextContent("10s");
-  expect(within(card).queryByRole("button")).toBeNull();
+  fireEvent.click(within(card).getByRole("button", { expanded: false }));
+  expect(card).toHaveTextContent("npm run build");
+  expect(within(card).queryByTestId("bgtask-stop-bg_42")).toBeNull();
 });
 
 test("background wait distinguishes the current state from its stored response", () => {
@@ -152,9 +154,10 @@ test("http_request separates response status, headers and body and masks credent
     },
     'HTTP/1.1 201 Created\nContent-Type: application/json\nSet-Cookie: token=secret\n\n{"ok":true}',
   );
-  expect(
-    within(card).getByText("POST https://example.test/items"),
-  ).toBeInTheDocument();
+  expect(screen.getByTestId("tool-summary-target")).toHaveTextContent(
+    "POST https://example.test/items",
+  );
+  expect(card).not.toHaveTextContent("POST https://example.test/items");
   expect(within(card).getByText("201 Created")).toBeInTheDocument();
   expect(within(card).getByText("JSON")).toBeInTheDocument();
   expect(
@@ -207,7 +210,7 @@ test("background task calls present the task, its status and output", () => {
     { task_id: "bg_42", timeout_seconds: 10 },
     "bg_42 [running] build (elapsed 10s, estimated 1m)\nStill running after 10s. Wait again or check background_output later.",
   );
-  expect(within(card).getByText("bg_42")).toBeInTheDocument();
+  expect(screen.getByTestId("tool-summary-target")).toHaveTextContent("bg_42");
   expect(within(card).getByText("Running")).toBeInTheDocument();
   expect(
     within(card).getByText("elapsed 10s, estimated 1m"),
@@ -225,7 +228,7 @@ test("background_output shows the log in monospace", () => {
   );
   expect(within(card).getByText("Succeeded")).toBeInTheDocument();
   expect(within(card).getByText(/ok\s+pkg\/a/)).toHaveClass(
-    "structured-tool-output",
+    "bgtask-card-output",
   );
 });
 
@@ -255,6 +258,9 @@ test("background task statuses read in the interface language", () => {
   fireEvent.click(screen.getByLabelText("Сводка инструмента"));
   expect(screen.getByTestId("structured-tool-card").textContent).not.toContain(
     "timed_out",
+  );
+  expect(screen.getByTestId("structured-tool-card")).not.toHaveTextContent(
+    "elapsed",
   );
 });
 
@@ -391,7 +397,7 @@ test("config tools read their JSON answer as fields, with secrets as the server 
     { commands: ["set providers.0.api_key=sk-123"] },
     '{"config_file":"/home/demo/.coddy/config.yaml","hint":"Review with config_changes.","ok":true,"pending":["set providers.0.api_key=<redacted>"]}',
   );
-  expect(within(card).getByText("config_file")).toBeInTheDocument();
+  expect(within(card).getByText("Configuration file")).toBeInTheDocument();
   expect(
     within(card).getByText("set providers.0.api_key=<redacted>"),
   ).toHaveClass("structured-tool-chip");

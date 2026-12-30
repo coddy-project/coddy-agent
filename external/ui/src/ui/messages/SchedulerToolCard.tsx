@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useContext } from "react";
+import { ToolSummary } from "../chat/toolPreviewLabels";
 
 import { todoStatusMark } from "../chat/PermissionPromptPreview";
 import type {
@@ -155,6 +156,7 @@ export const SchedulerToolCard = memo(function SchedulerToolCard(props: {
 }) {
   const { t, tp } = useT();
   const { readout } = props;
+  const summary = useContext(ToolSummary);
   const status = (props.status || "").toLowerCase();
   const settled = ["completed", "failed", "cancelled"].includes(status)
     ? status
@@ -194,27 +196,31 @@ export const SchedulerToolCard = memo(function SchedulerToolCard(props: {
       className="permission-preview scheduler-tool-card"
       data-testid="scheduler-tool-card"
     >
-      <div
-        className={
-          "permission-preview-bar" +
-          (body ? "" : " permission-preview-bar--standalone")
-        }
-      >
-        <span
-          className={`todo-tool-preview-mark todo-tool-preview-mark--${settled}`}
-          aria-hidden="true"
+      {!summary.includes(header) || meta ? (
+        <div
+          className={
+            "permission-preview-bar" +
+            (body ? "" : " permission-preview-bar--standalone")
+          }
         >
-          {todoStatusMark(settled)}
-        </span>
-        <div className="permission-preview-location" title={header}>
-          {header}
+          <span
+            className={`todo-tool-preview-mark todo-tool-preview-mark--${settled}`}
+            aria-hidden="true"
+          >
+            {todoStatusMark(settled)}
+          </span>
+          {!summary.includes(header) ? (
+            <div className="permission-preview-location" title={header}>
+              {header}
+            </div>
+          ) : null}
+          {meta ? (
+            <div className="permission-preview-meta scheduler-tool-meta">
+              <span>{meta}</span>
+            </div>
+          ) : null}
         </div>
-        {meta ? (
-          <div className="permission-preview-meta scheduler-tool-meta">
-            <span>{meta}</span>
-          </div>
-        ) : null}
-      </div>
+      ) : null}
       {body ? <div className="scheduler-tool-body">{body}</div> : null}
     </div>
   );

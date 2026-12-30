@@ -10,7 +10,10 @@ import type { CoddyPermissionPayload } from "./permissionTypes";
 import { permissionBodyText } from "./permissionTypes";
 import { parseLoadSkillName } from "./loadSkillDisplay";
 import { parseMcpToolName, toolDisplayName } from "../messages/toolDisplayName";
-import { t, tp } from "../i18n/i18n";
+import { hasTranslation, t, tp } from "../i18n/i18n";
+import { parseJsonSource, type JsonEntry } from "./jsonSource";
+import { toolOperationLabel } from "./toolPreviewLabels";
+import { httpUrl, maskHttpQuery } from "./structuredToolDisplay";
 
 export type PermissionToolCallContext = {
   title?: string | undefined;
@@ -27,11 +30,14 @@ type PermissionPreviewBase = {
   meta: string[];
   copyText: string;
   line?: number;
+  note?: string;
 };
 
 export type PermissionToolPreview =
   | (PermissionPreviewBase & { kind: "code"; text: string })
   | (PermissionPreviewBase & { kind: "shell"; text: string })
+  | (PermissionPreviewBase & { kind: "fields"; entries: JsonEntry[] })
+  | (PermissionPreviewBase & { kind: "http"; source: string })
   | (PermissionPreviewBase & { kind: "action" })
   | (PermissionPreviewBase & { kind: "path" })
   | (PermissionPreviewBase & {
@@ -173,13 +179,14 @@ export function toolCallTargetText(context: PermissionToolCallContext): string {
     case "http_request": {
       // The method is half of what a request does; the url alone reads like a fetch.
       const method = stringArg(args, "method").toUpperCase();
-      const url = stringArg(args, "url");
+      const url = httpUrl(args);
       return method && url ? method + " " + url : url;
     }
     case "mv":
       return stringArg(args, "src");
     case "worktree_open":
       return stringArg(args, "branch") || stringArg(args, "path");
+    case "git_branch_create":
     case "worktree_create":
       // The tool's name before worktree_open, in a transcript from then.
       return stringArg(args, "branch");
@@ -188,9 +195,29 @@ export function toolCallTargetText(context: PermissionToolCallContext): string {
       // uncommitted work with it, is what an approval has to see.
       if (stringArg(args, "action").trim() !== "remove") return "";
       return boolArg(args, "discard_changes", false)
-        ? "remove, discard changes"
-        : "remove";
+        ? t("toolPreview.removeDiscard")
+        : t("toolPreview.remove");
     }
+    case "browser":
+    case "computer_use":
+    case "session_goal":
+      return toolOperationLabel(toolName, stringArg(args, "action"));
+    case "session_search":
+      return stringArg(args, "query");
+    case "background_wait":
+    case "background_output":
+    case "background_stop":
+      return stringArg(args, "task_id");
+    case "subagent_message":
+    case "subagent_steer":
+      return stringArg(args, "session_id");
+    case "canvas_edit":
+    case "canvas_inspect":
+      return stringArg(args, "file", "frame");
+    case "keep_result":
+      return stringArg(args, "path", "pattern", "command_id");
+    case "preview_unpublish":
+      return stringArg(args, "name", "id");
     case "spawn_agent":
       return stringArg(args, "agent");
     case "load_skill":
@@ -293,6 +320,9 @@ export function toolCallTargetIsPath(
     case "websearch":
     case "webfetch":
     case "http_request":
+    case "browser":
+    case "computer_use":
+    case "session_goal":
     case "coddy_docs_search":
     case "coddy_docs_read":
     case "spawn_agent":
@@ -500,15 +530,28 @@ export function buildToolCallPreview(
 
   if (normalized === "run_command" || normalized === "ssh_run_command") {
     const command = stringArg(args, "command") || fallback;
-    const timeout = numberArg(args, "timeout_seconds", 30);
+    const host = stringArg(args, "host");
+    const port = numberArg(args, "port", 0);
+    const cwd = stringArg(args, "cwd");
+    const background = boolArg(args, "background", false);
+    const timeout = numberArg(args, "timeout_seconds", background ? 0 : 30);
+    const expected = numberArg(args, "expected_seconds", 0);
+    const meta = [];
+    if (cwd) meta.push(t("toolPreview.cwd", { path: cwd }));
+    if (background) meta.push(t("toolPreview.background"));
+    if (background && expected)
+      meta.push(t("toolPreview.expected", { seconds: expected }));
+    if (timeout) meta.push(t("permission.meta.timeout", { seconds: timeout }));
     return {
       toolName,
       title,
       header:
         normalized === "ssh_run_command"
-          ? t("permission.header.sshShell")
+          ? host
+            ? t("toolPreview.ssh", { host: port ? `${host}:${port}` : host })
+            : t("permission.header.sshShell")
           : t("permission.header.shell"),
-      meta: [t("permission.meta.timeout", { seconds: timeout })],
+      meta,
       copyText: command,
       kind: "shell",
       text: command,
@@ -545,6 +588,11 @@ export function buildToolCallPreview(
       meta.push(t("permission.meta.maxResults", { count: maxResults }));
       const site = stringArg(args, "site");
       if (site) meta.push(t("permission.meta.site", { site }));
+    } else {
+      const count = numberArg(args, "max_chars", 0);
+      const seconds = numberArg(args, "timeout_seconds", 0);
+      if (count) meta.push(t("toolPreview.maxChars", { count }));
+      if (seconds) meta.push(t("permission.meta.timeout", { seconds }));
     }
     return {
       toolName,
@@ -556,7 +604,10 @@ export function buildToolCallPreview(
     };
   }
 
-  if (normalized === "config_get" || normalized === "config_revert") {
+  if (
+    (normalized === "config_get" || normalized === "config_revert") &&
+    stringArg(args, "path")
+  ) {
     // The dotted key is the whole of the call and the row already names it, so a
     // `{"path": "..."}` block would only repeat it - same reasoning as load_skill.
     const key = stringArg(args, "path");
@@ -705,6 +756,7 @@ export function buildToolCallPreview(
     if (boolArg(args, "show_hidden", false)) {
       meta.push(t("permission.meta.hiddenFiles"));
     }
+    if (args.keep === true) meta.push(t("toolPreview.kept"));
     return {
       toolName,
       title,
@@ -721,6 +773,7 @@ export function buildToolCallPreview(
     const meta: string[] = [];
     const glob = stringArg(args, "glob");
     if (glob) meta.push(glob);
+    if (args.keep === true) meta.push(t("toolPreview.kept"));
     if (boolArg(args, "case_sensitive", false)) {
       meta.push(t("permission.meta.caseSensitive"));
     }
@@ -749,6 +802,49 @@ export function buildToolCallPreview(
       copyText: stringArg(args, "path"),
       kind: "path",
     };
+  }
+
+  // Both the gate and the transcript read the original JSON tokens: an id can be
+  // larger than a JavaScript number, and two occurrences of a key must both show.
+  if (Object.keys(args).length && hasTranslation(`tool.name.${normalized}`)) {
+    const source = (context.argsText || "")
+      .trim()
+      .replace(/^Arguments:\s*/i, "");
+    const node = parseJsonSource(source);
+    if (node?.kind === "object") {
+      if (normalized === "http_request") {
+        return {
+          toolName,
+          title,
+          header: "",
+          meta: [],
+          copyText: "",
+          kind: "http",
+          source,
+        };
+      }
+      const action = node.entries.find(({ key }) => key === "action");
+      const operation =
+        action?.value.kind === "string"
+          ? toolOperationLabel(normalized, action.value.value)
+          : "";
+      const entries = node.entries.flatMap((entry) => {
+        if (operation && entry === action) return [];
+        if (
+          normalized === "browser" &&
+          entry.key === "params" &&
+          entry.value.kind === "object" &&
+          entry.value.entries.length
+        )
+          return entry.value.entries;
+        return [entry];
+      });
+      const header = operation || toolDisplayName(toolName);
+      const base = { toolName, title, header, meta: [], copyText: source };
+      return entries.length
+        ? { ...base, kind: "fields", entries }
+        : { ...base, kind: "path" };
+    }
   }
 
   const text =
@@ -783,9 +879,72 @@ export function buildPermissionToolPreview(
   context?: PermissionToolCallContext | undefined,
 ): PermissionToolPreview {
   const toolName = permissionPromptToolName(payload, context);
-  const argsText = context?.argsText || permissionBodyText(payload);
-  return buildToolCallPreview(
-    { title: toolName, kind: context?.kind, argsText },
-    permissionPromptDetail(payload),
+  const body = permissionBodyText(payload);
+  // The gate can carry both an argument dump and a policy decision. Only the
+  // latter belongs beside the preview, even when the stream has not sent args yet.
+  const warning =
+    /(?:^|\n\n)(?:Safety check:|The tool will refuse these arguments:)/.exec(
+      body,
+    );
+  const description = warning ? body.slice(0, warning.index).trim() : body;
+  const safety = warning ? body.slice(warning.index).trim() : "";
+  const embedded = /(?:^|\n)(?:Arguments:\s*)?(\{[\s\S]*\})\s*$/i.exec(
+    description,
   );
+  const embeddedArgs =
+    embedded && parseArgsText(embedded[1] ?? "") ? embedded[1] : undefined;
+  const argsText = context?.argsText || embeddedArgs || description;
+  const preview = buildToolCallPreview(
+    { title: toolName, kind: context?.kind, argsText },
+    embeddedArgs ? "" : permissionPromptDetail(payload),
+  );
+  const http = toolName.toLowerCase() === "http_request";
+  if (http && preview.kind === "code") {
+    const text = maskHttpNotice(preview.text);
+    return { ...preview, text, copyText: text };
+  }
+  let note =
+    embeddedArgs && embedded
+      ? description.slice(0, embedded.index).trim()
+      : description;
+  if (
+    note === argsText ||
+    note === preview.copyText ||
+    (preview.kind === "diff" && !safety && !embeddedArgs)
+  )
+    note = "";
+  if (
+    preview.kind === "fields" &&
+    preview.entries.some(
+      (entry) =>
+        entry.key === "permission_rationale" &&
+        entry.value.kind === "string" &&
+        entry.value.value === note,
+    )
+  )
+    note = "";
+  if (preview.kind === "http") {
+    const rationale = stringArg(
+      parseArgsText(argsText) || {},
+      "permission_rationale",
+    );
+    if (
+      rationale &&
+      (note === rationale || note.startsWith(rationale + "\n\n"))
+    )
+      note = note.slice(rationale.length).trim();
+  }
+  const notice = [note, safety].filter(Boolean).join("\n\n");
+  return notice
+    ? { ...preview, note: http ? maskHttpNotice(notice) : notice }
+    : preview;
+}
+
+function maskHttpNotice(text: string): string {
+  return maskHttpQuery(text)
+    .replace(
+      /^([ \t]*[^:\n]*(?:authorization|cookie|token|secret|password|api[-_]?key)[^:\n]*:)[^\n]*/gim,
+      "$1 •••",
+    )
+    .replace(/(https?:\/\/)[^\s/?#]+@/gi, "$1•••@");
 }

@@ -1368,7 +1368,10 @@ test("a call with no arguments shows an action card instead of an empty JSON obj
   // Same bar chrome and same status mark as the other plan tools.
   const card = screen.getByTestId("tool-action-preview");
   expect(card).toHaveClass("permission-preview-bar--standalone");
-  expect(card).toHaveTextContent("archiving the plan");
+  expect(container.querySelector("summary")).toHaveTextContent(
+    "archiving the plan",
+  );
+  expect(card).not.toHaveTextContent("archiving the plan");
   expect(card).toHaveTextContent("Done");
   expect(
     card.querySelector(".todo-tool-preview-mark--completed"),
@@ -1647,11 +1650,10 @@ test("background output names the task instead of opening with an empty strip", 
   );
   openToolDetails();
 
-  expect(
-    container.querySelector(".permission-preview-location")?.textContent,
-  ).toBe("bg_3");
+  expect(screen.getByTestId("tool-summary-target")).toHaveTextContent("bg_3");
+  expect(container.querySelector(".permission-preview-location")).toBeNull();
   // The status reads through the Tasks drawer's own labels.
-  expect(container.querySelector(".scheduler-tool-row")?.textContent).toContain(
+  expect(screen.getByTestId("bgtask-row-bg_3").textContent).toContain(
     "Running",
   );
   expect(container.querySelector(".permission-preview-code")).toBeNull();
@@ -2167,7 +2169,7 @@ test("a scheduler action reads as its outcome, not as JSON", () => {
   );
   openToolDetails();
   const card = screen.getByTestId("scheduler-tool-card");
-  expect(card).toHaveTextContent("ai-news-digest");
+  expect(card).not.toHaveTextContent("ai-news-digest");
   expect(card).toHaveTextContent("resumed");
   expect(container.textContent).not.toContain('"paused"');
   expect(container.querySelector(".tool-result-pre")).toBeNull();
@@ -2559,8 +2561,17 @@ test.each(["run_command", "ssh_run_command", "websearch"])(
       />,
     );
     expect(screen.queryByTestId("tool-input-draft")).toBeNull();
-    expect(screen.getByLabelText("Tool call details")).toHaveTextContent(
-      title === "websearch" ? "final query" : "final command",
-    );
+    if (title === "websearch") {
+      expect(screen.getByTestId("tool-summary-target")).toHaveTextContent(
+        "final query",
+      );
+      expect(screen.getByLabelText("Tool call details")).not.toHaveTextContent(
+        "final query",
+      );
+    } else {
+      expect(screen.getByLabelText("Tool call details")).toHaveTextContent(
+        "final command",
+      );
+    }
   },
 );

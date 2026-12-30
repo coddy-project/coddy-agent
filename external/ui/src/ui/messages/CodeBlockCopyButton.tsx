@@ -27,6 +27,7 @@ export function CopyGlyph() {
 export function CodeBlockCopyButton(props: {
   textToCopy: string;
   dataTestId?: string;
+  ariaLabel?: string;
 }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
@@ -61,7 +62,7 @@ export function CodeBlockCopyButton(props: {
       disabled={disabled}
       onClick={() => void onCopy()}
       title={copied ? t("messages.copied") : t("messages.copy")}
-      aria-label={t("messages.copyCode")}
+      aria-label={props.ariaLabel ?? t("messages.copyCode")}
     >
       <CopyGlyph />
     </button>

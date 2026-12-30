@@ -34,9 +34,9 @@ func TestSpawnAgentCardFeature(t *testing.T) {
 				return runVitestScenario("src/ui/messages/SpawnAgentCard.test.tsx",
 					"the More control follows the prompt's overflow as the card resizes")
 			})
-			sc.Step(`^the card of a spawn does not lead to the transcript$`, func() error {
+			sc.Step(`^the task card alone links to the child transcript$`, func() error {
 				return runVitestScenario("src/ui/messages/SpawnAgentCard.test.tsx",
-					"the card of a spawn does not lead to the transcript: the task's card does")
+					"the task card alone links to the child transcript")
 			})
 		},
 		Options: &godog.Options{

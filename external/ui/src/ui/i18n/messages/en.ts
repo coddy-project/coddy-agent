@@ -1,6 +1,7 @@
 import { en as canvasEdit } from "./canvasEdit";
 import { en as canvasDraw } from "./canvasDraw";
 import { en as canvasAsk } from "./canvasAsk";
+import { en as toolPreviews } from "./toolPreviews";
 
 /** English UI strings for the Coddy SPA. Keys use dot notation grouped by area.
  *  English values are kept byte-identical to the former hardcoded literals so
@@ -9,6 +10,7 @@ export const messagesEn: Record<string, string> = {
   ...canvasEdit,
   ...canvasDraw,
   ...canvasAsk,
+  ...toolPreviews,
   "settings.privacyPolicy": "Privacy policy",
   "bugReport.title": "Report a bug",
   "bugReport.notice":
@@ -3204,7 +3206,7 @@ export const messagesEn: Record<string, string> = {
   // keeps its raw id.
   "tool.name.run_command": "running a command",
   "tool.name.run_command_background": "running a command in the background",
-  "tool.name.ssh_run_command": "running a command over ssh",
+  "tool.name.ssh_run_command": "running a command over SSH",
   "tool.name.read": "reading a file",
   "tool.name.read_directory": "browsing a directory",
   "tool.name.write": "writing a file",
@@ -3230,7 +3232,7 @@ export const messagesEn: Record<string, string> = {
   "tool.name.switch_model": "switching the model",
   "tool.name.question": "asking a question",
   "tool.name.webfetch": "fetching a page",
-  "tool.name.http_request": "sending an http request",
+  "tool.name.http_request": "sending an HTTP request",
   "tool.name.preview_server": "starting a preview server",
   "tool.name.preview_publish": "publishing a preview",
   "tool.name.preview_unpublish": "taking a published preview down",

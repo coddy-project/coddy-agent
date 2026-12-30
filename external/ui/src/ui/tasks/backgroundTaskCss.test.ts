@@ -277,10 +277,10 @@ test("the way into a task stands on a row of its own in the folded summary", () 
   expect(address).not.toContain("text-overflow: ellipsis");
 });
 
-test("a card answers the pointer with a tint from the theme", () => {
-  expect(ruleBody(".bgtask-card-summary:hover {")).toMatch(
-    /mix-text\(|var\(--text\)/,
-  );
+test("only an expandable card answers the pointer with a tint from the theme", () => {
+  const hover = ruleBody(".bgtask-card-summary:has(.bgtask-card-open):hover {");
+  expect(hover).toMatch(/mix-text\(|var\(--text\)/);
+  expect(css).not.toContain("\n.bgtask-card-summary:hover {");
 });
 
 test("the output of an open card scrolls inside a box of its own height", () => {

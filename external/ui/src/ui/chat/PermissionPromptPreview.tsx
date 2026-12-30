@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -17,6 +18,9 @@ import {
 } from "./hostShell";
 import { useT } from "../i18n/I18nProvider";
 import { openWorkspaceFile } from "../files/fileBus";
+import { ToolPreviewFields } from "./ToolPreviewFields";
+import { ToolSummary } from "./toolPreviewLabels";
+import { StructuredToolCard } from "../messages/StructuredToolCard";
 
 function DiffLineRow({ line }: { line: ParsedDiffLine }) {
   const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
@@ -194,6 +198,7 @@ function ActionPreview({
   // A permission gate has no status to report: the call has not started, and claiming
   // it is running would be the opposite of what the operator is being asked.
   const showState = status !== "";
+  const summary = useContext(ToolSummary);
   return (
     <div
       className="permission-preview-bar permission-preview-bar--standalone"
@@ -207,9 +212,11 @@ function ActionPreview({
       >
         {todoStatusMark(settled)}
       </span>
-      <div className="permission-preview-location" title={preview.header}>
-        {preview.header}
-      </div>
+      {!summary.includes(preview.header) ? (
+        <div className="permission-preview-location" title={preview.header}>
+          {preview.header}
+        </div>
+      ) : null}
       {showState ? (
         <div className="permission-preview-meta">
           <span>{t(detailKey)}</span>
@@ -249,6 +256,14 @@ function PreviewBody({
   copyTestId: string;
 }) {
   if (preview.kind === "diff") return <DiffPreview preview={preview} />;
+  if (preview.kind === "fields") {
+    return (
+      <ToolPreviewFields
+        name={preview.toolName.toLowerCase()}
+        entries={preview.entries}
+      />
+    );
+  }
   if (preview.kind === "todo") return <TodoPreview preview={preview} />;
   if (preview.kind === "shell") {
     return <ShellPreview preview={preview} copyTestId={copyTestId} />;
@@ -287,6 +302,7 @@ export function PermissionToolPreview({
 }) {
   const { t } = useT();
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const summary = useContext(ToolSummary);
   const [expanded, setExpanded] = useState(false);
   const [overflows, setOverflows] = useState(false);
   const status = (toolStatus || "").toLowerCase();
@@ -314,8 +330,15 @@ export function PermissionToolPreview({
   // a line count, no path and no command - leaves the header bar with no text,
   // no meta and no copy control, and an empty bar is a 34px strip of border
   // above the body. The body then carries the whole card on its own.
+  const hideTitle =
+    summary.includes(barHeader) &&
+    (preview.kind === "fields" ||
+      preview.toolName === "websearch" ||
+      preview.toolName === "print_tree");
+  const inlineCopy =
+    hideTitle && preview.kind === "fields" && !!preview.copyText;
   const barHasContent =
-    barHeader.trim() !== "" ||
+    (!hideTitle && barHeader.trim() !== "") ||
     preview.meta.length > 0 ||
     (interactive && !!preview.copyText && preview.kind !== "shell");
   const canToggleOverflow = interactive || overflowControls;
@@ -365,6 +388,16 @@ export function PermissionToolPreview({
       ? "scroll"
       : "clip";
 
+  if (preview.kind === "http") {
+    return (
+      <StructuredToolCard
+        name="http_request"
+        argsText={preview.source}
+        resultText=""
+        status="in_progress"
+      />
+    );
+  }
   if (preview.kind === "action") {
     return (
       <div className="permission-preview">
@@ -386,12 +419,12 @@ export function PermissionToolPreview({
             (hasBody ? "" : " permission-preview-bar--standalone")
           }
         >
-          {(preview.kind === "diff" ||
-            preview.kind === "path" ||
-            preview.kind === "code") &&
-          /^(read|write|edit|read_file|write_file|edit_file|apply_patch|touch|mkdir|rm|list_dir)$/.test(
-            preview.toolName,
-          ) ? (
+          {hideTitle ? null : (preview.kind === "diff" ||
+              preview.kind === "path" ||
+              preview.kind === "code") &&
+            /^(read|write|edit|read_file|write_file|edit_file|apply_patch|touch|mkdir|rm|list_dir)$/.test(
+              preview.toolName,
+            ) ? (
             <button
               type="button"
               className="permission-preview-location files-open-path"
@@ -428,11 +461,18 @@ export function PermissionToolPreview({
               "permission-preview-viewport",
               `permission-preview-viewport--${viewportMode}`,
               barHasContent ? "" : "permission-preview-viewport--headless",
+              inlineCopy ? "permission-preview-viewport--copy" : "",
             ]
               .filter(Boolean)
               .join(" ")}
             data-testid="permission-preview-viewport"
           >
+            {inlineCopy ? (
+              <CodeBlockCopyButton
+                textToCopy={preview.copyText}
+                dataTestId={copyTestId}
+              />
+            ) : null}
             <PreviewBody
               preview={preview}
               completed={status === "completed"}

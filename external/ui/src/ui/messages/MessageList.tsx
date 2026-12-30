@@ -18,6 +18,8 @@ import { opensTurn } from "../chat/backgroundWake";
 import { ToolCallMessage } from "./ToolCallMessage";
 import { ExtensionMessageView } from "../extensions/ExtensionMessageView";
 import type { BackgroundTask } from "../tasks/types";
+import { agentTranscriptSessionId } from "../tasks/taskStatus";
+import { transcriptLaunchTask } from "../tasks/transcriptTask";
 import { parseToolArgs } from "../chat/structuredToolDisplay";
 import type { TurnProgress } from "../chat/turnProgress";
 import { TypingDotsMessage } from "./TypingDotsMessage";
@@ -140,16 +142,58 @@ export function MessageList(props: {
     () => permissionPendingToolCallIds(props.items),
     [props.items],
   );
-  const toolCallsById = useMemo(() => {
+  const { toolCallsById, hasSteering } = useMemo(() => {
     const byId = new Map<
       string,
       Extract<TranscriptItem, { type: "tool_call" }>
     >();
+    let hasSteering = false;
     for (const item of props.items) {
-      if (item.type === "tool_call") byId.set(item.toolCallId, item);
+      if (item.type !== "tool_call") continue;
+      byId.set(item.toolCallId, item);
+      if (item.title === "subagent_steer") hasSteering = true;
     }
-    return byId;
+    return { toolCallsById: byId, hasSteering };
   }, [props.items]);
+
+  // Match a steer to the preceding launch, not a later resume of the same child.
+  // The launch can be outside the rendered window or gone from the tasks panel.
+  const steerRecipients = useMemo(() => {
+    if (!hasSteering) return null;
+    const launches = new Map<string, BackgroundTask>();
+    const recipients = new Map<string, BackgroundTask>();
+    for (const call of toolCallsById.values()) {
+      if (call.title === "spawn_agent" && call.status === "completed") {
+        const args = parseToolArgs(call.argsText);
+        const launch = transcriptLaunchTask(
+          "spawn_agent",
+          call.fullResultText || call.resultText || "",
+          args,
+          typeof args?.description === "string"
+            ? args.description.trim()
+            : undefined,
+        );
+        const child = launch && agentTranscriptSessionId(launch);
+        if (child) launches.set(child, launch);
+      } else if (call.title === "subagent_steer") {
+        const id = parseToolArgs(call.argsText)?.session_id;
+        if (typeof id !== "string" || !id.trim()) continue;
+        const child = id.trim();
+        const launch = launches.get(child);
+        const live = props.sessionId
+          ? props.backgroundTasks?.find(
+              (task) =>
+                task.session_id === props.sessionId &&
+                agentTranscriptSessionId(task) === child &&
+                (!launch || task.id === launch.id),
+            )
+          : undefined;
+        const recipient = live ?? launch;
+        if (recipient) recipients.set(call.toolCallId, recipient);
+      }
+    }
+    return recipients;
+  }, [hasSteering, toolCallsById, props.sessionId, props.backgroundTasks]);
 
   // The server numbers every user-role message of the transcript, the first
   // message of a woken turn and of a goal turn included, so those count here
@@ -464,6 +508,14 @@ export function MessageList(props: {
                   task.id === taskId && task.session_id === props.sessionId,
               )
             : undefined;
+        const scopedBackgroundTasks =
+          ["background_list", "preview_server"].includes(
+            (it.title || "").toLowerCase(),
+          ) && props.sessionId
+            ? props.backgroundTasks?.filter(
+                (task) => task.session_id === props.sessionId,
+              )
+            : undefined;
         return (
           <ToolCallMessage
             sessionId={props.sessionId}
@@ -471,14 +523,17 @@ export function MessageList(props: {
             rowId={it.id}
             toolCallId={it.toolCallId}
             status={it.status}
+            steerRecipient={steerRecipients?.get(it.toolCallId)}
             referencedTask={referencedTask}
+            scopedBackgroundTasks={scopedBackgroundTasks}
             {...(props.pathRoots !== undefined
               ? { pathRoots: props.pathRoots }
               : {})}
             {...(rowBackgroundTask
               ? { backgroundTask: rowBackgroundTask }
               : {})}
-            {...(rowBackgroundTask && props.backgroundNowMs !== undefined
+            {...((rowBackgroundTask || referencedTask?.running) &&
+            props.backgroundNowMs !== undefined
               ? { backgroundNowMs: props.backgroundNowMs }
               : {})}
             {...(it.title !== undefined ? { title: it.title } : {})}

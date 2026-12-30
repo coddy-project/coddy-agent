@@ -238,7 +238,7 @@
 
 .scheduler-tool-fields {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: fit-content(38%) minmax(0, 1fr);
   gap: 4px 14px;
   margin: 0;
 }
@@ -248,13 +248,123 @@
 }
 
 .scheduler-tool-field dt {
-  color: mix-text(45%);
+  color: mix-text(64%);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .scheduler-tool-field dd {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.tool-preview-fields,
+.tool-record {
+  min-width: 0;
+  color: var(--coddy-surface-code-fg);
+  font: 12.5px/1.5 $coddy-sans;
+  overflow-wrap: anywhere;
+}
+
+.tool-preview-fields {
+  padding: 10px 12px;
+}
+
+.permission-preview > .scheduler-tool-body:first-child {
+  border-top: 1px solid mix-text(10%);
+  border-radius: 12px;
+}
+
+.permission-preview-viewport--copy {
+  padding-right: 32px;
+}
+
+.permission-preview-viewport--copy > .md-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.coddy-tool-call-body--connected-result
+  > .permission-preview
+  .permission-preview-viewport--headless {
+  border-radius: 12px 12px 0 0;
+}
+
+.steer-card {
+  .bgtask-card-head .md-copy {
+    position: static;
+    margin-left: auto;
+    flex-shrink: 0;
+    padding: 4px;
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .spawn-agent-prompt {
+    padding: 0;
+    margin-top: 4px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    border-radius: 0;
+  }
+
+  .spawn-agent-prompt--collapsed {
+    max-height: 6.4em;
+  }
+
+  .bgtask-card-meta {
+    padding: 8px 0 0;
+    color: mix-text(72%);
+  }
+
+  .steer-receipt {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .tool-field-list {
+    margin-top: 6px;
+    overflow-wrap: anywhere;
+  }
+}
+
+.coddy-tool-call-body--connected-result > .steer-card {
+  border-radius: 12px 12px 0 0;
+  margin-bottom: -8px;
+}
+
+.tool-field-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.tool-field-list:not(.tool-field-list--inline) > li + li {
+  border-top: 1px solid mix-text(12%);
+  padding-top: 6px;
+}
+
+.tool-field-list--inline {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.tool-field-list--inline > li {
+  min-width: 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid mix-text(14%);
+}
+
+.permission-preview-bar:only-child {
+  border-radius: 12px;
 }
 
 .scheduler-tool-cron,
@@ -333,6 +443,8 @@
 }
 
 .structured-tool-chip {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 0 6px;
   border: 1px solid mix-text(14%);
   border-radius: 6px;
@@ -536,7 +648,19 @@ html:not([data-theme="light"]) .permission-prompt-btn--session-bypass {
   }
 
   .permission-preview-meta {
-    display: none;
+    order: 1;
+  }
+
+  .scheduler-tool-fields .scheduler-tool-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1px;
+  }
+
+  .scheduler-tool-fields
+    .scheduler-tool-fields
+    .scheduler-tool-field:not(:last-child)
+    dd {
+    margin-bottom: 4px;
   }
 
   /* Only the measured viewport is capped: a static one (a command block) has no

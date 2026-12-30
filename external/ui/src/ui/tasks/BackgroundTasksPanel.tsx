@@ -8,6 +8,7 @@ import { CodeBlockCopyButton } from "../messages/CodeBlockCopyButton";
 import { sameTabInAppNavClick } from "../nav/sameTabInAppNav";
 import { appNavHrefSession } from "../scheduler/hashRoute";
 import type { BackgroundTask } from "./types";
+import { getBackgroundTask } from "./api";
 import {
   agentTranscriptSessionId,
   agentUsage,
@@ -46,7 +47,7 @@ export function TaskIdentity({ task }: { task: BackgroundTask }) {
         data-part="dot"
         aria-hidden="true"
       />
-      {tag ? (
+      {tag && task.kind ? (
         <span
           className="bgtask-tag"
           data-part="tag"
@@ -84,19 +85,51 @@ export function TaskIdentity({ task }: { task: BackgroundTask }) {
  * has - the address of a preview server, the transcript of a subagent - as plain text
  * on the folded card, and neither is repeated when the card opens.
  */
+export function ReadonlyTaskCard(props: {
+  task: BackgroundTask;
+  nowMs?: number | undefined;
+  /** A saved log belongs to this call, never replace it with a live read. */
+  output?: string | undefined;
+  startCollapsed?: boolean;
+  detail?: string | undefined;
+  showId?: boolean | undefined;
+  commandMeta?: string | undefined;
+}) {
+  const { task, output } = props;
+  const [expanded, setExpanded] = useState<boolean>();
+  const canOpen = output !== undefined || !!task.session_id || !!task.command;
+  const open =
+    canOpen && (expanded ?? (output !== undefined && !props.startCollapsed));
+  return (
+    <TaskCard
+      {...props}
+      transcript
+      nowMs={props.nowMs ?? Date.now()}
+      open={open}
+      onToggle={canOpen ? () => setExpanded(!open) : undefined}
+      output={output}
+    />
+  );
+}
+
 function TaskCard(props: {
   task: BackgroundTask;
   nowMs: number;
   open: boolean;
   /** Output of the open card; ignored while the card is folded. */
-  output: string;
-  onToggle: (taskId: string) => void;
+  output: string | undefined;
+  transcript?: boolean;
+  commandMeta?: string | undefined;
+  onToggle?: ((taskId: string) => void) | undefined;
+  detail?: string | undefined;
+  showId?: boolean | undefined;
   /** Absent when the panel's tasks are stopped elsewhere: the card has no Stop. */
   onStop?: ((taskId: string) => void) | undefined;
-  onOpenSession: (sessionId: string) => void;
+  onOpenSession?: (sessionId: string) => void;
 }) {
   const { t, tp, locale } = useT();
   const task = props.task;
+  const readonly = props.transcript;
   const progress = estimateProgress(task, props.nowMs);
   const overdue = isOverdue(task, props.nowMs);
   const heading = taskCardHeading(task);
@@ -127,6 +160,7 @@ function TaskCard(props: {
   const number = new Intl.NumberFormat(locale);
   const hover = [
     task.command || task.label,
+    props.commandMeta,
     ...taskTimesTitle(task),
     serverUrl,
     [usage?.modelId || "", reasoning].filter(Boolean).join(" · "),
@@ -140,42 +174,63 @@ function TaskCard(props: {
     .filter(Boolean)
     .join("\n");
 
+  const identity = (
+    <>
+      <TaskIdentity task={task} />
+      {wakeTitle ? (
+        <span
+          className="bgtask-notify"
+          role="img"
+          aria-label={wakeTitle}
+          title={wakeTitle}
+          data-testid={`bgtask-notify-${task.id}`}
+        >
+          <BellIcon />
+        </span>
+      ) : null}
+    </>
+  );
   return (
     <div
       className={[
         "bgtask-card",
+        readonly ? "is-readonly" : "",
         props.open ? "is-open" : "",
         overdue ? "is-overdue" : "",
         task.running ? "" : "is-finished",
       ]
         .filter(Boolean)
         .join(" ")}
-      data-testid={`bgtask-card-${task.id}`}
-      data-task-card={task.id}
+      data-testid={
+        readonly ? `bgtask-row-${task.id}` : `bgtask-card-${task.id}`
+      }
+      data-task-card={readonly ? undefined : task.id}
     >
       <div className="bgtask-card-summary">
         <div className="bgtask-card-head">
-          <button
-            type="button"
-            className="bgtask-card-open"
-            data-testid={`bgtask-open-${task.id}`}
-            aria-expanded={props.open}
-            title={hover}
-            onClick={() => props.onToggle(task.id)}
-          >
-            <TaskIdentity task={task} />
-            {wakeTitle ? (
-              <span
-                className="bgtask-notify"
-                role="img"
-                aria-label={wakeTitle}
-                title={wakeTitle}
-                data-testid={`bgtask-notify-${task.id}`}
-              >
-                <BellIcon />
-              </span>
-            ) : null}
-          </button>
+          {!props.onToggle ? (
+            <div className="bgtask-card-readout" title={hover}>
+              {identity}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="bgtask-card-open"
+              data-testid={
+                readonly
+                  ? `bgtask-row-open-${task.id}`
+                  : `bgtask-open-${task.id}`
+              }
+              aria-expanded={props.open}
+              title={hover}
+              onClick={() => props.onToggle?.(task.id)}
+            >
+              {identity}
+              {readonly ? (
+                <Chevron open={props.open} className="bgtask-card-chevron" />
+              ) : null}
+            </button>
+          )}
           {task.running && props.onStop ? (
             <button
               type="button"
@@ -195,7 +250,21 @@ function TaskCard(props: {
           data-testid={`bgtask-meta-${task.id}`}
         >
           <span className="bgtask-card-meta-line">
-            {taskMetaLine(task, props.nowMs)}
+            {props.showId ? (
+              <>
+                <span>{task.id}</span>
+                {" · "}
+              </>
+            ) : null}
+            {readonly && (!props.open || task.running) ? (
+              <>
+                <span>{taskStatusLabel(task.status)}</span>
+                {props.detail !== "" ? " · " : null}
+              </>
+            ) : null}
+            {props.detail !== "" ? (
+              <span>{props.detail ?? taskMetaLine(task, props.nowMs)}</span>
+            ) : null}
           </span>
           {usage ? (
             <span
@@ -238,7 +307,7 @@ function TaskCard(props: {
               ) : null}
             </span>
           ) : null}
-          {task.running && serverUrl ? (
+          {!readonly && task.running && serverUrl ? (
             // A server that has stopped carries no address: the page is gone, and
             // a link to it would only lead to a refused connection.
             <span className="bgtask-card-address-row">
@@ -254,7 +323,7 @@ function TaskCard(props: {
               </a>
             </span>
           ) : null}
-          {isAgentTask(task) ? (
+          {isAgentTask(task) && (!readonly || agentSid) ? (
             <span className="bgtask-card-address-row">
               {agentSid === null ? (
                 <span
@@ -271,11 +340,10 @@ function TaskCard(props: {
                   href={appNavHrefSession(agentSid)}
                   data-testid={`bgtask-open-transcript-${task.id}`}
                   aria-label={t("tasks.openTranscriptAria", { label: title })}
-                  onClick={(ev) =>
-                    sameTabInAppNavClick(ev, () =>
-                      props.onOpenSession(agentSid),
-                    )
-                  }
+                  onClick={(ev) => {
+                    const open = props.onOpenSession;
+                    if (open) sameTabInAppNavClick(ev, () => open(agentSid));
+                  }}
                 >
                   {t("tasks.openTranscript")}
                 </a>
@@ -299,9 +367,38 @@ function TaskCard(props: {
           </div>
         ) : null}
       </div>
-      {props.open ? <TaskCardBody task={task} output={props.output} /> : null}
+      {props.open ? (
+        props.output === undefined && task.session_id ? (
+          <LiveTaskBody key={`${task.session_id}:${task.id}`} task={task} />
+        ) : (
+          <TaskCardBody task={task} output={props.output} />
+        )
+      ) : null}
     </div>
   );
+}
+
+// A launch or list entry has no saved log. Read it on expansion and once
+// more when the task ends. Only the Tasks panel polls continuously.
+function LiveTaskBody({ task }: { task: BackgroundTask }) {
+  const { t } = useT();
+  const [log, setLog] = useState<string>();
+  useEffect(() => {
+    let stale = false;
+    void getBackgroundTask(task.session_id, task.id).then(
+      (result) => {
+        if (!stale) setLog(result.ok ? result.data.output : result.message);
+      },
+      (err: unknown) => {
+        if (!stale)
+          setLog(err instanceof Error ? err.message : t("tasks.notReachable"));
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [task.session_id, task.id, task.running, t]);
+  return <TaskCardBody task={task} output={log ?? t("tasks.loading")} />;
 }
 
 /**
@@ -312,7 +409,10 @@ function TaskCard(props: {
  * has finished - a foot that says how it ended and, for a command, with what exit
  * code. How long it ran and the way into the task remain in the summary.
  */
-function TaskCardBody(props: { task: BackgroundTask; output: string }) {
+function TaskCardBody(props: {
+  task: BackgroundTask;
+  output: string | undefined;
+}) {
   const { t } = useT();
   const task = props.task;
   const preRef = useRef<HTMLPreElement | null>(null);
@@ -325,7 +425,14 @@ function TaskCardBody(props: { task: BackgroundTask; output: string }) {
     if (!el || !follow) {
       return;
     }
-    el.scrollTop = el.scrollHeight;
+    // A saved call can mount in closed details, where scrollHeight is zero.
+    const disclosure = el.closest("details");
+    const showTail = () => {
+      if (!disclosure || disclosure.open) el.scrollTop = el.scrollHeight;
+    };
+    showTail();
+    disclosure?.addEventListener("toggle", showTail);
+    return () => disclosure?.removeEventListener("toggle", showTail);
   }, [props.output, follow]);
 
   const errorText = taskErrorText(task);
@@ -362,28 +469,32 @@ function TaskCardBody(props: { task: BackgroundTask; output: string }) {
 
       {errorText ? <div className="bgtask-card-error">{errorText}</div> : null}
 
-      <div className="bgtask-card-output-head">
-        <span>{t("tasks.outputHeading")}</span>
-        {task.output_truncated ? (
-          <span
-            className="bgtask-card-truncated"
-            title={t("tasks.truncatedTitle")}
+      {props.output !== undefined ? (
+        <>
+          <div className="bgtask-card-output-head">
+            <span>{t("tasks.outputHeading")}</span>
+            {task.output_truncated ? (
+              <span
+                className="bgtask-card-truncated"
+                title={t("tasks.truncatedTitle")}
+              >
+                {t("tasks.truncated")}
+              </span>
+            ) : null}
+          </div>
+          <pre
+            ref={preRef}
+            className="bgtask-card-output"
+            data-testid={`bgtask-output-${task.id}`}
+            onScroll={(ev) => {
+              const el = ev.currentTarget;
+              setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+            }}
           >
-            {t("tasks.truncated")}
-          </span>
-        ) : null}
-      </div>
-      <pre
-        ref={preRef}
-        className="bgtask-card-output"
-        data-testid={`bgtask-output-${task.id}`}
-        onScroll={(ev) => {
-          const el = ev.currentTarget;
-          setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
-        }}
-      >
-        {props.output.trim() ? props.output : t("tasks.noOutput")}
-      </pre>
+            {props.output.trim() ? props.output : t("tasks.noOutput")}
+          </pre>
+        </>
+      ) : null}
 
       {footParts.length > 0 ? (
         <div

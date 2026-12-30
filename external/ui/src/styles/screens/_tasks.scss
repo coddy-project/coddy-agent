@@ -244,7 +244,7 @@
   transition: background-color 0.12s ease;
 }
 
-.bgtask-card-summary:hover {
+.bgtask-card-summary:has(.bgtask-card-open):hover {
   background: mix-text(5%);
 }
 
@@ -260,6 +260,7 @@
   min-height: 24px;
 }
 
+.bgtask-card-readout,
 .bgtask-card-open {
   flex: 1 1 auto;
   min-width: 0;
@@ -272,7 +273,15 @@
   font: inherit;
   text-align: left;
   padding: 0;
+}
+
+.bgtask-card-open {
   cursor: pointer;
+}
+
+.bgtask-card-chevron {
+  margin-inline-start: auto;
+  color: mix-text(58%);
 }
 
 .bgtask-card-open::after {
@@ -356,6 +365,13 @@
 .bgtask-card-meta-line {
   flex: 0 0 auto;
   white-space: nowrap;
+}
+
+.bgtask-card.is-readonly .bgtask-card-meta-line {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .bgtask-card-usage {
@@ -444,6 +460,7 @@
 .bgtask-card-command-text,
 .bgtask-card-output {
   margin: 0;
+  color: var(--text);
   border-radius: 10px;
   border: 1px solid var(--coddy-glass-panel-border);
   background: mix-text(4%);
