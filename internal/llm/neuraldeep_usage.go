@@ -341,6 +341,9 @@ func parseUsageRetryAfter(raw string) time.Duration {
 // rejected key.
 func NeuralDeepUsageForProvider(ctx context.Context, provider config.ProviderConfig, authPath string) (*NeuralDeepUsage, error) {
 	explicit, helperErr := provider.EffectiveAPIKeyContextErr(ctx)
+	if helperErr != nil && provider.APIKeyRef != "" {
+		return nil, &NeuralDeepUsageError{Kind: NeuralDeepUsageUnavailable, Detail: "credential unavailable"}
+	}
 	key := neuralDeepEffectiveKey(explicit, authPath)
 	if strings.TrimSpace(key) == "" {
 		if helperErr != nil {

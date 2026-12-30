@@ -17,6 +17,8 @@ import {
   getRemoteToken,
   localFetch,
   setEnv,
+  setProtectedRemoteRoutes,
+  validTokenRoute,
   swarmRootRelay,
 } from "./remoteEnv";
 
@@ -29,6 +31,8 @@ export type ConfiguredRemote = {
    * server). It wins over a token typed into this browser.
    */
   token?: string;
+  hostCredentials?: boolean;
+  tokenRoute?: string;
 };
 
 let current: ConfiguredRemote[] = [];
@@ -43,9 +47,8 @@ function normalize(url: string): string {
 }
 
 function parse(cfg: unknown): ConfiguredRemote[] | null {
-  const http = (cfg as Record<string, unknown> | null)?.httpserver as
-    | Record<string, unknown>
-    | undefined;
+  const doc = cfg as Record<string, unknown> | null;
+  const http = doc?.httpserver as Record<string, unknown> | undefined;
   const raw = http?.remotes;
   if (raw === undefined) {
     return [];
@@ -61,11 +64,40 @@ function parse(cfg: unknown): ConfiguredRemote[] | null {
       continue;
     }
     const remote: ConfiguredRemote = { name: String(o.name ?? "").trim(), url };
-    const token = typeof o.token === "string" ? o.token.trim() : "";
+    if (
+      doc?.host_credentials === true ||
+      typeof o.token_configured === "boolean"
+    ) {
+      remote.hostCredentials = true;
+      remote.tokenRoute =
+        typeof o.token_route === "string" && validTokenRoute(o.token_route)
+          ? o.token_route
+          : "";
+    }
+    const token =
+      !remote.hostCredentials && typeof o.token === "string"
+        ? o.token.trim()
+        : "";
     if (token) {
       remote.token = token;
     }
     out.push(remote);
+  }
+  // URL-only callers cannot distinguish rows sharing an address. Never choose
+  // one row's protected credential on behalf of another.
+  if (!out.some((r) => r.hostCredentials)) return out;
+  const counts = new Map<string, number>();
+  for (const remote of out) {
+    const url = normalize(remote.url);
+    counts.set(url, (counts.get(url) || 0) + 1);
+  }
+  for (const remote of out) {
+    const url = normalize(remote.url);
+    if ((counts.get(url) || 0) > 1) {
+      remote.hostCredentials = true;
+      remote.tokenRoute = "";
+      delete remote.token;
+    }
   }
   return out;
 }
@@ -75,7 +107,11 @@ function sameList(a: ConfiguredRemote[], b: ConfiguredRemote[]): boolean {
     a.length === b.length &&
     a.every(
       (r, i) =>
-        r.name === b[i]?.name && r.url === b[i]?.url && r.token === b[i]?.token,
+        r.name === b[i]?.name &&
+        r.url === b[i]?.url &&
+        r.token === b[i]?.token &&
+        r.hostCredentials === b[i]?.hostCredentials &&
+        r.tokenRoute === b[i]?.tokenRoute,
     )
   );
 }
@@ -111,6 +147,11 @@ export async function refreshConfiguredRemotes(): Promise<void> {
   }
   applied = n;
   if (next) {
+    setProtectedRemoteRoutes(
+      next
+        .filter((r) => r.hostCredentials)
+        .map((r) => ({ url: r.url, route: r.tokenRoute || "" })),
+    );
     publish(next);
     syncActiveToken(next);
   }
@@ -168,7 +209,9 @@ export function configuredRemoteFor(
  * entry carries, else the one this browser kept for its address.
  */
 export function tokenForRemote(remote: ConfiguredRemote): string {
-  return remote.token || getRemoteToken(remote.url);
+  return remote.hostCredentials
+    ? ""
+    : remote.token || getRemoteToken(remote.url);
 }
 
 /**
@@ -178,7 +221,13 @@ export function tokenForRemote(remote: ConfiguredRemote): string {
  */
 export function connectConfiguredRemote(remote: ConfiguredRemote): void {
   connectRemote(remote.url, tokenForRemote(remote), remote.name, {
-    rememberToken: !remote.token,
+    rememberToken: !remote.token && !remote.hostCredentials,
+    ...(remote.hostCredentials
+      ? {
+          protectedRoot: normalize(remote.url),
+          tokenRoute: remote.tokenRoute || "",
+        }
+      : {}),
   });
 }
 
@@ -193,6 +242,17 @@ function syncActiveToken(list: ConfiguredRemote[]): void {
     return;
   }
   const entry = configuredRemoteFor(swarmRootRelay(env), list);
+  if (entry?.hostCredentials) {
+    const root = normalize(entry.url);
+    const route = entry.tokenRoute || "";
+    if (env.protectedRoot !== root || env.tokenRoute !== route || env.token)
+      setEnv({ ...env, protectedRoot: root, tokenRoute: route, token: "" });
+    return;
+  }
+  if (env.protectedRoot) {
+    if (env.tokenRoute !== "") setEnv({ ...env, tokenRoute: "", token: "" });
+    return;
+  }
   if (!entry?.token || entry.token === env.token) {
     return;
   }
@@ -202,6 +262,7 @@ function syncActiveToken(list: ConfiguredRemote[]): void {
 /** resetConfiguredRemotesForTests forgets the list and every read on its way. */
 export function resetConfiguredRemotesForTests(): void {
   current = [];
+  setProtectedRemoteRoutes([]);
   started = false;
   issued = 0;
   applied = 0;

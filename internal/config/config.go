@@ -93,12 +93,18 @@ func readConfigFile(paths Paths, explicitFile bool) (*Config, error) {
 	}
 	// Keys that left config.yaml move into their own files before anything
 	// reads the text (legacy_keys.go).
+	if err := checkCredentialSource(data, paths); err != nil {
+		return nil, err
+	}
 	data = migrateLegacyKeys(paths, data)
 
 	originalData := append([]byte(nil), data...)
 	expanded := expandConfigBody(string(data), paths)
 
 	cfg, err := parseValidateYAMLBytes(expanded, paths)
+	if errors.Is(err, errCredentialPolicy) {
+		return nil, err
+	}
 	if err != nil {
 		if guardErr := checkAutomaticRecovery(paths.ConfigPath); guardErr != nil {
 			return nil, fmt.Errorf("config %s: %w", paths.ConfigPath, errors.Join(err, guardErr))
@@ -215,6 +221,9 @@ func validateSubconfigs(cfg *Config) error {
 	if err := cfg.ValidateModelsProvidersAndAgent(); err != nil {
 		return err
 	}
+	if err := cfg.bindCredentials(); err != nil {
+		return err
+	}
 	if err := cfg.Supervisor.Validate(cfg); err != nil {
 		return err
 	}
@@ -273,7 +282,7 @@ func applyDefaults(cfg *Config) {
 
 	cfg.HTTPServer.Normalize()
 
-	if len(cfg.Providers) == 0 && len(cfg.Models) == 0 {
+	if p.Credentials == nil && len(cfg.Providers) == 0 && len(cfg.Models) == 0 {
 		if key := os.Getenv("OPENAI_API_KEY"); key != "" {
 			cfg.Providers = []ProviderConfig{{Name: "openai", Type: "openai", APIKey: key}}
 			cfg.Models = []ModelEntry{{

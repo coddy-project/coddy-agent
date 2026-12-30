@@ -300,6 +300,99 @@ test("provider key visibility survives remount and stays with its provider", () 
   fireEvent.click(screen.getByRole("button", { name: "Hide API key" }));
 });
 
+test("protected provider key shows configured state and an explicit clear action", () => {
+  const keySchema = {
+    ...schema,
+    properties: {
+      providers: {
+        ...schema.properties!.providers!,
+        items: {
+          ...schema.properties!.providers!.items!,
+          properties: {
+            ...schema.properties!.providers!.items!.properties!,
+            api_key: { type: "string", title: "API key" },
+            api_key_command: { type: "string", title: "API key command" },
+          },
+        },
+      },
+    },
+  } as JsonSchema;
+  const setDoc = vi.fn();
+  stubProviderModels();
+  render(
+    <SettingsSection
+      section={providersSection}
+      schema={keySchema}
+      doc={{
+        host_credentials: true,
+        providers: [{ name: "host", type: "openai", api_key_configured: true }],
+      }}
+      setDoc={setDoc}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(screen.getByLabelText("API key")).toHaveAttribute(
+    "placeholder",
+    "Set. Leave empty to keep it",
+  );
+  expect(screen.queryByLabelText("API key command")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(setDoc).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      providers: [expect.objectContaining({ clear_api_key: true })],
+    }),
+  );
+});
+
+test.each(["codex", "acp", "cursor"])(
+  "protected %s provider does not show a key",
+  (type) => {
+    const keySchema = structuredClone(schema);
+    keySchema.properties!.providers!.items!.properties!.api_key = {
+      type: "string",
+      title: "API key",
+      description: "Use an environment variable or command",
+    };
+    stubProviderModels();
+    render(
+      <SettingsSection
+        section={providersSection}
+        schema={keySchema}
+        doc={{ host_credentials: true, providers: [{ name: "host", type }] }}
+        setDoc={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("settings-master-item-0"));
+    expect(screen.queryByLabelText("API key")).toBeNull();
+  },
+);
+
+test("protected key description does not suggest environment or command credentials", () => {
+  const keySchema = structuredClone(schema);
+  keySchema.properties!.providers!.items!.properties!.api_key = {
+    type: "string",
+    title: "API key",
+    description: "Use an environment variable or command",
+  };
+  stubProviderModels();
+  render(
+    <SettingsSection
+      section={providersSection}
+      schema={keySchema}
+      doc={{
+        host_credentials: true,
+        providers: [{ name: "host", type: "openai" }],
+      }}
+      setDoc={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(screen.queryByText(/environment variable or command/i)).toBeNull();
+  expect(document.body.innerHTML).not.toContain(
+    "Use an environment variable or command",
+  );
+});
+
 function VisibilityLifecycleHarness({ name }: { name: string }) {
   const [doc, setDoc] = React.useState<Record<string, unknown>>({
     providers: [{ name, type: "openai", api_key: "dummy-old" }],

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 )
 
 // Environment variable names for path resolution.
@@ -83,18 +85,21 @@ type Paths struct {
 	CWD string
 	// ConfigPath is the YAML file to load (default: <Home>/config.yaml).
 	ConfigPath string
+	// Credentials is supplied only by the embedding host, never by YAML.
+	Credentials *credentials.Host `json:"-" yaml:"-"`
 }
 
 // CLIPaths captures CLI flag overrides. Empty fields fall back to env then built-in defaults.
 type CLIPaths struct {
-	Home   string
-	CWD    string
-	Config string
+	Home        string
+	CWD         string
+	Config      string
+	Credentials *credentials.Host
 }
 
 // Resolve computes Home, CWD, and ConfigPath. Order: CLI flag, env, default.
 func Resolve(cli CLIPaths) (Paths, error) {
-	var p Paths
+	p := Paths{Credentials: cli.Credentials}
 
 	switch strings.TrimSpace(cli.Home) {
 	case "":

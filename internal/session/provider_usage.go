@@ -258,7 +258,10 @@ func (m *Manager) CachedProviderUsage() map[string]acp.ProviderUsageUpdate {
 			continue
 		}
 		prov := cfg.FindProvider(name)
-		if usageBindsCredential(prov.Type) && e.fingerprint != providerUsageFingerprint(*prov, usageAuthPath(cfg, prov), cfg.ProviderMayUseCLILogin(prov.Name, prov.Type)) {
+		// A protected row can lose its reference on clear. Check the host
+		// as well, without opening OAuth files on every standalone scrape.
+		check := usageBindsCredential(prov.Type) || prov.APIKeyRef != "" || cfg.Paths.Credentials != nil
+		if check && e.fingerprint != providerUsageFingerprint(*prov, usageAuthPath(cfg, prov), cfg.ProviderMayUseCLILogin(prov.Name, prov.Type)) {
 			continue
 		}
 		out[name] = m.usageDeliverableLocked(e, now)
@@ -532,12 +535,12 @@ func (m *Manager) usageStartFetchLocked(prov *config.ProviderConfig, authPath st
 			close(done)
 			return
 		}
-		if usageBindsCredential(provider.Type) {
-			cfg := m.activeCfg()
-			var current *config.ProviderConfig
-			if cfg != nil {
-				current = cfg.FindProvider(name)
-			}
+		cfg := m.activeCfg()
+		var current *config.ProviderConfig
+		if cfg != nil {
+			current = cfg.FindProvider(name)
+		}
+		if usageBindsCredential(provider.Type) || provider.APIKeyRef != "" || current != nil && current.APIKeyRef != "" {
 			want := boundFingerprint
 			if want == "" {
 				want = e.fingerprint

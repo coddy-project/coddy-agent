@@ -84,7 +84,7 @@ const DEFAULT_ACK_TIMEOUT_MS = 5000;
  */
 export function serverEventsScope(env: CoddyEnv): string {
   if (env.mode !== "remote") return `coddy-events/${PROTOCOL}/local`;
-  return `coddy-events/${PROTOCOL}/remote/${env.baseUrl}/${fingerprint(env.token)}`;
+  return `coddy-events/${PROTOCOL}/remote/${env.baseUrl}/${fingerprint(env.protectedRoot ? env.tokenRoute || "" : env.token)}`;
 }
 
 /**
@@ -148,7 +148,10 @@ export async function subscribeSharedServerEvents(
 ): Promise<void> {
   const transports = o.transports ?? defaultTransports();
   const scope = serverEventsScope(o.env);
-  if (transports.sharedWorker) {
+  if (
+    transports.sharedWorker &&
+    !(o.env.mode === "remote" && o.env.protectedRoot)
+  ) {
     const served = await viaWorker(o, scope, transports.sharedWorker);
     if (served || o.signal.aborted) return;
   }

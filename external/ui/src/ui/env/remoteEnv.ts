@@ -9,6 +9,8 @@ export type CoddyEnv =
       mode: "remote";
       baseUrl: string;
       token: string;
+      protectedRoot?: string;
+      tokenRoute?: string;
       name?: string;
       /**
        * The relay this environment was reached through, when it was.
@@ -33,11 +35,80 @@ const STORAGE_KEY = "coddy_env";
 // installs; until then (and in tests, which install none) window.fetch is it.
 let nativeFetch: typeof fetch | null = null;
 
+const protectedRoutes = new Map<string, string>();
+export function setProtectedRemoteRoutes(
+  routes: { url: string; route: string }[],
+): void {
+  protectedRoutes.clear();
+  for (const { url, route } of routes) {
+    const root = normalizeBase(url);
+    protectedRoutes.set(
+      root,
+      protectedRoutes.has(root) ? "" : validTokenRoute(route) ? route : "",
+    );
+  }
+}
+export function validTokenRoute(route: string): boolean {
+  return /^\/coddy\/remotes\/[0-9a-f]{64}$/.test(route);
+}
+function protectedRequest(
+  url: string,
+  init?: RequestInit,
+  selectedRoot?: string,
+): { url: string; init: RequestInit } | null {
+  const matches = (root: string) =>
+    url === root || url.startsWith(root + "/") || url.startsWith(root + "?");
+  let root = selectedRoot || "";
+  let route = protectedRoutes.get(root) || "";
+  if (!selectedRoot) {
+    for (const [key, value] of protectedRoutes) {
+      if (key.length > root.length && matches(key)) {
+        root = key;
+        route = value;
+      }
+    }
+    const env = getEnv();
+    if (
+      env.mode === "remote" &&
+      env.protectedRoot &&
+      !protectedRoutes.has(env.protectedRoot) &&
+      env.protectedRoot.length > root.length &&
+      matches(env.protectedRoot)
+    ) {
+      root = env.protectedRoot;
+      route = env.tokenRoute || "";
+    }
+  }
+  if (!root) return null;
+  if (!matches(root) || !validTokenRoute(route))
+    throw new TypeError("Protected remote route unavailable");
+  const target = route + url.slice(root.length);
+  const pathname = new URL(target, "http://localhost").pathname;
+  if (pathname !== route && !pathname.startsWith(route + "/")) {
+    throw new TypeError("Protected remote path escapes route");
+  }
+  const headers = new Headers(init?.headers);
+  headers.delete("Authorization");
+  headers.set("X-Coddy-Remote", "1");
+  return { url: target, init: { ...init, headers } };
+}
+
 /** localFetch always hits the page's own origin, bypassing the remote shim. */
 export function localFetch(
   input: RequestInfo | URL,
   init?: RequestInit,
 ): Promise<Response> {
+  if (typeof input === "string" && /^https?:\/\//i.test(input)) {
+    try {
+      const request = protectedRequest(input, init);
+      if (request) {
+        input = request.url;
+        init = request.init;
+      }
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
   if (nativeFetch) {
     return nativeFetch(input, init);
   }
@@ -85,6 +156,8 @@ export function getEnv(): CoddyEnv {
         name?: string;
         swarmRelay?: string;
         swarmNode?: string;
+        protectedRoot?: string;
+        tokenRoute?: string;
       };
       if (
         parsed &&
@@ -97,6 +170,15 @@ export function getEnv(): CoddyEnv {
           baseUrl: normalizeBase(parsed.baseUrl),
           token: typeof parsed.token === "string" ? parsed.token : "",
         };
+        if (typeof parsed.protectedRoot === "string" && parsed.protectedRoot) {
+          remote.protectedRoot = normalizeBase(parsed.protectedRoot);
+          remote.tokenRoute =
+            typeof parsed.tokenRoute === "string" &&
+            validTokenRoute(parsed.tokenRoute)
+              ? parsed.tokenRoute
+              : "";
+          remote.token = "";
+        }
         if (typeof parsed.name === "string") remote.name = parsed.name;
         if (typeof parsed.swarmRelay === "string" && parsed.swarmRelay) {
           remote.swarmRelay = normalizeBase(parsed.swarmRelay);
@@ -319,18 +401,49 @@ export function connectRemote(
   url: string,
   token: string,
   name?: string,
-  opts: { rememberToken?: boolean } = {},
+  opts: {
+    rememberToken?: boolean;
+    protectedRoot?: string;
+    tokenRoute?: string;
+  } = {},
 ): void {
   const base = normalizeBase(url);
   if (!base) return;
   if (opts.rememberToken !== false) {
     setRemoteToken(base, token);
   }
-  switchTo(
-    name
-      ? { mode: "remote", baseUrl: base, token, name }
-      : { mode: "remote", baseUrl: base, token },
+  switchTo({
+    mode: "remote",
+    baseUrl: base,
+    token,
+    ...(name ? { name } : {}),
+    ...(opts.protectedRoot
+      ? { protectedRoot: opts.protectedRoot, tokenRoute: opts.tokenRoute || "" }
+      : {}),
+  });
+}
+
+function protectedEnvFields(relay: string): {
+  protectedRoot?: string;
+  tokenRoute?: string;
+} {
+  const env = getEnv();
+  if (
+    env.mode === "remote" &&
+    env.protectedRoot &&
+    (relay === env.protectedRoot ||
+      relay.startsWith(env.protectedRoot + "/swarm/nodes/"))
+  )
+    return {
+      protectedRoot: env.protectedRoot,
+      tokenRoute: env.tokenRoute || "",
+    };
+  const root = [...protectedRoutes.keys()].find(
+    (key) => relay === key || relay.startsWith(key + "/swarm/nodes/"),
   );
+  return root
+    ? { protectedRoot: root, tokenRoute: protectedRoutes.get(root) || "" }
+    : {};
 }
 
 /**
@@ -365,6 +478,7 @@ export function connectSwarmNode(
       baseUrl: base,
       token,
       name: nodePath[nodePath.length - 1] ?? relay,
+      ...protectedEnvFields(relay),
       swarmRelay: relay,
       swarmNode: nodePath.join("/"),
     },
@@ -398,6 +512,7 @@ export function connectSwarmRelay(
       baseUrl: base,
       token,
       name: name || relayPath[relayPath.length - 1] || getEnvName(relay),
+      ...protectedEnvFields(relay),
     },
     "#/swarm",
   );
@@ -551,9 +666,13 @@ export function installRemoteFetchShim(): void {
       });
     }
 
-    const request = path == null ? null : remoteApiRequest(path, init);
-    if (!request) return original(input, init);
-    return original(request.url, request.init);
+    try {
+      const request = path == null ? null : remoteApiRequest(path, init);
+      if (!request) return original(input, init);
+      return original(request.url, request.init);
+    } catch (error) {
+      return Promise.reject(error);
+    }
   };
 }
 
@@ -571,6 +690,12 @@ export function remoteApiRequest(
   const env = getEnv();
   if (env.mode !== "remote" || !isApiPath(path)) return null;
   const headers = new Headers(init?.headers ?? undefined);
+  const request = protectedRequest(
+    env.baseUrl + path,
+    { ...init, headers },
+    env.protectedRoot,
+  );
+  if (request) return request;
   if (env.token) headers.set("Authorization", "Bearer " + env.token);
   return { url: env.baseUrl + path, init: { ...init, headers } };
 }

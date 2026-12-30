@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
@@ -48,14 +49,16 @@ type ProviderConfig struct {
 	// Only OpenAI-compatible and Anthropic-compatible providers use it.
 	UserAgent string `yaml:"user_agent,omitempty"`
 	// CacheTTL sets the lifetime of Anthropic prompt cache entries. Empty uses the provider default.
-	CacheTTL string `yaml:"cache_ttl,omitempty"`
-	APIKey   string `yaml:"api_key"`
+	CacheTTL  string            `yaml:"cache_ttl,omitempty"`
+	APIKey    string            `yaml:"api_key,omitempty"`
+	APIKeyRef string            `yaml:"api_key_ref,omitempty" json:"-"`
+	host      *credentials.Host `yaml:"-" json:"-"`
 	// APIKeyCommand is an optional credential-helper command. When api_key is empty,
 	// the command is run via the shell and its trimmed stdout is used as the key
 	// (akin to git/docker credential helpers or AWS credential_process). This lets a
 	// provider fetch short-lived or login-issued keys without storing a static secret
 	// in the config. On failure resolution falls back to the conventional env var.
-	APIKeyCommand string `yaml:"api_key_command"`
+	APIKeyCommand string `yaml:"api_key_command,omitempty"`
 	// Proxy is how every request of this provider is routed: empty or
 	// "inherit" follows the environment's proxy (HTTPS_PROXY, HTTP_PROXY,
 	// NO_PROXY), "none" connects directly, and an http, https, socks5 or
@@ -294,13 +297,19 @@ func (p *ProviderConfig) EffectiveAPIKeyContext(ctx context.Context) string {
 // cancelled (context.DeadlineExceeded, context.Canceled): a caller can then
 // tell "no credential" from "the helper did not answer in time". A helper
 // that exited without output is not an error; the environment variable is
-// the fallback in every case.
+// the fallback for ordinary rows. A host reference never falls back.
 func (p *ProviderConfig) EffectiveAPIKeyContextErr(ctx context.Context) (string, error) {
 	if !p.TakesAPIKey() {
 		return "", nil
 	}
+	if p.APIKeyRef != "" {
+		return p.host.Resolve(providerKey, p.credentialTarget(), p.APIKeyRef)
+	}
 	if k := strings.TrimSpace(p.APIKey); k != "" {
 		return k, nil
+	}
+	if p.host != nil {
+		return "", nil
 	}
 	var helperErr error
 	if cmd := strings.TrimSpace(p.APIKeyCommand); cmd != "" {

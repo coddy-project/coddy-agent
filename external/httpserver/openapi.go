@@ -1335,6 +1335,7 @@ func openAPISpec() map[string]interface{} {
 					},
 				},
 			},
+			"/coddy/remotes/{id}/{path}": managedRemoteOpenAPIPath(),
 			"/coddy/config/schema": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "JSON Schema for Coddy YAML configuration (UI)",
@@ -1480,7 +1481,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/config": map[string]interface{}{
 				"get": map[string]interface{}{
 					"summary":     "Get current configuration as JSON",
-					"description": "Returns the active process configuration (including **api_key** and optional **proxy** fields on providers, and the **token** of an **`httpserver.remotes`** entry that carries one: the page presents it to that remote). Per-session path fields (**`skills.dirs`**, **`subagents.dirs`**, **`hooks.files`**, **`prompts.dir`**) are returned as written in **config.yaml**, including a **`${CWD}`** placeholder, which each session resolves against its own workspace; **`${CODDY_HOME}`** and the process-scoped directories are returned expanded. The document carries a **`revision`** naming the configuration it was read from; send it back with a **PUT**.",
+					"description": "Returns the active process configuration (in ordinary mode, including **api_key** and optional **proxy** fields on providers, and the **token** of an **`httpserver.remotes`** entry that carries one: the page presents it to that remote). Per-session path fields (**`skills.dirs`**, **`subagents.dirs`**, **`hooks.files`**, **`prompts.dir`**) are returned as written in **config.yaml**, including a **`${CWD}`** placeholder, which each session resolves against its own workspace; **`${CODDY_HOME}`** and the process-scoped directories are returned expanded. The document carries a **`revision`** naming the configuration it was read from; send it back with a **PUT**. With a protected credential host, GET returns **host_credentials: true**, **providers[].api_key_configured**, **httpserver.remotes[].token_configured**, and a string **httpserver.remotes[].token_route** where available. It omits protected secret values and references.",
 					"operationId": "coddyConfigGet",
 					"responses": map[string]interface{}{
 						"200": map[string]interface{}{
@@ -1496,7 +1497,7 @@ func openAPISpec() map[string]interface{} {
 				},
 				"put": map[string]interface{}{
 					"summary":     "Replace configuration from JSON",
-					"description": "Validates the body, writes **config.yaml** atomically over its current content - comments, commented-out keys, the existing key order and the spelling of every value the body did not change survive the save (a **`${VAR}`** reference, **`${CODDY_HOME}`**, **`~`**, quotes, a list written on one line), a file with no **`# yaml-language-server: $schema=`** header gets the published one (**`https://coddy.dev/config.schema.json`**), and a header naming another schema is left alone - and reloads in-process config. A value sent back as the client read it keeps what the file says now: what the process runs differently from the file (a command-line flag, the relay address **coddy serve** fills in, a pairing token from the environment) is not written into it by an unrelated save, and a value another save changed after the client's **GET** is not put back. \"As the client read it\" is measured against the configuration the body's **`revision`** names, else against the one live when the **PUT** arrives. A list is one value: an edited list is written as sent. **`agent.model`** is optional and stored as sent: calls that need a default model (`coddy -p`, `coddy acp`, **`POST /v1/responses`** without **`metadata.model`**) report a missing model when it is empty. Keys the file never had appear only when their value differs from the built-in defaults and from what the file loads them as: unset optional fields are omitted rather than written as **`null`**, so commented-out sections stay out of the file, and an entry of a list (a provider, a model) keeps only the fields it named plus the ones the body set. MCP servers are not part of this document (they live in **`<home>/mcp.json`** and the project's **`.coddy/mcp.json`**, see `/coddy/mcp`); a changed **`mcp.project_trust`** reconnects them in active sessions, re-running the workspace trust gate so unapproved project declarations stay cold; a session with a turn in flight is reconnected when that turn ends, not mid-turn, while ACP client-provided session servers stay connected. On reload failure after write, restores **config.yaml.bak** to the primary path.",
+					"description": "Validates the body, writes **config.yaml** atomically over its current content - comments, commented-out keys, the existing key order and the spelling of every value the body did not change survive the save (a **`${VAR}`** reference, **`${CODDY_HOME}`**, **`~`**, quotes, a list written on one line), a file with no **`# yaml-language-server: $schema=`** header gets the published one (**`https://coddy.dev/config.schema.json`**), and a header naming another schema is left alone - and reloads in-process config. A value sent back as the client read it keeps what the file says now: what the process runs differently from the file (a command-line flag, the relay address **coddy serve** fills in, a pairing token from the environment) is not written into it by an unrelated save, and a value another save changed after the client's **GET** is not put back. \"As the client read it\" is measured against the configuration the body's **`revision`** names, else against the one live when the **PUT** arrives. A list is one value: an edited list is written as sent. **`agent.model`** is optional and stored as sent: calls that need a default model (`coddy -p`, `coddy acp`, **`POST /v1/responses`** without **`metadata.model`**) report a missing model when it is empty. Keys the file never had appear only when their value differs from the built-in defaults and from what the file loads them as: unset optional fields are omitted rather than written as **`null`**, so commented-out sections stay out of the file, and an entry of a list (a provider, a model) keeps only the fields it named plus the ones the body set. MCP servers are not part of this document (they live in **`<home>/mcp.json`** and the project's **`.coddy/mcp.json`**, see `/coddy/mcp`); a changed **`mcp.project_trust`** reconnects them in active sessions, re-running the workspace trust gate so unapproved project declarations stay cold; a session with a turn in flight is reconnected when that turn ends, not mid-turn, while ACP client-provided session servers stay connected. On installation failure, restores the primary and backup from separate in-memory snapshots. If restoration fails, reports the error and retains both credential generations. In protected mode, a blank or omitted **api_key** or **token** keeps it only for the same target. A nonempty value replaces it. Use **clear_api_key: true** or **clear_token: true** on the row to remove it; do not combine removal and replacement. A change of target identity never carries the old credential forward.",
 					"operationId": "coddyConfigPut",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -1523,7 +1524,7 @@ func openAPISpec() map[string]interface{} {
 			"/coddy/config/validate": map[string]interface{}{
 				"post": map[string]interface{}{
 					"summary":     "Validate configuration JSON without writing",
-					"description": "Runs the same validation as **PUT** `/coddy/config` without persisting.",
+					"description": "Runs the same validation as **PUT** `/coddy/config` without persisting. In protected mode this validates the same credential inputs without writing credentials or configuration.",
 					"operationId": "coddyConfigValidatePost",
 					"requestBody": map[string]interface{}{
 						"required": true,
@@ -4974,6 +4975,29 @@ func openAPISpec() map[string]interface{} {
 					"type":        "object",
 					"description": "Coddy configuration as JSON (same logical fields as **config.yaml**). See **GET** `/coddy/config/schema` for the machine-readable JSON Schema.",
 					"properties": map[string]interface{}{
+						"host_credentials": map[string]interface{}{
+							"type": "boolean", "readOnly": true,
+							"description": "True when the process has a protected credential host; not a configuration setting.",
+						},
+						"providers": map[string]interface{}{"type": "array", "items": map[string]interface{}{
+							"type": "object",
+							"properties": map[string]interface{}{
+								"api_key":            map[string]string{"type": "string", "description": "In protected mode, a nonempty replacement submitted on write; omitted on read."},
+								"api_key_configured": map[string]interface{}{"type": "boolean", "readOnly": true},
+								"clear_api_key":      map[string]interface{}{"type": "boolean", "writeOnly": true},
+							},
+						}},
+						"httpserver": map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+							"remotes": map[string]interface{}{"type": "array", "items": map[string]interface{}{
+								"type": "object",
+								"properties": map[string]interface{}{
+									"token":            map[string]string{"type": "string", "description": "In protected mode, a nonempty replacement submitted on write; omitted on read."},
+									"token_configured": map[string]interface{}{"type": "boolean", "readOnly": true},
+									"token_route":      map[string]interface{}{"type": "string", "readOnly": true},
+									"clear_token":      map[string]interface{}{"type": "boolean", "writeOnly": true},
+								},
+							}},
+						}},
 						"models": map[string]interface{}{"type": "array", "items": map[string]interface{}{
 							"type": "object",
 							"properties": map[string]interface{}{

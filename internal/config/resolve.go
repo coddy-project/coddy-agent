@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -372,6 +373,10 @@ func (c *Config) resolveLLM(modelRef string, validateOnly bool) (*ResolvedLLM, e
 	if opts := entry.Responses.clone(); opts != nil {
 		responses = *opts
 	}
+	key, err := prov.EffectiveAPIKeyContextErr(context.Background())
+	if err != nil && prov.APIKeyRef != "" {
+		return nil, err
+	}
 	return &ResolvedLLM{
 		ProviderName: prov.Name,
 		ProviderType: prov.Type,
@@ -380,7 +385,7 @@ func (c *Config) resolveLLM(modelRef string, validateOnly bool) (*ResolvedLLM, e
 		KimiIdentity: prov.KimiIdentity,
 		Model:        entry.APIModel(),
 		KimiMetadata: entry.KimiMetadata,
-		APIKey:       prov.EffectiveAPIKey(),
+		APIKey:       key,
 		BaseURL:      prov.APIBase,
 		UserAgent:    prov.UserAgent,
 		CacheTTL:     prov.CacheTTL,

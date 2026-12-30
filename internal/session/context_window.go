@@ -155,6 +155,9 @@ func contextWindowKey(p *config.ProviderConfig) string {
 
 func contextWindowCacheKey(cfg *config.Config, p *config.ProviderConfig) string {
 	key := contextWindowKey(p)
+	if p.APIKeyRef != "" {
+		return key + "|" + providerUsageFingerprint(*p, "", false)
+	}
 	if p.Type == "codex" {
 		return key + "|" + llm.CodexCatalogFingerprint(*p, config.ProviderConfigAuthPath(cfg.Paths.Home, *p), cfg.ProviderMayUseCLILogin(p.Name, p.Type))
 	}
@@ -437,20 +440,28 @@ func (m *Manager) refreshContextWindows(cfg *config.Config, prov config.Provider
 	go func() {
 		defer close(done)
 		defer cancel()
-		models, err := list(ctx, llm.ProviderInput{
-			Name:         prov.Name,
-			Type:         prov.Type,
-			Mode:         prov.Mode,
-			Region:       prov.Region,
-			KimiIdentity: prov.KimiIdentity,
-			APIKey:       prov.EffectiveAPIKeyContext(ctx),
-			BaseURL:      prov.APIBase,
-			UserAgent:    prov.UserAgent,
-			ProxyURL:     prov.Proxy,
-			AuthPath:     authPath,
-			// The same account a request of this row would use.
-			NoCLILogin: !cfg.ProviderMayUseCLILogin(prov.Name, prov.Type),
-		})
+		apiKey, err := prov.EffectiveAPIKeyContextErr(ctx)
+		var models []llm.ModelEntry
+		if err == nil || prov.APIKeyRef == "" {
+			models, err = list(ctx, llm.ProviderInput{
+				Name:         prov.Name,
+				Type:         prov.Type,
+				Mode:         prov.Mode,
+				Region:       prov.Region,
+				KimiIdentity: prov.KimiIdentity,
+				APIKey:       apiKey,
+				BaseURL:      prov.APIBase,
+				UserAgent:    prov.UserAgent,
+				ProxyURL:     prov.Proxy,
+				AuthPath:     authPath,
+				// The same account a request of this row would use.
+				NoCLILogin: !cfg.ProviderMayUseCLILogin(prov.Name, prov.Type),
+			})
+			if err != nil && prov.APIKeyRef != "" {
+				// Provider error bodies sometimes echo credentials.
+				err = fmt.Errorf("protected provider model listing failed")
+			}
+		}
 		// Computing the account fingerprint can read the login file.
 		currentKey := contextWindowCacheKey(cfg, &prov)
 		w.mu.Lock()

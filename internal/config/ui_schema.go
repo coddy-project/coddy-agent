@@ -1225,6 +1225,7 @@ func toIfaceOrder(keys []string) []interface{} {
 //	revision   - not a setting: it names the configuration a GET document was
 //	             read from (ConfigJSON.Revision) and travels back with the PUT.
 //	decisions_model_capabilities - catalog metadata served on GET and ignored on PUT.
+//	host_credentials - server credential mode served on GET and ignored on PUT.
 var uiHiddenConfigKeys = map[string]struct{}{
 	"extension_values":             {},
 	"mcp":                          {},
@@ -1233,6 +1234,7 @@ var uiHiddenConfigKeys = map[string]struct{}{
 	"ui":                           {},
 	"revision":                     {},
 	"decisions_model_capabilities": {},
+	"host_credentials":             {},
 }
 
 // UISchemaCoversConfigJSONFields checks that UI schema properties match ConfigJSON

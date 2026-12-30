@@ -146,6 +146,17 @@ func TestUISchemaCoversConfigJSONFields(t *testing.T) {
 	if err := config.UISchemaCoversConfigJSONFields(); err != nil {
 		t.Fatal(err)
 	}
+	props := config.UISchemaMap()["properties"].(map[string]interface{})
+	providers := props["providers"].(map[string]interface{})["items"].(map[string]interface{})["properties"].(map[string]interface{})
+	for _, key := range []string{"api_key_ref", "api_key_configured", "clear_api_key"} {
+		if _, present := providers[key]; present {
+			t.Errorf("provider credential metadata %q must not be a schema field", key)
+		}
+	}
+	http := props["httpserver"].(map[string]interface{})["properties"].(map[string]interface{})
+	if _, present := http["remotes"]; present {
+		t.Error("remote credential fields must not appear in the Account settings schema")
+	}
 }
 
 // TestConfigJSON_PreservesPachcaGateway holds the Pachca block to the same

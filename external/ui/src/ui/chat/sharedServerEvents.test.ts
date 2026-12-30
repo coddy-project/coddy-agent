@@ -374,3 +374,24 @@ test("without a worker or locks every tab keeps a stream of its own", async () =
   for (const tab of [first, second])
     await vi.waitFor(() => expect(tab.seen.ready).toBe(1));
 });
+
+test("protected remotes do not use the unshimmed shared worker", async () => {
+  const server = new EventsServer();
+  const worker = vi.fn(() => {
+    throw new Error("must not create a worker");
+  });
+  const tab = openTab(
+    server,
+    { sharedWorker: worker, locks: null, channel: null },
+    {
+      mode: "remote",
+      baseUrl: "https://example.test",
+      token: "",
+      protectedRoot: "https://example.test",
+      tokenRoute: "/coddy/remotes/" + "a".repeat(64),
+    },
+  );
+  await vi.waitFor(() => expect(server.open()).toHaveLength(1));
+  expect(worker).not.toHaveBeenCalled();
+  tab.close();
+});

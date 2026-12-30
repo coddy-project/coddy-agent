@@ -5,6 +5,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -84,9 +85,8 @@ type providerModelsRequest struct {
 // (api_key / api_key_command) is one slot: it is inherited only when the body
 // posts neither field, and only while the resolved api_base and proxy still
 // match the saved row, so an overridden route never receives stored
-// credentials. A
-// posted api_key_command is executed server-side, exactly as it would be for a
-// saved provider. Only an application/json body is accepted (415 otherwise),
+// credentials. Protected hosts reject api_key_command. Other installations
+// run it server-side as they would for a saved provider. Only an application/json body is accepted (415 otherwise),
 // which keeps a cross-site page from driving this route through a browser.
 // Responses follow the GET shape: {"ok":true,"models":[...]} on success,
 // {"ok":false,"error":...} with HTTP 200 on an upstream failure, 400 for a
@@ -155,18 +155,22 @@ func (s *Server) coddyProviderModelsPost(w http.ResponseWriter, r *http.Request)
 			prov.Proxy = saved.Proxy
 		}
 		// The credential pair is one slot: it is inherited only when the body
-		// posts neither field, and only while the request still takes the
-		// saved route - the saved endpoint through the saved proxy. A caller
-		// overriding either must post the credentials for it, otherwise the
-		// stored key would go to a URL, or through a proxy, it was never
-		// configured for.
-		if (prov.Type != "kimi" && saved.Type != "kimi" || prov.Type == saved.Type && kimiIdentity(prov.Mode, prov.Region) == kimiIdentity(saved.Mode, saved.Region) && prov.KimiIdentity == saved.KimiIdentity) &&
-			strings.TrimSpace(prov.APIBase) == strings.TrimSpace(saved.APIBase) &&
-			strings.TrimSpace(prov.Proxy) == strings.TrimSpace(saved.Proxy) &&
-			strings.TrimSpace(prov.APIKey) == "" &&
-			strings.TrimSpace(prov.APIKeyCommand) == "" {
-			prov.APIKey = saved.APIKey
-			prov.APIKeyCommand = saved.APIKeyCommand
+		// posts neither field. A legacy pair follows the saved endpoint through
+		// the saved proxy, and a host-backed reference binds the whole provider
+		// destination inside config.ProviderConfig.InheritAPIKey. A caller
+		// changing any part of that destination must enter the key again;
+		// otherwise the stored secret would go somewhere it was never configured
+		// for, or the environment would silently stand in for it.
+		if strings.TrimSpace(prov.APIKey) == "" && strings.TrimSpace(prov.APIKeyCommand) == "" {
+			sameLegacyRoute := (prov.Type != "kimi" && saved.Type != "kimi" || prov.Type == saved.Type && kimiIdentity(prov.Mode, prov.Region) == kimiIdentity(saved.Mode, saved.Region) && prov.KimiIdentity == saved.KimiIdentity) &&
+				strings.TrimSpace(prov.APIBase) == strings.TrimSpace(saved.APIBase) &&
+				strings.TrimSpace(prov.Proxy) == strings.TrimSpace(saved.Proxy)
+			if saved.APIKeyRef != "" || sameLegacyRoute {
+				if err := prov.InheritAPIKey(saved); err != nil {
+					writeCoddyConfigErr(w, http.StatusBadRequest, err.Error())
+					return
+				}
+			}
 		}
 	}
 	if strings.TrimSpace(prov.Type) == "acp" {
@@ -188,7 +192,12 @@ func (s *Server) coddyProviderModelsPost(w http.ResponseWriter, r *http.Request)
 			prov.ACP = saved.ACP
 		}
 	}
+	c.BindProviderPreviewHost(&prov)
 	prov.Normalize()
+	if c.Paths.Credentials != nil && strings.TrimSpace(prov.APIKeyCommand) != "" {
+		writeCoddyConfigErr(w, http.StatusBadRequest, "api_key_command is not available in protected host settings; enter the key itself")
+		return
+	}
 	if err := prov.Validate(); err != nil {
 		writeCoddyConfigErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -200,12 +209,16 @@ func listProviderModels(ctx context.Context, c *config.Config, prov *config.Prov
 	if prov.Type == config.CursorProviderType {
 		return listCursorModels(ctx, *prov)
 	}
-	return llm.ListModels(ctx, llm.ProviderInput{
+	key, keyErr := prov.EffectiveAPIKeyContextErr(ctx)
+	if keyErr != nil && prov.APIKeyRef != "" {
+		return nil, keyErr
+	}
+	models, err := llm.ListModels(ctx, llm.ProviderInput{
 		Name:         prov.Name,
 		Type:         prov.Type,
 		Mode:         prov.Mode,
 		Region:       prov.Region,
-		APIKey:       prov.EffectiveAPIKeyContext(ctx),
+		APIKey:       key,
 		BaseURL:      prov.APIBase,
 		UserAgent:    prov.UserAgent,
 		ProxyURL:     prov.Proxy,
@@ -216,6 +229,11 @@ func listProviderModels(ctx context.Context, c *config.Config, prov *config.Prov
 		NoCLILogin: !c.ProviderMayUseCLILogin(prov.Name, prov.Type),
 		ACP:        prov.ACP,
 	})
+	// The upstream error body can quote the request's Authorization header.
+	if err != nil && c.Paths.Credentials != nil && key != "" {
+		return nil, errors.New("provider model listing failed; check the endpoint and API key")
+	}
+	return models, err
 }
 
 // writeProviderModels lists the models a provider advertises and writes the

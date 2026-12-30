@@ -5,6 +5,7 @@ package httpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
@@ -696,5 +698,114 @@ func TestProviderModelCatalogDoesNotOverrideProviderModalities(t *testing.T) {
 	catalog, ok := row["catalog"].(map[string]any)
 	if !ok || catalog["multimodal"] != true {
 		t.Fatalf("catalog was overridden: %s", raw)
+	}
+}
+
+func TestProviderModelsProtectedHost(t *testing.T) {
+	t.Setenv("DEMO_API_KEY", "env-not-allowed")
+	t.Setenv("FRESH_API_KEY", "env-not-allowed")
+	calls := make(chan string, 8)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls <- r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"m1"}]}`))
+	}))
+	defer upstream.Close()
+	home := t.TempDir()
+	paths := config.Paths{Home: home, CWD: home, ConfigPath: filepath.Join(home, "config.yaml"), Credentials: credentials.NewSession("owner")}
+	body := fmt.Sprintf(`{"providers":[{"name":"demo","type":"openai","api_base":%q,"api_key":"synthetic-host-key"}],"models":[{"model":"demo/m1"}]}`, upstream.URL)
+	cfg, err := config.ParseAndValidateConfigJSON([]byte(body), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = cfg.StageCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	yb, err := config.MarshalConfigYAMLForEdit(cfg, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = config.AtomicWriteConfigYAML(paths.ConfigPath, yb); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, post string
+		status     int
+		wantAuth   string
+		expired    bool
+	}{
+		{"saved", "", 200, "Bearer synthetic-host-key", false},
+		{"preview", `{"name":"demo"}`, 200, "Bearer synthetic-host-key", false},
+		{"new provider", `{"name":"fresh","type":"openai","api_base":"` + upstream.URL + `"}`, 200, "", false},
+		{"moved", `{"name":"demo","api_base":"` + upstream.URL + `/other"}`, 400, "", false},
+		{"command", `{"name":"demo","api_key_command":"exit 1"}`, 400, "", false},
+		{"expired", "", 200, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			active := paths
+			if tc.expired {
+				active.Credentials = credentials.NewSession("owner")
+			}
+			live, err := config.LoadWithPaths(active)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts := newProviderModelsServer(t, live)
+			var res *http.Response
+			if tc.post != "" {
+				res = postProviderModels(t, ts, tc.post)
+			} else {
+				res, err = ts.Client().Get(ts.URL + "/coddy/providers/demo/models")
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			defer func() { _ = res.Body.Close() }()
+			if res.StatusCode != tc.status {
+				t.Fatalf("status %d, want %d", res.StatusCode, tc.status)
+			}
+			if tc.status == 200 {
+				var dto struct {
+					OK    bool
+					Error string
+				}
+				if err = json.NewDecoder(res.Body).Decode(&dto); err != nil {
+					t.Fatal(err)
+				}
+				if dto.OK == tc.expired || tc.expired && !strings.Contains(dto.Error, "host credential unavailable") {
+					t.Fatal("wrong model discovery result")
+				}
+			}
+			called := tc.status == 200 && !tc.expired
+			select {
+			case auth := <-calls:
+				if !called || auth != tc.wantAuth {
+					t.Fatal("unexpected upstream request or authorization")
+				}
+			default:
+				if called {
+					t.Fatal("model listing did not reach provider")
+				}
+			}
+		})
+	}
+}
+
+func TestProtectedDiscoveryErrorDoesNotEchoKey(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "rejected "+r.Header.Get("Authorization"), http.StatusUnauthorized)
+	}))
+	defer upstream.Close()
+	paths := config.Paths{Home: t.TempDir(), Credentials: credentials.NewSession("test")}
+	cfg, err := config.ParseAndValidateConfigJSON([]byte(fmt.Sprintf(`{"providers":[{"name":"demo","type":"openai","api_base":%q,"api_key":"synthetic-echo"}]}`, upstream.URL)), paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = cfg.StageCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = listProviderModels(t.Context(), cfg, &cfg.Providers[0])
+	if err == nil || strings.Contains(err.Error(), "synthetic-echo") {
+		t.Fatal("expected sanitized provider error")
 	}
 }

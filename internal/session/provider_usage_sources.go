@@ -20,6 +20,9 @@ import (
 // the usage cache; cliLogin says whether the row may fall back to the
 // machine-wide CLI login of its type (config.Config.CLILoginRow).
 func providerUsageFingerprint(provider config.ProviderConfig, authPath string, cliLogin bool) string {
+	if provider.APIKeyRef != "" {
+		return llm.UsageCredentialFingerprint(fmt.Sprintf("protected:%q", []string{provider.Name, provider.Type, provider.APIBase, provider.Mode, provider.Region, provider.KimiIdentity, provider.Proxy, provider.APIKeyRef}))
+	}
 	switch strings.ToLower(strings.TrimSpace(provider.Type)) {
 	case "neuraldeep":
 		return llm.NeuralDeepUsageFingerprint(provider, authPath)

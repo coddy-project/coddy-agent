@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/internal/webauth"
 	"gopkg.in/yaml.v3"
 )
@@ -307,7 +308,9 @@ type HTTPRemote struct {
 	// ${ENV} reference. Optional: an entry that carries it hands it to every browser
 	// that reads this configuration (GET /coddy/config, like a provider's api_key)
 	// and to `coddy --remote <name>`, which is the choice of whoever wrote the entry.
-	Token string `yaml:"token,omitempty"`
+	Token    string            `yaml:"token,omitempty"`
+	TokenRef string            `yaml:"token_ref,omitempty" json:"-"`
+	host     *credentials.Host `yaml:"-" json:"-"`
 }
 
 // CORSAllowOrigin returns the Access-Control-Allow-Origin value for origin and whether it is

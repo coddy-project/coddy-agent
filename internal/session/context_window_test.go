@@ -730,3 +730,60 @@ func TestCodexManualLevelsSkipCatalogUnlessRequested(t *testing.T) {
 		t.Fatalf("explicit detection made %d requests", got)
 	}
 }
+
+func TestContextWindowProtectedKeyFailureSkipsListing(t *testing.T) {
+	cfg := windowTestConfig(t.TempDir())
+	cfg.Providers[0].APIKey = ""
+	cfg.Providers[0].APIKeyRef = "missing"
+	listing := &windowListing{windows: map[string]int{"reported": 123456}}
+	m := newWindowTestManager(t, cfg, listing, nil)
+	m.AwaitContextWindows(context.Background(), cfg, []string{"hub/reported"}, time.Second)
+	if got := listing.calls.Load(); got != 0 {
+		t.Fatalf("listing called %d times after protected key failure", got)
+	}
+}
+
+func TestProtectedUsageFingerprintTracksReference(t *testing.T) {
+	for _, typ := range []string{"neuraldeep", "openai", "opencode", "devin", "kimi"} {
+		t.Run(typ, func(t *testing.T) {
+			p := config.ProviderConfig{Name: "test", Type: typ, APIKeyRef: "first"}
+			first := providerUsageFingerprint(p, "", false)
+			p.APIKeyRef = "second"
+			if second := providerUsageFingerprint(p, "", false); first == second {
+				t.Fatal("protected references share a fingerprint")
+			}
+		})
+	}
+}
+
+func TestProtectedContextWindowKeyTracksReference(t *testing.T) {
+	cfg := windowTestConfig(t.TempDir())
+	for _, typ := range []string{"openai", "opencode", "neuraldeep", "kimi"} {
+		p := config.ProviderConfig{Name: "test", Type: typ, APIKeyRef: "first"}
+		first := contextWindowCacheKey(cfg, &p)
+		p.APIKeyRef = "second"
+		if first == contextWindowCacheKey(cfg, &p) {
+			t.Fatalf("%s context cache ignored rotation", typ)
+		}
+	}
+}
+
+func TestProtectedUsageSnapshotRejectsRotatedReference(t *testing.T) {
+	for _, typ := range []string{"openai", "neuraldeep", "devin", "opencode", "kimi"} {
+		t.Run(typ, func(t *testing.T) {
+			cfg := windowTestConfig(t.TempDir())
+			cfg.Providers[0] = config.ProviderConfig{Name: "hub", Type: typ, APIKeyRef: "first"}
+			m := newWindowTestManager(t, cfg, &windowListing{}, nil)
+			p := &cfg.Providers[0]
+			e := m.usageEntryLocked(p.Name, providerUsageFingerprint(*p, usageAuthPath(cfg, p), cfg.ProviderMayUseCLILogin(p.Name, p.Type)))
+			e.update = &acp.ProviderUsageUpdate{Provider: p.Name}
+			if _, ok := m.CachedProviderUsage()[p.Name]; !ok {
+				t.Fatal("initial usage snapshot missing")
+			}
+			p.APIKeyRef = "second"
+			if _, ok := m.CachedProviderUsage()[p.Name]; ok {
+				t.Fatal("cached usage survived protected key rotation")
+			}
+		})
+	}
+}

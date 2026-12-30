@@ -192,7 +192,7 @@ func rowReady(cfg *config.Config, prov *config.ProviderConfig) bool {
 	case "codex":
 		return signInStored(cfg, prov)
 	}
-	if keySource(prov) != "" {
+	if keySource(cfg, prov) != "" {
 		return true
 	}
 	switch prov.Type {
@@ -323,8 +323,14 @@ func DefaultModel(cfg *config.Config, provider string) string {
 // keySource names the key a row carries besides a sign-in, without running
 // the credential helper: "api_key from config.yaml", "api_key_command", the
 // NAME_API_KEY variable, or "" when there is none.
-func keySource(prov *config.ProviderConfig) string {
+func keySource(cfg *config.Config, prov *config.ProviderConfig) string {
 	if !prov.TakesAPIKey() {
+		return ""
+	}
+	if cfg.Paths.Credentials != nil {
+		if prov.HostKeyConfigured() {
+			return "host credential"
+		}
 		return ""
 	}
 	if strings.TrimSpace(prov.APIKey) != "" {
@@ -407,7 +413,7 @@ func Run(ctx context.Context, cfg *config.Config, prov *config.ProviderConfig, h
 	if !Supports(prov.Type) {
 		return Result{}, &UnsupportedTypeError{Type: prov.Type}
 	}
-	res := Result{Provider: prov.Name, Type: prov.Type, Override: keySource(prov)}
+	res := Result{Provider: prov.Name, Type: prov.Type, Override: keySource(cfg, prov)}
 	var err error
 	switch prov.Type {
 	case "neuraldeep":

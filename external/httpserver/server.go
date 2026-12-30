@@ -350,6 +350,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 	s.mux.HandleFunc("/v1/responses", openAIMethodNotAllowed("POST"))
 	s.mux.HandleFunc("/v1/responses/{id}", openAIMethodNotAllowed("GET, HEAD"))
 	s.mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+	s.mux.HandleFunc(remoteForwardPattern, s.handleRemoteForward)
 	s.registerAuthRoutes()
 	s.registerCoddyRoutes()
 	s.registerStatisticsRoutes()
@@ -531,7 +532,15 @@ func (s *Server) redirectDocsTrailingSlash(w http.ResponseWriter, r *http.Reques
 // credential is configured (open_server_guard.go). The gzip stays outermost because the
 // normalizer reads an error body as JSON and rewrites it.
 func (s *Server) Handler() http.Handler {
-	return gzipJSON(s.openAIErrors(s.corsMiddleware(s.openServerGuard(s.authGate(s.mux)))))
+	guarded := s.openServerGuard(s.authGate(s.mux))
+	regular := gzipJSON(s.openAIErrors(s.corsMiddleware(guarded)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/coddy/remotes/") {
+			guarded.ServeHTTP(w, r)
+			return
+		}
+		regular.ServeHTTP(w, r)
+	})
 }
 
 // modelObj is one row of GET /v1/models and the body of GET /v1/models/{id}:

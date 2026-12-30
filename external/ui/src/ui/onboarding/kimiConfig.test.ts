@@ -90,6 +90,26 @@ describe("Kimi onboarding", () => {
     },
   );
 
+  it("refuses to retarget a protected configured key", () => {
+    const preset = PROVIDER_PRESETS.find((p) => p.id === "kimi")!;
+    expect(() =>
+      buildOnboardingConfig({
+        preset,
+        apiKey: "",
+        apiBase: "",
+        proxy: "",
+        modelId: "",
+        catalog: [],
+        managedLogin: false,
+        baseDoc: {
+          host_credentials: true,
+          providers: [{ name: "kimi", type: "kimi", api_key_configured: true }],
+        },
+        kimiMode: "platform",
+      }),
+    ).toThrow();
+  });
+
   it("offers Kimi and saves each mode and region", () => {
     const preset = PROVIDER_PRESETS.find((item) => item.id === "kimi");
     expect(preset).toBeDefined();
