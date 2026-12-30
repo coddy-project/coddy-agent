@@ -41,3 +41,8 @@ Feature: Kimi Code credentials serve Coddy's agent
     Given a Kimi subscription stand in the global region
     When Kimi streams a named tool call without an id
     Then Coddy sends the tool result with the id it announced
+
+  Scenario: Stopping a request during token rotation preserves the Kimi sign-in
+    Given a Kimi subscription stand in the global region
+    When the caller cancels after Kimi accepts a token refresh
+    Then the next request uses the rotated credential without signing in again

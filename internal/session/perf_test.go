@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 )
 
@@ -103,5 +104,17 @@ func BenchmarkHistorySearch(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func BenchmarkKimiUsageKeyFingerprint(b *testing.B) {
+	p := config.ProviderConfig{Name: "work", Type: "kimi", APIKey: "synthetic-key"}
+	dir := b.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		providerUsageFingerprint(p, dir, false)
 	}
 }

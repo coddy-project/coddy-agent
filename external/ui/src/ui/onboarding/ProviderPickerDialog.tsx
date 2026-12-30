@@ -131,6 +131,14 @@ function ScopedProviderPickerDialog(props: {
   const savedProvider = Array.isArray(baseDoc?.providers)
     ? baseDoc.providers.find((p) => p?.name === preset.providerName)
     : undefined;
+  const savedKimi = preset.providerType === "kimi" ? savedProvider : undefined;
+  const savedKimiTarget = `${savedKimi?.mode || "subscription"}:${savedKimi?.region || "global"}`;
+  const kimiTarget = `${kimiMode}:${kimiRegion}`;
+  const kimiCredentialConflict = !!(
+    savedKimi &&
+    (savedKimi.type !== "kimi" || kimiTarget !== savedKimiTarget) &&
+    (savedKimi.api_key || savedKimi.api_key_command)
+  );
   // A preset must never retarget an existing key or credential helper.
   const conflict = !!(
     preset.extension &&
@@ -142,7 +150,7 @@ function ScopedProviderPickerDialog(props: {
     typeof savedProvider?.proxy === "string" ? savedProvider.proxy : "";
   const proxy = fields.proxy?.hidden
     ? savedProxy
-    : (proxyInput ?? (preset.extension ? savedProxy : ""));
+    : (proxyInput ?? (preset.extension || savedKimi ? savedProxy : ""));
   const extra = extraFields(catalog, selected, baseDoc, answers);
   const formFingerprint = JSON.stringify({
     selected,
@@ -188,6 +196,7 @@ function ScopedProviderPickerDialog(props: {
     apiBaseMissing ||
     commandMissing ||
     conflict ||
+    kimiCredentialConflict ||
     ((selected === "kimi" ||
       preset.extension ||
       extra.length ||
@@ -286,6 +295,10 @@ function ScopedProviderPickerDialog(props: {
         (item as Record<string, unknown>).name === "kimi" &&
         (item as Record<string, unknown>).type === "kimi",
     ) as Record<string, unknown> | undefined;
+    if (row) {
+      setKimiMode(row.mode === "platform" ? "platform" : "subscription");
+      setKimiRegion(row.region === "china" ? "china" : "global");
+    }
     setKimiIdentity(
       typeof row?.kimi_identity === "string" ? row.kimi_identity : "",
     );
@@ -380,10 +393,18 @@ function ScopedProviderPickerDialog(props: {
   }
 
   useEffect(() => {
-    if (!props.open || !managedLogin || apiKey.trim()) return;
+    if (!props.open || !managedLogin || apiKey.trim() || kimiCredentialConflict)
+      return;
     const timer = window.setTimeout(() => void fetchModels(providerRow), 100);
     return () => window.clearTimeout(timer);
-  }, [props.open, managedLogin, apiKey, providerRow, fetchModels]);
+  }, [
+    props.open,
+    managedLogin,
+    apiKey,
+    providerRow,
+    fetchModels,
+    kimiCredentialConflict,
+  ]);
 
   const checkSavedStatus = useCallback(
     async (attempt: { url: string; fingerprint: string }) => {
@@ -418,6 +439,7 @@ function ScopedProviderPickerDialog(props: {
   };
 
   const save = useCallback(async () => {
+    if (kimiCredentialConflict) return;
     setBusy(true);
     setError(null);
     try {
@@ -581,6 +603,7 @@ function ScopedProviderPickerDialog(props: {
     kimiMode,
     kimiRegion,
     kimiIdentity,
+    kimiCredentialConflict,
     preset,
     providerRow,
     proxy,
@@ -631,11 +654,17 @@ function ScopedProviderPickerDialog(props: {
             className="provider-picker-input"
             type={showKey ? "text" : "password"}
             value={apiKey}
+            disabled={
+              selected === "kimi" && (!baseDoc || kimiCredentialConflict)
+            }
             onChange={(event) => {
               setApiKey(event.target.value);
             }}
             placeholder={
-              fields.apiKey?.placeholder ?? preset.envKey ?? "sk-..."
+              fields.apiKey?.placeholder ??
+              (selected === "kimi" && kimiMode === "subscription"
+                ? t("kimiAuth.apiKeyPlaceholder", { env: "${KIMI_API_KEY}" })
+                : (preset.envKey ?? "sk-..."))
             }
             autoComplete="off"
             data-testid="provider-api-key"
@@ -664,6 +693,10 @@ function ScopedProviderPickerDialog(props: {
     apiKey.trim() && !(selected === "neuraldeep" && signInAction?.pending)
       ? null
       : signInAction;
+
+  // The account status does not report whether an environment key is set.
+  // Allow the catalog check to validate that path without starting OAuth.
+  const kimiOptionalSignIn = selected === "kimi" && !signInKey?.pending;
 
   const card = (item: ProviderPreset) => (
     <button
@@ -737,8 +770,19 @@ function ScopedProviderPickerDialog(props: {
                 <select
                   className="provider-picker-input"
                   data-testid="kimi-variant"
-                  value={`${kimiMode}:${kimiRegion}`}
+                  value={kimiTarget}
                   onChange={(event) => {
+                    const target = event.target.value;
+                    if (!target || target === kimiTarget) return;
+                    setApiKey("");
+                    setShowKey(false);
+                    setError(null);
+                    setManagedLogin(false);
+                    setKimiIdentity(
+                      target === savedKimiTarget
+                        ? String(savedKimi?.kimi_identity || "")
+                        : "",
+                    );
                     const [mode, region] = event.target.value.split(":") as [
                       "subscription" | "platform",
                       "global" | "china",
@@ -762,7 +806,14 @@ function ScopedProviderPickerDialog(props: {
                   </option>
                 </select>
               </label>
-              {kimiMode === "subscription" && baseDoc ? (
+              {kimiCredentialConflict ? (
+                <p className="provider-picker-error" role="status">
+                  {t("onboarding.kimi.credentialTargetConflict")}
+                </p>
+              ) : null}
+              {kimiMode === "subscription" &&
+              baseDoc &&
+              !kimiCredentialConflict ? (
                 <>
                   {keyField}
                   <KimiAuthField
@@ -997,6 +1048,17 @@ function ScopedProviderPickerDialog(props: {
         </div>
 
         <div className="provider-picker-actions">
+          {kimiOptionalSignIn && signInKey && !statusRetry ? (
+            <button
+              type="button"
+              className="settings-btn"
+              onClick={signInKey.run}
+              disabled={busy || signInKey.disabled || incomplete}
+              data-testid="provider-sign-in"
+            >
+              {signInKey.label}
+            </button>
+          ) : null}
           {statusRetry ? (
             <button
               type="button"
@@ -1017,7 +1079,7 @@ function ScopedProviderPickerDialog(props: {
             >
               {signInKey.label}
             </p>
-          ) : signInKey ? (
+          ) : signInKey && !kimiOptionalSignIn ? (
             <button
               type="button"
               className="provider-picker-primary"

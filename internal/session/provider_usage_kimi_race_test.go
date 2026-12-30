@@ -16,6 +16,7 @@ import (
 )
 
 func TestKimiUsageInFlightCLIReplacement(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	home := t.TempDir()
 	t.Setenv("KIMI_CODE_HOME", home)
 	path := filepath.Join(home, "credentials", "kimi-code-env-0e4f99c69cc27850.json")
@@ -83,6 +84,7 @@ func TestKimiUsageInFlightCLIReplacement(t *testing.T) {
 }
 
 func TestKimiUsageInFlightManagedAndSettingsChanges(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	if !llm.KimiRefreshSupported() {
 		t.Skip("managed Kimi storage requires secure durable locking")
 	}

@@ -347,31 +347,36 @@ describe("KimiAuthField", () => {
     });
   });
   it.each([
-    ["en", "Sign out"],
-    ["ru", "Выйти"],
-  ] as const)("uses the short sign-out label in %s", async (locale, label) => {
-    initLocale(locale);
-    fetchMock.mockResolvedValue(json({ connected: true, source: "managed" }));
-    try {
-      render(
-        <KimiAuthField
-          providerName="kimi"
-          mode="subscription"
-          region="global"
-        />,
-      );
-      expect(await screen.findByRole("button", { name: label })).toBeEnabled();
-    } finally {
-      initLocale("en");
-    }
-  });
+    ["en", "Sign out of Kimi account"],
+    ["ru", "Выйти из аккаунта Kimi"],
+  ] as const)(
+    "names the account in the sign-out label in %s",
+    async (locale, label) => {
+      initLocale(locale);
+      fetchMock.mockResolvedValue(json({ connected: true, source: "managed" }));
+      try {
+        render(
+          <KimiAuthField
+            providerName="kimi"
+            mode="subscription"
+            region="global"
+          />,
+        );
+        expect(
+          await screen.findByRole("button", { name: label }),
+        ).toBeEnabled();
+      } finally {
+        initLocale("en");
+      }
+    },
+  );
   it("disables sign out for CLI credentials without deleting them", async () => {
     fetchMock.mockResolvedValue(json({ connected: true, source: "cli" }));
     render(
       <KimiAuthField providerName="kimi" mode="subscription" region="global" />,
     );
     const button = await screen.findByRole("button", {
-      name: "Sign out",
+      name: "Sign out of Kimi account",
     });
     expect(button).toBeDisabled();
     expect(button.getAttribute("title")).toContain("CLI");
@@ -491,7 +496,9 @@ describe("KimiAuthField", () => {
         identity={id}
       />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sign out of Kimi account" }),
+    );
     fireEvent.click(await screen.findByText("Sign in with Kimi"));
     await screen.findByDisplayValue("1234");
     expect(
@@ -889,7 +896,9 @@ describe("KimiAuthField", () => {
     render(
       <KimiAuthField providerName="kimi" mode="subscription" region="global" />,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sign out of Kimi account" }),
+    );
     expect(await screen.findByText("Using Kimi CLI credentials")).toBeTruthy();
   });
   it("allows retrying cancellation after the server refuses it", async () => {

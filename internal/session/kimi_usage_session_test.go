@@ -15,6 +15,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
 func TestKimiUsageSubscriptionOnly(t *testing.T) {
@@ -58,6 +59,7 @@ func TestKimiUsageWindows(t *testing.T) {
 }
 
 func TestKimiUsageFingerprintTracksCredentialsAndProxy(t *testing.T) {
+	t.Setenv("WORK_API_KEY", "")
 	if !llm.KimiRefreshSupported() {
 		t.Skip("managed Kimi storage requires secure durable locking")
 	}
@@ -88,6 +90,7 @@ func TestKimiUsageFingerprintTracksCredentialsAndProxy(t *testing.T) {
 }
 
 func TestKimiUsageUsesProviderProxy(t *testing.T) {
+	t.Setenv("WORK_API_KEY", "")
 	if !llm.KimiRefreshSupported() {
 		t.Skip("managed Kimi storage requires secure durable locking")
 	}
@@ -142,6 +145,7 @@ func TestKimiUsageAPIKeySkipsOAuthStore(t *testing.T) {
 }
 
 func TestKimiCachedUsageHidesChangedCredential(t *testing.T) {
+	t.Setenv("WORK_API_KEY", "")
 	if !llm.KimiRefreshSupported() {
 		t.Skip("managed Kimi storage requires secure durable locking")
 	}
@@ -183,6 +187,7 @@ func kimiTestLogin(store *llm.KimiCredentialStore, token string) error {
 }
 
 func TestKimiUsageCLIFallbackAndFingerprint(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	home := t.TempDir()
 	t.Setenv("KIMI_CODE_HOME", home)
 	path := filepath.Join(home, "credentials", "kimi-code-env-0e4f99c69cc27850.json")
@@ -267,6 +272,7 @@ func TestKimiUsageCLIUnauthorized(t *testing.T) {
 }
 
 func TestKimiCachedUsageHidesChangedCLI(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	home := t.TempDir()
 	t.Setenv("KIMI_CODE_HOME", home)
 	path := filepath.Join(home, "credentials", "kimi-code-env-0e4f99c69cc27850.json")
@@ -298,5 +304,48 @@ func TestKimiCachedUsageHidesChangedCLI(t *testing.T) {
 	write("two")
 	if len(m.CachedProviderUsage()) != 0 {
 		t.Fatal("stale CLI snapshot exposed")
+	}
+}
+
+func TestKimiUsageKeyIgnoresUnusedCredentials(t *testing.T) {
+	p := config.ProviderConfig{Name: "work", Type: "kimi", APIKey: "first"}
+	before := providerUsageFingerprint(p, "", false)
+	t.Setenv("WORK_API_KEY", "other")
+	if before != providerUsageFingerprint(p, t.TempDir(), true) {
+		t.Fatal("inactive OAuth or environment key changed the API key cache")
+	}
+	p.APIKey = ""
+	env := providerUsageFingerprint(p, "", false)
+	t.Setenv("WORK_API_KEY", "second")
+	if env == before || env == providerUsageFingerprint(p, "", false) {
+		t.Fatal("switching to or rotating the environment key retained the previous account")
+	}
+}
+
+func TestKimiUsageHelperSwitch(t *testing.T) {
+	command := `echo "$CODDY_TEST_USAGE_KEY"`
+	switch platform.CurrentShell().Kind {
+	case platform.ShellPwsh, platform.ShellPowerShell:
+		command = `echo $env:CODDY_TEST_USAGE_KEY`
+	case platform.ShellCmd:
+		command = `echo %CODDY_TEST_USAGE_KEY%`
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	t.Setenv("WORK_API_KEY", "fallback")
+	m := newUsageManagerWith(t, newUsageStand(t), &usageCapture{}, nil, func(cfg *config.Config) {
+		cfg.Providers = []config.ProviderConfig{{Name: "work", Type: "kimi", Proxy: proxy.URL, APIKeyCommand: command}}
+	})
+	clock := newFakeUsageClock()
+	m.SetProviderUsageClock(clock.Now, clock.After)
+	for i, key := range []string{"first", "first", "second"} {
+		t.Setenv("CODDY_TEST_USAGE_KEY", key)
+		u, err := m.ProviderUsage(t.Context(), "work", false)
+		if err != nil || u.Error != ProviderUsageErrorUnavailable || u.Stale != (i == 1) {
+			t.Fatalf("read %d: %+v, %v", i, u, err)
+		}
+		clock.advance(time.Minute)
 	}
 }

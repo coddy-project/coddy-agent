@@ -1857,7 +1857,7 @@ export const messagesRu: Record<string, string> = {
   "kimiAuth.account": "Аккаунт Kimi",
   "kimiAuth.waiting": "Ждём подтверждения от Kimi…",
   "kimiAuth.apiKeyPlaceholder":
-    "Оставьте пустым для {env} или входа в аккаунт Kimi",
+    "Оставьте поле пустым, чтобы использовать ключ из {env} или войти в аккаунт Kimi",
   "kimiAuth.deviceCode": "Код устройства",
   "kimiAuth.copyCode": "Скопировать код",
   "providerAuth.codeCopied": "Код скопирован",
@@ -1869,7 +1869,11 @@ export const messagesRu: Record<string, string> = {
     "Учётными данными управляет Kimi CLI. Выйдите из аккаунта в нём.",
   "kimiAuth.open": "Открыть страницу входа",
   "kimiAuth.cancel": "Отменить вход",
-  "kimiAuth.signOut": "Выйти",
+  "kimiAuth.signOut": "Выйти из аккаунта Kimi",
+  "kimiAuth.credentialTargetConflict":
+    "Чтобы сменить сервис или регион Kimi, очистите поля API-ключа и команды получения ключа. Команда находится в расширенных настройках.",
+  "onboarding.kimi.credentialTargetConflict":
+    "Вернитесь к сохранённому сервису или удалите API-ключ либо команду получения ключа в настройках перед сменой сервиса.",
   "kimiAuth.failed": "Не удалось войти в Kimi",
   "kimiAuth.invalidResponse":
     "В ответе указан недопустимый адрес страницы входа.",

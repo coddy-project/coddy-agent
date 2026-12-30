@@ -54,6 +54,14 @@ func TestKimiSubscriptionKeyResolution(t *testing.T) {
 	}
 }
 
+func TestKimiAPIKeyHelperPrecedesEnvironment(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "env-key")
+	p := ProviderConfig{Name: "kimi", Type: "kimi", APIKeyCommand: apiKeyOutputCommand("helper-key")}
+	if got := p.EffectiveAPIKey(); got != "helper-key" {
+		t.Fatalf("helper key = %q, want helper-key", got)
+	}
+}
+
 func TestKimiFieldsRoundTripJSON(t *testing.T) {
 	var p ProviderConfig
 	if err := yaml.Unmarshal([]byte("name: kimi\ntype: kimi\nmode: platform\nregion: china\n"), &p); err != nil {

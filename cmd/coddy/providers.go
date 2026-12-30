@@ -313,7 +313,9 @@ func providersLogout(cfg *config.Config, name string) error {
 			return fmt.Errorf("providers logout: %w", err)
 		}
 		fmt.Printf("Removed the Coddy-managed Kimi credential for provider %q.\n", prov.Name)
-		if providerlogin.KimiSource(cfg, prov) == "cli" {
+		if src := explicitKeySource(prov); src != "" {
+			fmt.Printf("The configured %s remains active and will be used.\n", src)
+		} else if providerlogin.KimiSource(cfg, prov) == "cli" {
 			fmt.Println("The Kimi CLI login remains active and will be used.")
 		}
 		return nil
@@ -418,10 +420,10 @@ func neuralDeepEndpointNote(prov *config.ProviderConfig) string {
 func providerCredentialSummary(cfg *config.Config, prov *config.ProviderConfig) string {
 	switch prov.Type {
 	case "kimi":
+		if src := explicitKeySource(prov); src != "" {
+			return src
+		}
 		if prov.Mode == "platform" {
-			if src := explicitKeySource(prov); src != "" {
-				return src
-			}
 			return "no Platform key"
 		}
 		switch providerlogin.KimiSource(cfg, prov) {

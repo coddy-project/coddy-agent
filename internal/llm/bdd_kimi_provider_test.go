@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -165,6 +166,32 @@ func (s *kimiBDDState) ask() error {
 	var err error
 	s.answer, err = newKimiChatProvider(transport, ProviderInput{Model: "kimi-stand"}).Complete(context.Background(), []Message{{Role: RoleUser, Content: "Hello"}}, nil)
 	return err
+}
+
+func (s *kimiBDDState) cancelDuringRefresh() error {
+	if err := s.store.saveForTest("global", expiringKimiCredential()); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, srv := newKimiRefreshServer(s.t, func(n int32, w http.ResponseWriter) {
+		cancel()
+		okReply(n, w)
+	})
+	_, err := newTestRefresher(s.t, s.store, srv.URL, srv.Client()).AccessToken(ctx)
+	if !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("expected caller cancellation, got %v", err)
+	}
+	return nil
+}
+
+func (s *kimiBDDState) rotatedCredential() error {
+	r := newTestRefresher(s.t, s.store, s.server.URL, s.server.Client())
+	token, err := r.AccessToken(context.Background())
+	if err != nil || token != "a2" {
+		return fmt.Errorf("rotated credential unavailable: %v", err)
+	}
+	return nil
 }
 
 func (s *kimiBDDState) askAPIKey() error {
@@ -418,6 +445,8 @@ func TestKimiProviderFeature(t *testing.T) {
 		Options: &godog.Options{Format: "pretty", Paths: paths, TestingT: t, Strict: true},
 		ScenarioInitializer: func(ctx *godog.ScenarioContext) {
 			ctx.Step(`^a Kimi subscription stand in the global region$`, state.stand)
+			ctx.Step(`^the caller cancels after Kimi accepts a token refresh$`, state.cancelDuringRefresh)
+			ctx.Step(`^the next request uses the rotated credential without signing in again$`, state.rotatedCredential)
 			ctx.Step(`^Kimi streams a named tool call without an id$`, state.streamCallWithoutID)
 			ctx.Step(`^Coddy sends the tool result with the id it announced$`, state.sendToolResult)
 			ctx.Step(`^the operator completes the Kimi device authorization$`, state.signIn)

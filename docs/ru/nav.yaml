@@ -48,7 +48,7 @@ groups:
 pages:
   features/kimi.md:
     title: "Kimi"
-    summary: "Настройка API-ключей и подписки Kimi Code, Platform, региональных эндпоинтов, учётных данных CLI, лимитов и безопасности."
+    summary: "API-ключи и подписка Kimi Code, настройка Kimi Platform, региональные эндпоинты, учётные данные CLI, лимиты и безопасность."
     en:
       title: "Kimi"
       summary: "Kimi Code API keys and subscription, Platform configuration, regional endpoints, CLI credentials, usage and security."

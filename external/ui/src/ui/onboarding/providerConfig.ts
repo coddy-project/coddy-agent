@@ -1,3 +1,4 @@
+import { translate } from "../i18n/i18n";
 import { neuralDeepRegions } from "../settings/neuralDeepRegions";
 import {
   kimiSourceMatches,
@@ -272,6 +273,17 @@ export function buildOnboardingConfig(input: {
   if (preset.providerType === "kimi") {
     provider.mode = input.kimiMode ?? "subscription";
     provider.region = input.kimiRegion ?? "global";
+    const changedTarget =
+      existingProvider &&
+      (existingProvider.type !== "kimi" ||
+        (existingProvider.mode || "subscription") !== provider.mode ||
+        (existingProvider.region || "global") !== provider.region);
+    if (changedTarget) {
+      if (existingProvider.api_key || existingProvider.api_key_command) {
+        throw new Error(translate("onboarding.kimi.credentialTargetConflict"));
+      }
+      delete provider.kimi_identity;
+    }
     if (input.kimiIdentity) provider.kimi_identity = input.kimiIdentity;
   }
   const keyless =

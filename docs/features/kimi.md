@@ -1,6 +1,6 @@
 # Kimi
 
-Use a Kimi Code API key or subscription, or a Kimi Platform API key, as a model provider for Coddy.
+Connect Kimi Code to Coddy with an API key or subscription sign-in. To connect Kimi Platform, use a Kimi Platform API key.
 
 ![Kimi Code in the provider picker](../assets/web-ui/kimi-onboarding-dark-1280.png)
 
@@ -12,7 +12,7 @@ Use a Kimi Code API key or subscription, or a Kimi Platform API key, as a model 
 
 ## Configuration
 
-A `type: kimi` provider has two credential modes. Omitted `mode` means `subscription`, for Kimi Code; `platform` uses a Kimi Platform API key. Omitted `region` means `global`; set `region: china` for mainland China. Configure logical models separately.
+In a `type: kimi` provider configuration, `mode` selects the service. Coddy defaults to `subscription` for Kimi Code. Choose `platform` for Kimi Platform with an API key. The default region is `global`. Set `region: china` for mainland China. Configure model entries separately.
 
 ```yaml
 providers:
@@ -22,7 +22,7 @@ providers:
     region: global
 ```
 
-For Platform, set `mode: platform`. Both modes accept `api_key`, `api_key_command` and the row's `NAME_API_KEY` variable. For Kimi Code, an explicit key takes precedence over managed and CLI account credentials; without a key, Coddy uses account sign-in. Subscription mode rejects `api_base`. Kimi Code and Platform keys are different credentials.
+For Kimi Platform, set `mode: platform`. In either mode, set `api_key`, `api_key_command` or the provider's `NAME_API_KEY` environment variable. Use a key issued for the service you selected: Kimi Code and Kimi Platform API keys are not interchangeable. In Kimi Code mode, an API key takes precedence over account credentials stored by Coddy or Kimi CLI. Subscription mode rejects `api_base`.
 
 | Region | Kimi Code authorization | Kimi Code API | Platform API |
 | --- | --- | --- | --- |
@@ -35,13 +35,15 @@ Kimi Code accepts only temperature 1 and refuses any other value with HTTP 400, 
 
 ## Sign-in and CLI fallback
 
-Without a Kimi Code API key, Coddy uses OAuth device authorization. Run `coddy providers login kimi` or sign in from the provider form. Follow the verification link and enter the displayed code. For an unsaved provider in the web UI, save the settings after signing in so the provider retains its identity. Platform mode uses a key and does not use this flow.
+To use a Kimi Code subscription instead of an API key, sign in with an OAuth device code. Run `coddy providers login kimi` or sign in from the provider form. Follow the verification link and enter the displayed code. Coddy stores the OAuth credentials after a successful sign-in. If you haven't saved the provider in the web UI yet, save the settings after signing in so the provider keeps its identity. Kimi Platform uses an API key and does not use this flow.
+
+Signing out of Kimi Code in Coddy removes only the managed OAuth credential for the selected region. Coddy continues to use any API key configured for that provider.
 
 When no API key or Coddy-managed credential exists, an eligible subscription row can read a Kimi CLI access token for the selected region. The eligible row is the only Kimi row, or the row named `kimi` when several exist. An invalid or uncertain managed credential does not fall back to the CLI account. Coddy reads the CLI credential without refreshing, modifying or deleting it. If the token expires or the server rejects it with HTTP 401, renew the login in Kimi CLI or sign in through Coddy. A token whose expiry is unknown is tried until the server rejects it. When CLI is the only source, sign out from Kimi CLI itself.
 
 The CLI credential directory is `KIMI_CODE_HOME`, or `~/.kimi-code` when unset. The global and China credentials occupy separate files under its `credentials` directory.
 
-For inference with account sign-in, Coddy uses the device ID saved at sign-in. With a CLI token it reads `device_id` from the CLI directory. With an API key, or if the CLI file is missing or invalid, Coddy uses its own process-local ID and leaves CLI files alone.
+When a model request uses OAuth credentials stored by Coddy, Coddy sends the device ID it saved at sign-in. With a CLI token it reads `device_id` from the CLI directory. With an API key, or if the CLI file is missing or invalid, Coddy uses its own process-local ID and leaves CLI files alone.
 
 ## Streamed tool calls
 
@@ -57,4 +59,6 @@ Provider requests use `providers[].proxy`, including device authorization, polli
 
 ## Credential safety
 
-Managed credentials are stored outside `config.yaml` under `$CODDY_HOME/providers/kimi-identities/<identity>/`, with separate region files. On Unix the files have owner-only permissions; on Windows they inherit the store directory's ACL. The non-secret identity in the provider row keeps a deleted and recreated row from inheriting the old managed login. Discarding an unsaved draft can leave an unused identity directory; inspect the configured identities and active drafts before removing one yourself. Coddy does not delete these directories automatically. Treat the credential directories as secrets. Subscription destinations are constrained to the selected region; do not send OAuth tokens to a Platform endpoint. If the OAuth server explicitly rejects a refresh with `temporarily_unavailable`, retry later with the same login. If a refresh has an uncertain outcome, sign in again rather than retrying a potentially rotated token. Token updates from different processes use a shared lock. Windows does not guarantee that a directory change survives sudden power loss.
+Managed credentials are stored outside `config.yaml` under `$CODDY_HOME/providers/kimi-identities/<identity>/`, with separate region files. On Unix the files have owner-only permissions; on Windows they inherit the store directory's ACL. The non-secret identity in the provider row keeps a deleted and recreated row from inheriting the old managed login. Discarding an unsaved draft can leave an unused identity directory; inspect the configured identities and active drafts before removing one yourself. Coddy does not delete these directories automatically. Treat the credential directories as secrets. Subscription destinations are constrained to the selected region; do not send OAuth tokens to a Kimi Platform endpoint.
+
+If you cancel a request after Coddy has started rotating managed tokens, Coddy lets that one OAuth exchange finish within its 30-second timeout and stores any new tokens it receives. If the response is lost or the outcome is uncertain, Coddy does not retry the exchange. Sign in again. If the OAuth server explicitly rejects a refresh with `temporarily_unavailable`, retry later with the same login. Token updates from different processes use a shared lock. Windows does not guarantee that a directory change survives sudden power loss.

@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +30,16 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 	case "devin":
 		return llm.DevinUsageFingerprint(provider, authPath, cliLogin)
 	case "kimi":
+		// Only consult the OAuth fallback when both static key sources are
+		// empty. A helper may return nothing, but a cache read must not run it.
+		key, command := strings.TrimSpace(provider.APIKey), ""
+		if key == "" {
+			key = strings.TrimSpace(os.Getenv(config.ProviderAPIKeyEnvVarName(provider.Name)))
+			command = provider.APIKeyCommand
+		}
+		if key != "" {
+			return llm.UsageCredentialFingerprint(strings.Join([]string{"kimi-key", provider.Mode, provider.Region, provider.Proxy, command, key}, "\x00"))
+		}
 		var cred llm.KimiCredential
 		state := llm.KimiCredentialMissing
 		var err error
@@ -44,12 +53,7 @@ func providerUsageFingerprint(provider config.ProviderConfig, authPath string, c
 		if err == nil && state == llm.KimiCredentialMissing && cliLogin && (provider.Mode == "" || provider.Mode == "subscription") {
 			cliToken, cliErr = llm.ReadKimiCLIAccessToken(provider.Mode, provider.Region, false)
 		}
-		envKey := ""
-		if env := config.ProviderAPIKeyEnvVarName(provider.Name); env != "" {
-			envKey = strings.TrimSpace(os.Getenv(env))
-		}
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%v\x00%+v\x00%t\x00%s\x00%v", provider.KimiIdentity, authPath, provider.Mode, provider.Region, provider.Proxy, provider.APIKey, provider.APIKeyCommand, envKey, state, err, cred, cliLogin, cliToken, cliErr)))
-		return fmt.Sprintf("%x", sum)
+		return llm.UsageCredentialFingerprint(fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%d\x00%v\x00%+v\x00%t\x00%s\x00%v", provider.KimiIdentity, authPath, provider.Mode, provider.Region, provider.Proxy, provider.APIKeyCommand, state, err, cred, cliLogin, cliToken, cliErr))
 	case "openai":
 		return llm.OpenAIUsageFingerprint(provider)
 	case "acp":
@@ -72,7 +76,7 @@ func (m *Manager) fetchProviderUsage(ctx context.Context, provider config.Provid
 	return u, err
 }
 
-func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool, attempt *llm.OpenCodeUsageAttempt) (acp.ProviderUsageUpdate, string, error) {
+func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool, attempt *llm.ProviderUsageAttempt) (acp.ProviderUsageUpdate, string, error) {
 	switch strings.ToLower(strings.TrimSpace(provider.Type)) {
 	case "neuraldeep":
 		u, err := llm.NeuralDeepUsageForProvider(ctx, provider, authPath)
@@ -100,13 +104,16 @@ func (m *Manager) fetchProviderUsageBound(ctx context.Context, provider config.P
 		return mapDevinUsage(u, provider.Name, m.usageNow()), "", nil
 	case "kimi":
 		if provider.Mode != "platform" {
-			if key := provider.EffectiveAPIKeyContext(ctx); key != "" {
-				fingerprint := providerUsageFingerprint(provider, authPath, cliLogin)
+			key, err := attempt.ResolveKey(ctx, provider)
+			if err != nil {
+				return acp.ProviderUsageUpdate{}, "", err
+			}
+			if key != "" {
 				u, err := llm.FetchKimiUsage(ctx, provider.Region, key, provider.Proxy)
 				if err != nil {
-					return acp.ProviderUsageUpdate{}, fingerprint, err
+					return acp.ProviderUsageUpdate{}, "", err
 				}
-				return mapKimiUsage(u, provider.Name, m.usageNow()), fingerprint, nil
+				return mapKimiUsage(u, provider.Name, m.usageNow()), "", nil
 			}
 		}
 		if provider.KimiIdentity != "" && authPath == "" {

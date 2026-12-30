@@ -598,6 +598,11 @@ function providerFieldOverride(
     (ctx.path === "mode" || ctx.path === "region")
   ) {
     const mode = ctx.path === "mode";
+    const hasCredential = !!(
+      rowText(ctx.parentObj, "api_key").trim() ||
+      rowText(ctx.parentObj, "api_key_command").trim()
+    );
+    const value = String(ctx.value || (mode ? "subscription" : "global"));
     return (
       <div className="settings-form-group-body">
         <div className="settings-row">
@@ -605,8 +610,10 @@ function providerFieldOverride(
           <Combobox
             selectOnly
             ariaLabel={box.primary}
-            value={String(ctx.value || (mode ? "subscription" : "global"))}
-            onChange={ctx.onChange}
+            value={value}
+            onChange={(next) => {
+              if (next !== value && !hasCredential) ctx.onChange(next);
+            }}
             options={
               mode
                 ? [
@@ -620,6 +627,11 @@ function providerFieldOverride(
             }
           />
         </div>
+        {mode && hasCredential ? (
+          <p className="settings-field-desc">
+            {translate("kimiAuth.credentialTargetConflict")}
+          </p>
+        ) : null}
         {mode && rowText(ctx.parentObj, "mode") !== "platform" ? (
           <KimiAuthField
             providerName={rowText(ctx.parentObj, "name")}

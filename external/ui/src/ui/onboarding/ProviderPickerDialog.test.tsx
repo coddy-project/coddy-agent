@@ -219,7 +219,7 @@ describe("ProviderPickerDialog", () => {
     baseProviders.push({
       name: "kimi",
       type: "kimi",
-      mode: "platform",
+      mode: "subscription",
       [field]: value,
     });
     renderPicker();
@@ -228,6 +228,9 @@ describe("ProviderPickerDialog", () => {
       locale === "ru"
         ? "Используются учётные данные Kimi CLI"
         : "Using Kimi CLI credentials",
+    );
+    expect(screen.getByTestId("kimi-variant")).toHaveValue(
+      "subscription:global",
     );
     fireEvent.click(await screen.findByTestId("provider-save"));
     await waitFor(() =>
@@ -246,6 +249,10 @@ describe("ProviderPickerDialog", () => {
         (row: Record<string, unknown>) => row.name === "kimi",
       )[field],
     ).toBe(value);
+    expect(body.providers.at(-1)).toMatchObject({
+      mode: "subscription",
+      region: "global",
+    });
   });
 
   it("saves a typed Kimi Code API key", async () => {
@@ -267,6 +274,97 @@ describe("ProviderPickerDialog", () => {
         api_key: "code-key",
       }),
     );
+  });
+
+  it("can save Kimi Code with an environment key without starting account sign-in", async () => {
+    const onSaved = renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-kimi"));
+    await screen.findByTestId("provider-sign-in");
+    fireEvent.click(screen.getByTestId("provider-save"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).includes("/kimi-auth/device"),
+      ),
+    ).toBe(false);
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/coddy/config" && init?.method === "PUT",
+    );
+    expect(
+      JSON.parse(String(put?.[1]?.body)).providers.at(-1),
+    ).not.toHaveProperty("api_key");
+  });
+
+  it.each(["api_key", "api_key_command"])(
+    "blocks a service change with a stored %s before catalog discovery",
+    async (field) => {
+      baseProviders = [
+        {
+          name: "kimi",
+          type: "kimi",
+          mode: "platform",
+          region: "china",
+          [field]: "saved",
+        },
+      ];
+      renderPicker();
+      fireEvent.click(screen.getByTestId("provider-card-kimi"));
+      const variant = screen.getByTestId("kimi-variant");
+      await waitFor(() => expect(variant).toHaveValue("platform:china"));
+      fireEvent.change(variant, { target: { value: "subscription:global" } });
+      expect(screen.getByTestId("provider-save")).toBeDisabled();
+      expect(
+        screen.getByText(/clear the stored API key or key command/i),
+      ).toBeVisible();
+      fireEvent.click(screen.getByTestId("provider-save"));
+      expect(
+        fetchMock.mock.calls.some(([url]) => url === "/coddy/providers/models"),
+      ).toBe(false);
+    },
+  );
+
+  it.each(["api_key", "api_key_command"])(
+    "does not reuse a same-name OpenAI provider's %s for default Kimi Code",
+    async (field) => {
+      baseProviders = [{ name: "kimi", type: "openai", [field]: "saved" }];
+      renderPicker();
+      fireEvent.click(screen.getByTestId("provider-card-kimi"));
+      expect(
+        await screen.findByText(/clear the stored API key or key command/i),
+      ).toBeVisible();
+      expect(screen.getByTestId("kimi-variant")).toHaveValue(
+        "subscription:global",
+      );
+      expect(screen.getByTestId("provider-api-key")).toBeDisabled();
+      const save = screen.getByTestId("provider-save");
+      expect(save).toBeDisabled();
+      fireEvent.click(save);
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === "/coddy/providers/models" || init?.method === "PUT",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("discards a typed key when changing Kimi region", async () => {
+    renderPicker();
+    fireEvent.click(screen.getByTestId("provider-card-kimi"));
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-sign-in")).toBeEnabled(),
+    );
+    fireEvent.change(screen.getByTestId("provider-api-key"), {
+      target: { value: "global-key" },
+    });
+    fireEvent.change(screen.getByTestId("kimi-variant"), {
+      target: { value: "subscription:china" },
+    });
+    expect(screen.getByTestId("provider-api-key")).toHaveValue("");
+    expect(screen.getByTestId("provider-sign-in")).toBeEnabled();
+    expect(
+      fetchMock.mock.calls.some(([url]) => url === "/coddy/providers/models"),
+    ).toBe(false);
   });
 
   it("retries an initial configuration read without losing the selected provider", async () => {
@@ -595,7 +693,7 @@ describe("ProviderPickerDialog", () => {
     });
   });
 
-  it("keeps the Kimi variant and key when switching modes", async () => {
+  it("keeps a Kimi key on the same mode and discards it when switching modes", async () => {
     renderPicker();
     fireEvent.click(screen.getByTestId("provider-card-kimi"));
     const choice = screen.getByTestId("kimi-variant") as HTMLSelectElement;
@@ -606,14 +704,12 @@ describe("ProviderPickerDialog", () => {
     fireEvent.change(screen.getByTestId("provider-api-key"), {
       target: { value: "test-key" },
     });
-    fireEvent.change(choice, { target: { value: "subscription:china" } });
-    expect(
-      (screen.getByTestId("provider-api-key") as HTMLInputElement).value,
-    ).toBe("test-key");
     fireEvent.change(choice, { target: { value: "platform:china" } });
-    expect(
-      (screen.getByTestId("provider-api-key") as HTMLInputElement).value,
-    ).toBe("test-key");
+    expect(screen.getByTestId("provider-api-key")).toHaveValue("test-key");
+    fireEvent.change(choice, { target: { value: "subscription:china" } });
+    expect(screen.getByTestId("provider-api-key")).toHaveValue("");
+    fireEvent.change(choice, { target: { value: "platform:china" } });
+    expect(screen.getByTestId("provider-api-key")).toHaveValue("");
   });
 
   it("opens on NeuralDeep and draws the cards in the catalog's order", async () => {
@@ -1482,7 +1578,7 @@ it("does not save a Kimi catalog after the selected variant changes during its r
     ).toBe(true),
   );
   fireEvent.change(screen.getByTestId("kimi-variant"), {
-    target: { value: "platform-global" },
+    target: { value: "platform:global" },
   });
   answer(
     new Response(

@@ -34,6 +34,7 @@ func TestKimiUsageIdentityPaths(t *testing.T) {
 }
 
 func TestKimiUsageNoIdentityCLI(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	home := t.TempDir()
 	t.Setenv("KIMI_CODE_HOME", home)
 	path := filepath.Join(home, "credentials", "kimi-code.json")
@@ -72,6 +73,7 @@ func TestKimiUsageNoIdentityCLI(t *testing.T) {
 }
 
 func TestKimiUsageIdentityFailureClosed(t *testing.T) {
+	t.Setenv("KIMI_API_KEY", "")
 	home := t.TempDir()
 	if err := os.Chmod(home, 0700); err != nil {
 		t.Fatal(err)

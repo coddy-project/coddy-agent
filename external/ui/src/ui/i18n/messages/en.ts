@@ -1803,7 +1803,11 @@ export const messagesEn: Record<string, string> = {
     "CLI credentials are managed by Kimi CLI; sign out there.",
   "kimiAuth.open": "Open verification page",
   "kimiAuth.cancel": "Cancel sign-in",
-  "kimiAuth.signOut": "Sign out",
+  "kimiAuth.signOut": "Sign out of Kimi account",
+  "kimiAuth.credentialTargetConflict":
+    "Clear the API key and key command before changing the Kimi service or region. The key command is in Advanced settings.",
+  "onboarding.kimi.credentialTargetConflict":
+    "Switch back to the saved service, or clear the stored API key or key command in Settings before changing services.",
   "kimiAuth.failed": "Kimi sign-in failed",
   "kimiAuth.invalidResponse":
     "The sign-in response contained an invalid verification URL.",
