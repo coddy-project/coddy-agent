@@ -1,9 +1,61 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  subscribePhone,
+  snapshotPhone,
+  serverSnapshotPhone,
+} from "../shellBreakpoint";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import { useT } from "../i18n/I18nProvider";
 import { countTasks } from "../tasks/taskStatus";
 import type { BackgroundTask } from "../tasks/types";
 import { filesShortcutLabel } from "../files/filesHotkey";
+
+// Follow the reader's gesture, not scrollTop: streaming, restoring history and
+// prepending older messages all scroll the port without a gesture.
+function usePhoneTitle() {
+  const ref = useRef<HTMLElement>(null);
+  const phone = useSyncExternalStore(
+    subscribePhone,
+    snapshotPhone,
+    serverSnapshotPhone,
+  );
+  useEffect(() => {
+    if (!phone || document.documentElement.dataset.telegramMiniApp === "true")
+      return;
+    const head = ref.current?.closest(".chat-scroll-sticky-head");
+    const port = head?.closest<HTMLElement>(".chat-scroll");
+    if (!port || !head) return;
+    let start: Touch | undefined;
+    function begin(event: TouchEvent) {
+      start = event.touches.length === 1 ? event.touches[0] : undefined;
+    }
+    function move(event: TouchEvent) {
+      if (!start || event.touches.length !== 1) {
+        start = undefined;
+        return;
+      }
+      const point = event.touches[0];
+      if (!point) return;
+      const dy = point.clientY - start.clientY;
+      if (Math.abs(dy) < 16) return;
+      if (
+        Math.abs(dy) > Math.abs(point.clientX - start.clientX) &&
+        !head?.querySelector("input")
+      ) {
+        head?.classList.toggle("is-reading", dy < 0);
+      }
+      start = point;
+    }
+    port.addEventListener("touchstart", begin, { passive: true });
+    port.addEventListener("touchmove", move, { passive: true });
+    return () => {
+      port.removeEventListener("touchstart", begin);
+      port.removeEventListener("touchmove", move);
+      head.classList.remove("is-reading");
+    };
+  }, [phone]);
+  return ref;
+}
 
 export function ChatHeader(props: {
   title: string;
@@ -31,6 +83,7 @@ export function ChatHeader(props: {
   terminalOpen?: boolean;
 }) {
   const { t } = useT();
+  const headerRef = usePhoneTitle();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(props.title || "");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -51,7 +104,7 @@ export function ChatHeader(props: {
   const canEdit = !!props.editable && !!props.onTitleSave;
 
   return (
-    <header className="chat-header">
+    <header ref={headerRef} className="chat-header">
       {props.subagentName !== undefined && (
         <span className="chat-child-badge" title={props.subagentName}>
           <span>{props.subagentName || t("chat.subagentBadge")}</span>

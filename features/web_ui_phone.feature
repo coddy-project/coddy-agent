@@ -70,3 +70,6 @@ Feature: The web UI on a phone
 
   Scenario: Reading a growing answer with the phone keyboard open
     Then the phone chat follows and jumps to the newest message without scrolling the document
+
+  Scenario: Reading a conversation on a phone
+    Then a vertical swipe folds the chat title and the reverse swipe restores it

@@ -41,6 +41,7 @@
   }
 
   html[data-phone-chat-scroll="inner"] .shell-main > .main:not(.is-empty) {
+    padding-inline: 8px;
     padding-bottom: 0;
   }
 
@@ -54,6 +55,65 @@
 
   html[data-phone-chat-scroll="inner"] .chat-scroll-sticky-head {
     top: 0;
+    padding-bottom: 6px;
+  }
+
+  // Keep the title in flow while it moves. Resizing the scrollport during
+  // a gesture would move the paragraph under the reader's finger.
+  html[data-phone-chat-scroll="inner"] {
+    --coddy-mobile-bar-h: calc(56px + env(safe-area-inset-top, 0px));
+    --coddy-top-rhythm: 4px;
+  }
+  html[data-phone-chat-scroll="inner"] .rail-pill {
+    height: 48px;
+    padding-block: 3px;
+    border-radius: 16px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html[data-phone-chat-scroll="inner"] .chat-scroll-sticky-head {
+      transition:
+        transform 150ms ease-out,
+        opacity 120ms ease-out;
+    }
+  }
+  html[data-phone-chat-scroll="inner"]
+    .chat-scroll-sticky-head.is-reading:not(:focus-within),
+  html[data-phone-chat-scroll="inner"]
+    .chat-stack:has(textarea#composer:focus)
+    .chat-scroll-sticky-head {
+    transform: translateY(-100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  html[data-phone-chat-scroll="inner"] .chat-header {
+    padding: 3px 8px;
+  }
+  // Put prompt history beside the title instead of reserving a gutter
+  // along every message in the transcript.
+  html[data-phone-chat-scroll="inner"]
+    .chat-title-column:has(.prompt-rail)
+    .chat-header {
+    padding-right: 40px;
+  }
+  html[data-phone-chat-scroll="inner"] .prompt-rail {
+    top: 50%;
+    right: 6px;
+    transform: translateY(-50%);
+  }
+  html[data-phone-chat-scroll="inner"]
+    .chat-scroll:has(.prompt-rail)
+    .messages-inner {
+    padding-inline-end: 0;
+  }
+  html[data-phone-chat-scroll="inner"]
+    .chat-bottom
+    .composer-wrap-docked:not(.composer-wrap--expanded) {
+    textarea#composer {
+      min-height: 44px;
+    }
+    .composer-bar {
+      padding-block: 4px;
+    }
   }
 
   html[data-phone-chat-scroll="inner"] .chat-scroll-tail {
@@ -78,6 +138,7 @@
 
   /* Top bar: icons never slide over the brand; the brand shrinks and clips. */
   .rail-column {
+    min-height: var(--coddy-mobile-bar-h);
     padding-inline: 8px;
   }
 
