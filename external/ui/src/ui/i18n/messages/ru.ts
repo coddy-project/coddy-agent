@@ -2367,7 +2367,6 @@ export const messagesRu: Record<string, string> = {
 
   "sessions.archive.importAction": "Импортировать сессию…",
   "sessions.archive.exportAction": "Экспортировать сессию…",
-  "sessions.archive.importProject": "Импортировать сессию в проект {project}",
   "sessions.archive.import": "Импорт полного архива сессии",
   "sessions.archive.export": "Экспорт полного архива сессии",
   "sessions.archive.importScope":
@@ -2522,6 +2521,7 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.project": "Проектам",
   "sessions.group.noProject": "Без проекта",
   "sessions.group.tag": "Тегу",
+  "sessions.group.menu": "Действия с папкой {group}",
   "sessions.group.newChatHere": "Новый чат в папке {folder}",
   "sessions.group.today": "Сегодня",
   "sessions.group.yesterday": "Вчера",

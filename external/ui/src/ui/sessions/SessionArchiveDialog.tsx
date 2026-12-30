@@ -12,7 +12,7 @@ import type { HistoryProject } from "./projectFilter";
 
 export type ArchiveIntent =
   | { kind: "export"; id: string }
-  | { kind: "import"; projectId?: string };
+  | { kind: "import"; cwd: string };
 const MAX_BUFFERED_ARCHIVE_BYTES = 64 * 1024 * 1024;
 
 type DestinationFile = {
@@ -51,10 +51,8 @@ export function SessionArchiveDialog({
   const [preview, setPreview] = useState<ArchiveSummary>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [projectId, setProjectId] = useState(
-    intent.kind === "import" ? (intent.projectId ?? "") : "",
-  );
-  const [cwd, setCwd] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const [cwd, setCwd] = useState(intent.kind === "import" ? intent.cwd : "");
   const [model, setModel] = useState("");
   const [download, setDownload] = useState<{ file: File; url: string }>();
   const [progress, setProgress] = useState<{ bytes: number; total: number }>();

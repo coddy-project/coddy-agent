@@ -155,6 +155,12 @@ const nodeFetch = vi.fn(
         jobs: [],
       });
     }
+    if (path.startsWith("/swarm/nodes/nested/coddy/sessions?"))
+      return json({
+        sessions: [
+          { id: "sess_node", title: "Node session", cwd: "/node/repo" },
+        ],
+      });
     if (path.startsWith("/coddy/sessions?")) return json({ sessions: [] });
     // The page's own server (localFetch falls back to this fetch in a test).
     if (path === "/coddy/info") {
@@ -671,7 +677,16 @@ test("archive import uses the authenticated two-hop mount and aborts on a node s
         </ConfirmProvider>
       </EnvScope>,
     );
-    fireEvent.click(await screen.findByTestId("sessions-import-header"));
+    fireEvent.click(
+      await screen.findByTestId("session-group-menu-cwd:/node/repo"),
+    );
+    fireEvent.click(
+      await screen.findByTestId("session-group-import-cwd:/node/repo"),
+    );
+    expect(await screen.findByLabelText("Destination folder")).toHaveValue(
+      "/node/repo",
+    );
+    expect(screen.getByLabelText("Project")).toHaveValue("");
     const file = new File(["zip"], "story.zip");
     fireEvent.change(await screen.findByLabelText("ZIP archive"), {
       target: { files: [file] },

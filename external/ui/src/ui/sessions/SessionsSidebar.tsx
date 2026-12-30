@@ -46,7 +46,11 @@ import {
 } from "./SessionsFilterMenu";
 import type { SessionArchiveFilter, SessionSortKey } from "./sessionQuery";
 import { pinDropIndex, reorderPins } from "./reorderPins";
-import { SessionRowMenu, type SessionRowMenuItem } from "./SessionRowMenu";
+import {
+  SessionRowMenu,
+  type SessionRowMenuItem,
+  type SessionRowMenuPoint,
+} from "./SessionRowMenu";
 import { SessionTagEditor } from "./SessionTagEditor";
 import { Chevron } from "../components/Chevron";
 import { tagVocabulary } from "./tagEditing";
@@ -57,7 +61,6 @@ import {
   sessionRowShowsErrorUnseen,
   sessionRowShowsUnreadDot,
 } from "./sessionRowActivity";
-import { IconDownload } from "../settings/icons";
 import type { ArchiveIntent } from "./SessionArchiveDialog";
 import type { ArchiveRequest, ArchiveSummary } from "./sessionArchive";
 import type { SessionRow } from "./types";
@@ -141,6 +144,10 @@ function IconKebab() {
     </svg>
   );
 }
+
+type MenuTarget =
+  | { id: string }
+  | { path: string; point?: SessionRowMenuPoint };
 
 /** The archive tray: puts a conversation aside, or takes it back out. */
 function IconArchiveRow(props: { out?: boolean }) {
@@ -255,12 +262,18 @@ export function SessionsSidebar(props: {
   const questionPending = props.questionPendingSessionIds ?? new Set<string>();
   const groupMode: SessionGroupMode = props.groupMode ?? "none";
   const { onArchive, onPin, onTagsSave, onNewChatInWorkspace } = props;
-  // Which row has its menu open, and where that row's control is. One at a
-  // time: a second menu open behind the first would be two answers to one
-  // question.
-  const [rowMenu, setRowMenu] = useState<{ id: string; at: DOMRect } | null>(
-    null,
-  );
+  const [actions, setActions] = useState<
+    (MenuTarget & { trigger: HTMLButtonElement; at: DOMRect }) | null
+  >(null);
+  const rowMenu = actions && "id" in actions ? actions : null;
+  const folderMenu = actions && "path" in actions ? actions : null;
+  function showActions(trigger: HTMLButtonElement, target: MenuTarget) {
+    setActions({ ...target, trigger, at: trigger.getBoundingClientRect() });
+  }
+  // A refresh can remove the heading while its menu is portaled to the body.
+  useEffect(() => {
+    if (actions && !actions.trigger.isConnected) setActions(null);
+  });
   // The row being renamed in place, and the row whose labels are open, with the
   // control the editor hangs under. Both are one at a time, like the menu they
   // are opened from.
@@ -289,7 +302,7 @@ export function SessionsSidebar(props: {
   const pinnedListRef = useRef<HTMLDivElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   useEffect(() => {
-    if (!isOpen || filtersOpen || rowMenu || tagEditor || renaming) return;
+    if (!isOpen || filtersOpen || actions || tagEditor || renaming) return;
     const onKey = (event: KeyboardEvent) => {
       if (
         event.key !== "/" ||
@@ -321,7 +334,7 @@ export function SessionsSidebar(props: {
     // Let controls and document-level shortcuts claim the key first.
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, filtersOpen, rowMenu, tagEditor, renaming]);
+  }, [isOpen, filtersOpen, actions, tagEditor, renaming]);
   // The menu is portaled out of the drawer (which clips what overflows it), so
   // it is placed from the trigger's rectangle rather than by being inside it.
   const [filtersAnchor, setFiltersAnchor] = useState<DOMRect | null>(null);
@@ -347,12 +360,9 @@ export function SessionsSidebar(props: {
     if (archiveScope !== undefined)
       setArchiveSelection({ intent, scope: archiveScope });
   };
-  const openImport = (projectId?: string) =>
-    selectArchive(
-      projectId ? { kind: "import", projectId } : { kind: "import" },
-    );
   const [savedProjects, setSavedProjects] = useState<HistoryProject[]>();
   useEffect(() => {
+    setActions(null);
     setArchiveSelection(undefined);
     setSavedProjects(undefined);
   }, [archiveScope]);
@@ -951,36 +961,14 @@ export function SessionsSidebar(props: {
             ) : null}
           </a>
         )}
-        {props.archive && !isClientDraftSessionId(s.id) && (
-          <button
-            type="button"
-            className="session-row-menu-trigger session-row-export"
-            data-testid={`session-export-${s.id}`}
-            title={t("sessions.archive.exportAction")}
-            aria-label={t("sessions.archive.exportAction")}
-            onClick={(event) => {
-              event.stopPropagation();
-              selectArchive({ kind: "export", id: s.id });
-            }}
-          >
-            <IconDownload />
-          </button>
-        )}
         {(() => {
           const items: SessionRowMenuItem[] = [];
-          if (props.archive) {
-            if (!isClientDraftSessionId(s.id))
-              items.push({
-                key: "export",
-                label: t("sessions.archive.exportAction"),
-                testId: `session-menu-export-${s.id}`,
-                onPick: () => selectArchive({ kind: "export", id: s.id }),
-              });
+          if (props.archive && !isClientDraftSessionId(s.id)) {
             items.push({
-              key: "import",
-              label: t("sessions.archive.importAction"),
-              testId: `session-menu-import-${s.id}`,
-              onPick: () => openImport(s.workspaceGroupId),
+              key: "export",
+              label: t("sessions.archive.exportAction"),
+              testId: `session-menu-export-${s.id}`,
+              onPick: () => selectArchive({ kind: "export", id: s.id }),
             });
           }
           if (onPin) {
@@ -1050,17 +1038,15 @@ export function SessionsSidebar(props: {
                 onClick={(ev) => {
                   ev.preventDefault();
                   ev.stopPropagation();
-                  const at = ev.currentTarget.getBoundingClientRect();
-                  setRowMenu((prev) =>
-                    prev?.id === s.id ? null : { id: s.id, at },
-                  );
+                  if (rowMenu?.id === s.id) setActions(null);
+                  else showActions(ev.currentTarget, { id: s.id });
                 }}
               >
                 <IconKebab />
               </button>
               <SessionRowMenu
                 open={rowMenu?.id === s.id}
-                onClose={() => setRowMenu(null)}
+                onClose={() => setActions(null)}
                 anchor={rowMenu?.id === s.id ? rowMenu.at : null}
                 items={items}
                 ariaLabel={s.title || t("sessions.newChatFallback")}
@@ -1135,20 +1121,6 @@ export function SessionsSidebar(props: {
           <span>{t("sessions.history")}</span>
           <PanelHelp page="surfaces/web-ui#session-list" />
         </div>
-        {props.archive && (
-          <button
-            className="session-group-new sessions-archive-head-action"
-            type="button"
-            data-testid="sessions-import-header"
-            onClick={() => openImport()}
-            title={t("sessions.archive.importAction")}
-            aria-label={t("sessions.archive.importAction")}
-          >
-            <span className="sessions-archive-import-icon">
-              <IconDownload />
-            </span>
-          </button>
-        )}
         <button
           type="button"
           className="sessions-close"
@@ -1260,16 +1232,6 @@ export function SessionsSidebar(props: {
         {!props.error && visibleSessions.length === 0 && !props.hasMore ? (
           <div className="sessions-empty" data-testid="sessions-empty">
             {t("sessions.empty")}
-            {props.archive && (
-              <button
-                type="button"
-                className="sessions-page-more"
-                data-testid="sessions-import-empty"
-                onClick={() => openImport()}
-              >
-                {t("sessions.archive.importAction")}
-              </button>
-            )}
           </div>
         ) : null}
         {groupMode === "none" && !visibleSessions.some((s) => s.pinned)
@@ -1284,8 +1246,9 @@ export function SessionsSidebar(props: {
                 !pending && (!group.rows.length || collapsed.has(group.key));
               const label = groupLabel(group);
               const newChat = newChatAction(group, label);
-              const importProjectId =
-                !projectsFailed && chatProjectIds.get(group.key);
+              const folder = props.archive && group.workspacePath;
+              const menu = folderMenu?.path === folder ? folderMenu : null;
+              const menuLabel = t("sessions.group.menu", { group: label });
               return (
                 <div
                   className={`session-group${group.key === "pinned" ? " is-pinned" : ""}`}
@@ -1299,6 +1262,17 @@ export function SessionsSidebar(props: {
                       className="session-group-head"
                       data-testid={`session-group-toggle-${group.key}`}
                       aria-expanded={!isCollapsed}
+                      onContextMenu={
+                        folder
+                          ? (event) => {
+                              event.preventDefault();
+                              showActions(event.currentTarget, {
+                                path: folder,
+                                point: { x: event.clientX, y: event.clientY },
+                              });
+                            }
+                          : undefined
+                      }
                       title={
                         isCollapsed
                           ? t("sessions.group.expand", { group: label })
@@ -1335,23 +1309,45 @@ export function SessionsSidebar(props: {
                         className="session-group-caret"
                       />
                     </button>
-                    {props.archive && importProjectId && (
+                    {folder && (
                       <button
                         type="button"
                         className="session-group-new"
-                        data-testid={`session-group-import-${group.key}`}
-                        onClick={() => openImport(importProjectId)}
-                        title={t("sessions.archive.importProject", {
-                          project: label,
-                        })}
-                        aria-label={t("sessions.archive.importProject", {
-                          project: label,
-                        })}
+                        data-testid={`session-group-menu-${group.key}`}
+                        onClick={(event) => {
+                          if (menu) setActions(null);
+                          else
+                            showActions(event.currentTarget, { path: folder });
+                        }}
+                        title={menuLabel}
+                        aria-label={menuLabel}
+                        aria-haspopup="menu"
+                        aria-expanded={!!menu}
                       >
-                        <span className="sessions-archive-import-icon">
-                          <IconDownload />
-                        </span>
+                        <IconKebab />
                       </button>
+                    )}
+                    {menu && (
+                      <SessionRowMenu
+                        open
+                        focusFirst
+                        ariaLabel={menuLabel}
+                        anchor={menu.at}
+                        point={menu.point ?? null}
+                        onClose={() => {
+                          setActions(null);
+                          menu.trigger.focus({ preventScroll: true });
+                        }}
+                        items={[
+                          {
+                            key: "import",
+                            label: t("sessions.archive.importAction"),
+                            testId: `session-group-import-${group.key}`,
+                            onPick: () =>
+                              selectArchive({ kind: "import", cwd: menu.path }),
+                          },
+                        ]}
+                      />
                     )}
                     {newChat ? (
                       <button

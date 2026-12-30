@@ -6,9 +6,11 @@ The built-in `/export` command writes the current conversation to a file inside 
 
 Use a full session archive to resume a chat on another Coddy server or restore a saved copy. `/export` and `coddy sessions export` still write transcripts with the same defaults and options. Coddy cannot restore transcripts or support reports.
 
-1. In **History**, choose **Export session…** on the chat row. If the chat is busy, wait for the turn and background tasks to finish. Check the preview and choose **Download archive** or **Save ZIP**.
-2. On the destination server, choose **Import session…** in the project heading. You can also start from the **History** heading or the empty **History** view and choose **No project** if you want to restore without a project. Select the ZIP, preview it, and check the destination folder and model. If the archived model is unavailable, choose an available one.
+1. In **History**, open the saved chat row's **⋮** menu and choose **Export session…**. If the chat is busy, wait for the turn and background tasks to finish. Check the preview and choose **Download archive** or **Save ZIP**.
+2. On the destination server, open **History** and select **Group by → Folder**. Open the destination folder menu by clicking **⋮** immediately to the left of **+** or by right-clicking the folder heading. Choose **Import session…**. The dialog fills in the full folder path. The **Project** field defaults to **No project**. Coddy does not infer a project from the folder. Select a project manually if needed. Select the ZIP, preview it, and check the destination folder and model. If the archived model is unavailable, choose an available one.
 3. Choose **Restore as new session**. Coddy assigns new session IDs and leaves the original chat unchanged. Import does not start a model turn or restart tasks. To continue, send a message in the restored chat.
+
+If History is empty or the destination folder has no heading, either start a chat in that folder first or use [the HTTP import endpoint](../reference/http-api.md#portable-session-archives) to send the raw ZIP. The endpoint still accepts an optional project ID.
 
 ![Archive import preview with the destination folder and model](../assets/session-export/import-preview-dark-1280.png)
 

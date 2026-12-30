@@ -99,8 +99,9 @@ beforeEach(() => {
       if (url.pathname === "/coddy/workspace/groups")
         return Response.json({ groups: [] });
       if (url.pathname === "/coddy/sessions/import") {
-        expect(url.searchParams.has("cwd")).toBe(false);
         const preview = url.searchParams.has("preview");
+        expect(url.searchParams.get("cwd")).toBe(preview ? null : "/a/repo");
+        expect(url.searchParams.has("projectId")).toBe(false);
         const row = {
           id: preview ? "source" : "restored",
           title: "Imported",
@@ -380,7 +381,18 @@ test("restoring an archive opens its new id without consuming a workspace draft"
     attach("one.txt");
     if (!screen.queryByTestId("sessions"))
       fireEvent.click(screen.getByText("History"));
-    fireEvent.click(await screen.findByTestId("sessions-import-header"));
+    fireEvent.click(
+      await screen.findByTestId("session-group-menu-cwd:/a/repo"),
+    );
+    fireEvent.click(
+      await screen.findByTestId("session-group-import-cwd:/a/repo"),
+    );
+    expect(await screen.findByLabelText("Destination folder")).toHaveValue(
+      "/a/repo",
+    );
+    expect(screen.getByLabelText("Project")).toHaveValue("");
+    expect(screen.getByLabelText("Destination folder")).toBeEnabled();
+    expect(screen.getByLabelText("Project")).toBeEnabled();
     fireEvent.change(await screen.findByLabelText("ZIP archive"), {
       target: { files: [new File(["zip"], "story.zip")] },
     });

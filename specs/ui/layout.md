@@ -111,14 +111,19 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
 - **Escape undoes one step**: an open submenu folds first, the menu closes second.
 - **Group heading** (**`.session-group-head`**) is the bucket's **own name with the shared chevron after
   it** (**`<Chevron open />`**, see **Chevron**: pointing right while collapsed, turned down when open),
-  not a band across the list, and it is **`flex: 1 1 auto`**: all of the row up to the **`+`** folds it,
+  not a band across the list, and it is **`flex: 1 1 auto`**: the heading folds the group up to the action buttons,
   because a finger aims at a row and not at a word. **12.5px**, weight **600**, muted until hover, and in the **case the name already has** -
   upper-casing a folder path is a small lie. The label is translated for a fixed bucket (dates,
   *No tags*) and is the operator's own text for a folder name or a tag.
-- **The end of the bar is the `+`** (**`.session-group-new`**), an **18px** icon in a **34x32px** box whose
-  centre stands in the **same column as the rows' own ⋮**. It is **visible at
+- **The `+`** (**`.session-group-new`**) is an **18px** icon in a **34x32px** box. It is **visible at
   rest**, not revealed on hover: a way to start work in this folder or project is worth a glance,
   not a hunt with the pointer. There is no row count - the rows are right there to be looked at.
+- **Folder actions** live in a **⋮** menu immediately to the left of **`+`** on folder headings
+  under **Group by → Folder**. Right-clicking the folder heading opens the same menu.
+  **Import session…** opens the dialog with the full folder path
+  filled in. The folder does not select a project; the dialog still offers project selection.
+  Project, pinned, date, tag and **No project** headings have no group menu. The History
+  heading and empty view have no import action.
 - **Hover brightens text, never a plate.** Both the heading and the **`+`** transition their **colour**
   only (140ms): a band appearing under the pointer makes a heading read like a row that can be opened.
 - **A folder name more than one heading carries** gets the full path under it
@@ -218,12 +223,13 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   puts up no placeholder. Never draw the first message there while the name is on its way: for a
   chat started with a command it is a **`/rpa-init`** token, and for a long prompt a sentence that is
   replaced a second later. The name and the tags of the same answer replace the bars in one frame.
-- **One control per row** (**`.session-row-menu-trigger`**, a 26px **⋮**, 0.38 opacity until the row is
+- **One control per saved session row** (**`.session-row-menu-trigger`**, a 26px **⋮**, 0.38 opacity until the row is
   hovered) opens **`.session-row-menu`**: **pin**, **rename** and **tags** - the three that change where
   the row sits or what it says about itself - then a hairline (**`.starts-group`**), then
   **archive** and **delete** together - both take the conversation out of the list, while pinning only
   moves it - with delete in the destructive colour. An icon per action cost the title a button's width each and made a
-  mis-click a delete; inside the menu the actions have room for their words. The menu is portaled and
+  mis-click a delete; inside the menu the actions have room for their words. **Export session…** is
+  in this menu. A saved session row has no separate export button or import action. The menu is portaled and
   placed from the trigger, and flips above the row near the foot of the window.
 - **A pinned row carries no mark of its own**: it stands under the *Pinned* heading, which already says
   it, and a pushpin beside the title only took the title's room.

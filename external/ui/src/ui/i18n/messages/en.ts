@@ -2279,7 +2279,6 @@ export const messagesEn: Record<string, string> = {
 
   "sessions.archive.importAction": "Import session…",
   "sessions.archive.exportAction": "Export session…",
-  "sessions.archive.importProject": "Import session into {project}",
   "sessions.archive.import": "Import full session archive",
   "sessions.archive.export": "Export full session archive",
   "sessions.archive.importScope":
@@ -2428,6 +2427,7 @@ export const messagesEn: Record<string, string> = {
   "sessions.group.project": "Projects",
   "sessions.group.noProject": "No project",
   "sessions.group.tag": "Tag",
+  "sessions.group.menu": "Actions for {group}",
   "sessions.group.newChatHere": "New chat in {folder}",
   "sessions.group.today": "Today",
   "sessions.group.yesterday": "Yesterday",

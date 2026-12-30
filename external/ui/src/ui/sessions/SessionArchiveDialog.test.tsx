@@ -70,7 +70,7 @@ function mount(
   return onImported;
 }
 
-it("previews source metadata, preselects the project, and opens the new id", async () => {
+it("previews source metadata, accepts an explicit project, and opens the new id", async () => {
   const request = vi
     .fn<ArchiveRequest>()
     .mockResolvedValueOnce(Response.json(source))
@@ -80,7 +80,10 @@ it("previews source metadata, preselects the project, and opens the new id", asy
         { status: 201 },
       ),
     );
-  const onImported = mount(request, { kind: "import", projectId: "saved" });
+  const onImported = mount(request, { kind: "import", cwd: "/destination" });
+  fireEvent.change(screen.getByLabelText("Project"), {
+    target: { value: "saved" },
+  });
   expect(screen.getByLabelText("Project")).toHaveValue("saved");
   const file = new File(["zip"], "story.zip");
   fireEvent.change(screen.getByLabelText("ZIP archive"), {
@@ -142,7 +145,7 @@ it("requires a configured chat model when the archive model is unavailable", asy
   const request = vi
     .fn<ArchiveRequest>()
     .mockResolvedValue(Response.json(source));
-  mount(request, { kind: "import" }, []);
+  mount(request, { kind: "import", cwd: "/dest" }, []);
   fireEvent.change(screen.getByLabelText("ZIP archive"), {
     target: { files: [new File(["zip"], "story.zip")] },
   });
@@ -154,65 +157,150 @@ it("requires a configured chat model when the archive model is unavailable", asy
   );
 });
 
-it.each([true, false])(
-  "retains the row project while the catalog loads (exists: %s)",
-  async (exists) => {
-    let resolveCatalog!: (response: Response) => void;
-    const catalog = new Promise<Response>((resolve) => {
-      resolveCatalog = resolve;
-    });
-    vi.stubGlobal("fetch", vi.fn().mockReturnValue(catalog));
-    const request = vi
-      .fn<ArchiveRequest>()
-      .mockResolvedValue(Response.json({ ...source, modelAvailable: true }));
-    render(
-      <SessionsSidebar
-        open
-        sessionId=""
-        sessions={[{ id: "row", title: "A chat", workspaceGroupId: "saved" }]}
-        groupMode="none"
-        searchDraft=""
-        onSearchDraftChange={vi.fn()}
-        onSearchClear={vi.fn()}
-        hasMore={false}
-        loadingMore={false}
-        onLoadMore={vi.fn()}
-        onPick={vi.fn()}
-        onDelete={vi.fn()}
-        archive={{
-          node: "local",
-          scope: "local",
-          models: [],
-          request,
-          resolveProject: async () => "/dest",
-          onImported: vi.fn(),
-        }}
-      />,
+function renderHistory(
+  groupMode: "project" | "workspace" | "tag",
+  empty = false,
+) {
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockImplementation(async () =>
+      Response.json({ ...source, modelAvailable: true }),
     );
-    fireEvent.click(screen.getByTestId("session-menu-row"));
-    fireEvent.click(screen.getByTestId("session-menu-import-row"));
-    fireEvent.change(await screen.findByLabelText("ZIP archive"), {
-      target: { files: [new File(["zip"], "story.zip")] },
-    });
-    const restore = await screen.findByRole("button", {
-      name: "Restore as new session",
-    });
-    expect(screen.getByLabelText("Project")).toHaveValue("saved");
-    expect(restore).toBeDisabled();
-    resolveCatalog(
-      Response.json({
-        groups: exists ? [{ id: "saved", name: "Project B" }] : [],
-      }),
-    );
-    if (exists) {
-      await screen.findByRole("option", { name: "Project B" });
-      expect(restore).toBeEnabled();
-    } else {
-      expect(restore).toBeDisabled();
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        /project is no longer available/i,
-      );
-    }
+  const history = (empty: boolean) => (
+    <SessionsSidebar
+      open
+      sessionId=""
+      onNewChatInWorkspace={vi.fn()}
+      sessions={
+        empty
+          ? []
+          : [
+              {
+                id: "row",
+                title: "A chat",
+                cwd: "/work/Project B",
+                workspaceGroupId: "saved",
+                workspaceGroupName: "Project B",
+              },
+            ]
+      }
+      groupMode={groupMode}
+      searchDraft=""
+      onSearchDraftChange={vi.fn()}
+      onSearchClear={vi.fn()}
+      hasMore={false}
+      loadingMore={false}
+      onLoadMore={vi.fn()}
+      onPick={vi.fn()}
+      onDelete={vi.fn()}
+      archive={{
+        node: "local",
+        scope: "local",
+        models: [],
+        request,
+        resolveProject: async () => "/dest",
+        onImported: vi.fn(),
+      }}
+    />
+  );
+  const { rerender } = render(history(empty));
+  return { request, refresh: (empty: boolean) => rerender(history(empty)) };
+}
+
+it("offers export but never import in the session menu", async () => {
+  const { request } = renderHistory("tag");
+  expect(screen.queryByTestId(/^session-group-menu-/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("session-menu-row"));
+  expect(
+    screen.queryByRole("menuitem", { name: /Import session/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("menuitem", { name: /Export session/ }));
+  await screen.findByText("Archived chat");
+  expect(request.mock.lastCall?.[0]).toBe(
+    "/coddy/sessions/row/export?preview=1",
+  );
+});
+
+it("imports into the folder from its menu, not the project of a chat in it", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(Response.json({ groups: [] })),
+  );
+  const { request } = renderHistory("workspace");
+  const trigger = screen.getByTestId("session-group-menu-cwd:/work/Project B");
+  expect(trigger.nextElementSibling).toBe(
+    screen.getByTestId("session-group-new-cwd:/work/Project B"),
+  );
+  fireEvent.click(trigger);
+  expect(
+    screen.queryByRole("menuitem", { name: /Export session/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("menuitem", { name: /Import session/ }));
+  expect(await screen.findByLabelText("Destination folder")).toHaveValue(
+    "/work/Project B",
+  );
+  expect(screen.getByLabelText("Project")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("ZIP archive"), {
+    target: { files: [new File(["zip"], "story.zip")] },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Restore as new session" }),
+  );
+  await waitFor(() =>
+    expect(request.mock.lastCall?.[0]).toBe(
+      "/coddy/sessions/import?cwd=%2Fwork%2FProject+B",
+    ),
+  );
+});
+
+it("does not reopen an old folder menu when a removed group returns", () => {
+  const { refresh } = renderHistory("workspace");
+  fireEvent.click(screen.getByTestId("session-group-menu-cwd:/work/Project B"));
+  expect(screen.getByRole("menu")).toBeVisible();
+  refresh(true);
+  refresh(false);
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("keeps just one actions menu when keyboard focus moves to a session", () => {
+  renderHistory("workspace");
+  fireEvent.click(screen.getByTestId("session-group-menu-cwd:/work/Project B"));
+  const sessionTrigger = screen.getByTestId("session-menu-row");
+  sessionTrigger.focus();
+  fireEvent.click(sessionTrigger);
+  expect(screen.getAllByRole("menu")).toHaveLength(1);
+  expect(
+    screen.getByRole("menuitem", { name: /Export session/ }),
+  ).toBeVisible();
+});
+
+it("opens the folder menu at the pointer without folding the group or starting a transfer", () => {
+  const { request } = renderHistory("workspace");
+  const heading = screen.getByTestId(
+    "session-group-toggle-cwd:/work/Project B",
+  );
+  fireEvent.contextMenu(heading, { clientX: 45, clientY: 62 });
+  expect(screen.getByRole("menu")).toHaveStyle({ left: "45px", top: "62px" });
+  expect(
+    screen.getByRole("menuitem", { name: /Import session/ }),
+  ).toHaveFocus();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(heading).toHaveAttribute("aria-expanded", "true");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  "has no import in the History header, project heading or empty state (empty: %s)",
+  (empty) => {
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
+    renderHistory("project", empty);
+    expect(
+      screen.queryByRole("button", { name: /Import session/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId(/^session-group-menu-/),
+    ).not.toBeInTheDocument();
   },
 );
 

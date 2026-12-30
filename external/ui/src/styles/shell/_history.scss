@@ -619,9 +619,7 @@
   font-size: 12px;
 }
 
-/* A heading, the control that starts a chat in it, and the row count. The end
-   padding matches a session row's, so the count lands in the same column as the
-   rows' own ⋮ below it rather than a few pixels past it. */
+/* A folder's menu sits immediately before the new-chat button. */
 .session-group-bar {
   display: flex;
   align-items: center;
@@ -697,14 +695,11 @@
   min-height: 40px;
 }
 
-/* The heading is the folder's own name with a caret after it. All of the row up to
-   the plus is the fold target, without a band across the list. The name keeps the
-   case the folder has - upper-casing a path is a small lie. */
+/* The heading folds the group. The adjacent actions never toggle it. */
 .session-group-head {
   display: flex;
   align-items: center;
   gap: 5px;
-  /* All of the row up to the plus folds it: a finger aims at a row, not a word. */
   flex: 1 1 auto;
   min-width: 0;
   padding: 5px 7px 5px 10px;
@@ -797,7 +792,8 @@
   background: mix-text(6%);
 }
 
-/* Row actions share the menu trigger’s footprint and interaction states. */
+/* One control per row, not a strip of them: the actions have room for their
+   words inside the menu it opens, and the title keeps the width the icons took. */
 .session-row-menu-trigger {
   opacity: 0.38;
   flex-shrink: 0;
@@ -1110,15 +1106,6 @@
   border: 0;
   padding: 6px 2px;
   font-size: 13px;
-}
-
-.sessions-archive-head-action {
-  margin-inline-start: auto;
-}
-
-.sessions-archive-import-icon {
-  display: inline-flex;
-  transform: rotate(180deg);
 }
 
 dialog.session-archive-dialog {

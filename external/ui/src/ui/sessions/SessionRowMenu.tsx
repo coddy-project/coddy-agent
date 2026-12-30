@@ -55,6 +55,7 @@ export function SessionRowMenu(props: {
   anchor: DOMRect | null;
   /** A pointer position. When set, the menu opens there instead of under `anchor`. */
   point?: SessionRowMenuPoint | null;
+  focusFirst?: boolean;
   items: SessionRowMenuItem[];
   ariaLabel: string;
 }) {
@@ -117,9 +118,10 @@ export function SessionRowMenu(props: {
               : undefined
         }
       >
-        {props.items.map((item) => (
+        {props.items.map((item, index) => (
           <button
             key={item.key}
+            autoFocus={props.focusFirst && index === 0}
             type="button"
             className={`session-row-menu-item${item.startsGroup ? " starts-group" : ""}${item.danger ? " is-danger" : ""}`}
             role="menuitem"
