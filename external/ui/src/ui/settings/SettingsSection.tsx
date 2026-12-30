@@ -47,6 +47,7 @@ import { NeuralDeepRegionField } from "./NeuralDeepRegionField";
 import { KimiAuthField } from "./KimiAuthField";
 import { OpenCodeAuthField } from "./OpenCodeAuthField";
 import { MarkdownLineEditor } from "../markdown/MarkdownLineEditor";
+import { UndoIcon } from "../markup/markupIcons";
 import { ModelField } from "./ModelField";
 import { ModelPicker } from "./ModelPicker";
 import { ProviderModelList } from "./ProviderModelList";
@@ -59,6 +60,7 @@ import { ProxySettingField } from "./ProxySettingField";
 import { ReasoningLevelsField } from "./ReasoningLevelsField";
 import {
   defaultForSchema,
+  IconTrash,
   SchemaForm,
   type FieldOverride,
   type JsonSchema,
@@ -1273,6 +1275,10 @@ function BuiltinSettingsSection(props: {
                   return false;
                 const parent = ctx.parentObj;
                 const clearing = parent.clear_api_key === true;
+                const configured = parent.api_key_configured === true;
+                const action = translate(
+                  clearing ? "settings.auth.undoClear" : "settings.auth.clear",
+                );
                 const label = schemaFieldLabel(
                   "providers",
                   ctx.path,
@@ -1282,45 +1288,44 @@ function BuiltinSettingsSection(props: {
                 return (
                   <div className="settings-row">
                     <FieldLabel label={label} />
-                    <input
-                      className="settings-input"
-                      type="password"
-                      autoComplete="new-password"
-                      aria-label={label}
-                      value={String(ctx.value ?? "")}
-                      placeholder={translate(
-                        parent.api_key_configured === true && !clearing
-                          ? "settings.secret.keep"
-                          : "settings.secret.unset",
-                      )}
-                      onChange={(e) =>
-                        ctx.updateParent?.(parent, {
-                          api_key: e.target.value,
-                          clear_api_key: false,
-                        })
-                      }
-                    />
-                    {(parent.api_key_configured === true || clearing) && (
-                      <button
-                        type="button"
-                        className="settings-btn"
-                        onClick={() =>
+                    <div className="settings-secret-input">
+                      <input
+                        className="settings-input"
+                        type="password"
+                        autoComplete="new-password"
+                        aria-label={label}
+                        value={String(ctx.value ?? "")}
+                        placeholder={translate(
+                          clearing
+                            ? "settings.auth.clearPending"
+                            : configured
+                              ? "settings.secret.keep"
+                              : "settings.secret.unset",
+                        )}
+                        onChange={(e) =>
                           ctx.updateParent?.(parent, {
-                            api_key: "",
-                            clear_api_key: !clearing,
+                            api_key: e.target.value,
+                            clear_api_key: false,
                           })
                         }
-                      >
-                        {translate(
-                          clearing
-                            ? "settings.auth.undoClear"
-                            : "settings.auth.clear",
-                        )}
-                      </button>
-                    )}
-                    {clearing && (
-                      <span>{translate("settings.auth.clearPending")}</span>
-                    )}
+                      />
+                      {(configured || clearing) && (
+                        <button
+                          type="button"
+                          className="settings-btn-icon"
+                          title={action}
+                          aria-label={action}
+                          onClick={() =>
+                            ctx.updateParent?.(parent, {
+                              api_key: "",
+                              clear_api_key: !clearing,
+                            })
+                          }
+                        >
+                          {clearing ? <UndoIcon /> : <IconTrash />}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               }

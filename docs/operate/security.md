@@ -87,7 +87,7 @@ A session that finds a held hooks file records a notice, so you learn that hooks
 
 **Protected credentials in an embedded app.** Before starting the core, a mobile app can ask whether to save credentials on this device or keep them for this session. Pass `credentials.New(owner, store)` for a private store or `credentials.NewSession(owner)` for memory only. Bind the choice with `ctx = credentials.WithHost(ctx, host)` before loading the configuration. The app must verify its native session before calling `httpserver.AuthenticatedHostRequest(r, host)` on a loopback request that needs [remote forwarding](remote.md). Never mark all incoming requests as authenticated.
 
-The host stores provider API keys and configured remote tokens. Provider sign-in and refresh files keep their separate storage. Settings leaves the key field blank. Type a replacement or choose **Clear** and save. After a session-only restart, enter the credentials again. A locked store keeps its bindings and fails at use time. Coddy does not switch stores or export credentials to the process environment.
+The host stores provider API keys and configured remote tokens. Provider sign-in and refresh files keep their separate storage. Settings leaves the key field blank. Type a replacement or click the trash icon at the right edge of the field to remove the key on save. Click the undo arrow in the same spot to cancel removal. After a session-only restart, enter the credentials again. A locked store keeps its bindings and fails at use time. Coddy does not switch stores or export credentials to the process environment.
 
 ![Settings shows a configured provider key without revealing it](../assets/security/host-credentials-configured-dark-1280.png)
 

@@ -300,7 +300,7 @@ test("provider key visibility survives remount and stays with its provider", () 
   fireEvent.click(screen.getByRole("button", { name: "Hide API key" }));
 });
 
-test("protected provider key shows configured state and an explicit clear action", () => {
+test("one inline icon clears a protected key and undoes the pending removal", () => {
   const keySchema = {
     ...schema,
     properties: {
@@ -317,31 +317,40 @@ test("protected provider key shows configured state and an explicit clear action
       },
     },
   } as JsonSchema;
-  const setDoc = vi.fn();
+  function HostSettings() {
+    const [doc, setDoc] = React.useState<Record<string, unknown>>({
+      host_credentials: true,
+      providers: [{ name: "host", type: "openai", api_key_configured: true }],
+    });
+    return (
+      <SettingsSection
+        section={providersSection}
+        schema={keySchema}
+        doc={doc}
+        setDoc={setDoc}
+      />
+    );
+  }
   stubProviderModels();
-  render(
-    <SettingsSection
-      section={providersSection}
-      schema={keySchema}
-      doc={{
-        host_credentials: true,
-        providers: [{ name: "host", type: "openai", api_key_configured: true }],
-      }}
-      setDoc={setDoc}
-    />,
-  );
+  render(<HostSettings />);
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
-  expect(screen.getByLabelText("API key")).toHaveAttribute(
-    "placeholder",
-    "Set. Leave empty to keep it",
-  );
+  const input = screen.getByLabelText("API key");
+  expect(input).toHaveAttribute("placeholder", "Set. Leave empty to keep it");
   expect(screen.queryByLabelText("API key command")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-  expect(setDoc).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      providers: [expect.objectContaining({ clear_api_key: true })],
-    }),
-  );
+  const button = screen.getByRole("button", { name: "Clear" });
+  expect(input.parentElement).toHaveClass("settings-secret-input");
+  expect(input.parentElement?.querySelectorAll("button")).toHaveLength(1);
+  expect(button.parentElement).toBe(input.parentElement);
+  expect(button).toHaveClass("settings-btn-icon");
+  expect(button.querySelector("svg")).not.toBeNull();
+  expect(button.textContent).toBe("");
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: "Undo" })).toBe(button);
+  expect(input).toHaveAttribute("placeholder", "Will be removed on save");
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: "Clear" })).toBe(button);
+  expect(input).toHaveAttribute("placeholder", "Set. Leave empty to keep it");
+  expect(input).toHaveValue("");
 });
 
 test.each(["codex", "acp", "cursor"])(
