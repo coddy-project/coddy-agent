@@ -1108,3 +1108,10 @@ update:
 update.check:
   en: "Run the background release check: ask GitHub Releases for a newer version at start and then periodically. Set false to stop every automatic release request; manual checks and installs keep working."
   ru: "Запускать фоновую проверку релизов: обращаться к GitHub Releases за новой версией при запуске и далее периодически. Установите false, чтобы прекратить все автоматические запросы о релизах; ручные проверки и установки продолжают работать."
+
+providers[].api_key_ref:
+  en: "The core generates this reference for the host store using 32 lowercase hexadecimal characters. Do not set it by hand or in Settings. Mutually exclusive with api_key and api_key_command. Without a matching host reference, do not use ordinary credentials as a fallback."
+  ru: "Ядро создаёт для защищённого хранилища ссылку из 32 шестнадцатеричных символов в нижнем регистре. Не задавайте её вручную или через настройки. Несовместима с api_key и api_key_command. Если хост не находит ссылку, обычные учётные данные не используются как запасной вариант."
+httpserver.remotes[].token_ref:
+  en: "The core generates this reference for the host store using 32 lowercase hexadecimal characters. Do not set it by hand or in Settings. Mutually exclusive with token. Without a matching host reference, do not use ordinary credentials as a fallback."
+  ru: "Ядро создаёт для защищённого хранилища ссылку из 32 шестнадцатеричных символов в нижнем регистре. Не задавайте её вручную или через настройки. Несовместима с token. Если хост не находит ссылку, обычные учётные данные не используются как запасной вариант."

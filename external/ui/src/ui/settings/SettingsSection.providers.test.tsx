@@ -300,6 +300,108 @@ test("provider key visibility survives remount and stays with its provider", () 
   fireEvent.click(screen.getByRole("button", { name: "Hide API key" }));
 });
 
+test("one inline icon clears a protected key and undoes the pending removal", () => {
+  const keySchema = {
+    ...schema,
+    properties: {
+      providers: {
+        ...schema.properties!.providers!,
+        items: {
+          ...schema.properties!.providers!.items!,
+          properties: {
+            ...schema.properties!.providers!.items!.properties!,
+            api_key: { type: "string", title: "API key" },
+            api_key_command: { type: "string", title: "API key command" },
+          },
+        },
+      },
+    },
+  } as JsonSchema;
+  function HostSettings() {
+    const [doc, setDoc] = React.useState<Record<string, unknown>>({
+      host_credentials: true,
+      providers: [{ name: "host", type: "openai", api_key_configured: true }],
+    });
+    return (
+      <SettingsSection
+        section={providersSection}
+        schema={keySchema}
+        doc={doc}
+        setDoc={setDoc}
+      />
+    );
+  }
+  stubProviderModels();
+  render(<HostSettings />);
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  const input = screen.getByLabelText("API key");
+  expect(input).toHaveAttribute("placeholder", "Set. Leave empty to keep it");
+  expect(screen.queryByLabelText("API key command")).toBeNull();
+  const button = screen.getByRole("button", { name: "Clear" });
+  expect(input.parentElement).toHaveClass("settings-secret-input");
+  expect(input.parentElement?.querySelectorAll("button")).toHaveLength(1);
+  expect(button.parentElement).toBe(input.parentElement);
+  expect(button).toHaveClass("settings-btn-icon");
+  expect(button.querySelector("svg")).not.toBeNull();
+  expect(button.textContent).toBe("");
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: "Undo" })).toBe(button);
+  expect(input).toHaveAttribute("placeholder", "Will be removed on save");
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: "Clear" })).toBe(button);
+  expect(input).toHaveAttribute("placeholder", "Set. Leave empty to keep it");
+  expect(input).toHaveValue("");
+});
+
+test.each(["codex", "acp", "cursor"])(
+  "protected %s provider does not show a key",
+  (type) => {
+    const keySchema = structuredClone(schema);
+    keySchema.properties!.providers!.items!.properties!.api_key = {
+      type: "string",
+      title: "API key",
+      description: "Use an environment variable or command",
+    };
+    stubProviderModels();
+    render(
+      <SettingsSection
+        section={providersSection}
+        schema={keySchema}
+        doc={{ host_credentials: true, providers: [{ name: "host", type }] }}
+        setDoc={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("settings-master-item-0"));
+    expect(screen.queryByLabelText("API key")).toBeNull();
+  },
+);
+
+test("protected key description does not suggest environment or command credentials", () => {
+  const keySchema = structuredClone(schema);
+  keySchema.properties!.providers!.items!.properties!.api_key = {
+    type: "string",
+    title: "API key",
+    description: "Use an environment variable or command",
+  };
+  stubProviderModels();
+  render(
+    <SettingsSection
+      section={providersSection}
+      schema={keySchema}
+      doc={{
+        host_credentials: true,
+        providers: [{ name: "host", type: "openai" }],
+      }}
+      setDoc={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(screen.queryByText(/environment variable or command/i)).toBeNull();
+  expect(document.body.innerHTML).not.toContain(
+    "Use an environment variable or command",
+  );
+});
+
 function VisibilityLifecycleHarness({ name }: { name: string }) {
   const [doc, setDoc] = React.useState<Record<string, unknown>>({
     providers: [{ name, type: "openai", api_key: "dummy-old" }],

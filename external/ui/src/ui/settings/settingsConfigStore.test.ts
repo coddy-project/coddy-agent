@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
+  afterSettingsConfigSaved,
   ensureSettingsConfig,
   noteSettingsConfigReloaded,
   noteSettingsConfigSaved,
@@ -197,6 +198,79 @@ test("a saved document is the copy until a read after the save replaces it", asy
   }
   await before;
   expect(snapshotSettingsConfig().config).toEqual({ agent: { max_turns: 45 } });
+});
+
+test("protected provider credentials are redacted from saved fallback and newer drafts", async () => {
+  const sent = {
+    host_credentials: true,
+    providers: [
+      { name: "old", api_key: "old-key" },
+      { name: "new", api_key: "new-key" },
+    ],
+    httpserver: {
+      remotes: [
+        { name: "old", token: "old-token" },
+        { name: "new", token: "new-token" },
+      ],
+    },
+  };
+  noteSettingsConfigSaved(sent);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({ ok: false, status: 502 })),
+  );
+  await refreshSettingsConfig();
+  const saved = snapshotSettingsConfig().config;
+  expect(JSON.stringify(saved)).not.toMatch(
+    /old-key|old-token|new-key|new-token/,
+  );
+  expect(saved?.providers).toEqual([
+    { name: "old", api_key_configured: true },
+    { name: "new", api_key_configured: true },
+  ]);
+  expect((saved?.httpserver as { remotes: unknown[] }).remotes).toEqual([
+    { name: "old", token_configured: true },
+    { name: "new", token_configured: true },
+  ]);
+  const draft = structuredClone(sent);
+  draft.providers[1]!.api_key = "later-key";
+  const rebased = afterSettingsConfigSaved(draft, sent);
+  expect(JSON.stringify(rebased)).not.toMatch(
+    /old-key|old-token|new-key|new-token/,
+  );
+  expect(JSON.stringify(rebased)).toContain("later-key");
+});
+
+test("protected remote redaction follows distinct URLs across reordering", () => {
+  const sent = {
+    host_credentials: true,
+    httpserver: {
+      remotes: [
+        { name: "same", url: "https://a.example", token: "token-a" },
+        { name: "same", url: "https://b.example", token: "token-b" },
+      ],
+    },
+  };
+  expect(JSON.stringify(noteSettingsConfigSaved(sent))).not.toMatch(
+    /token-a|token-b/,
+  );
+  const draft = structuredClone(sent);
+  draft.httpserver.remotes.reverse();
+  const result = afterSettingsConfigSaved(draft, sent);
+  expect(JSON.stringify(result)).not.toMatch(/token-a|token-b/);
+  const swapped = structuredClone(sent);
+  swapped.httpserver.remotes[0]!.token = "token-b";
+  expect(JSON.stringify(afterSettingsConfigSaved(swapped, sent))).not.toMatch(
+    /token-a|token-b/,
+  );
+  draft.httpserver.remotes[0]!.url = "https://changed.example";
+  expect(JSON.stringify(afterSettingsConfigSaved(draft, sent))).not.toContain(
+    "token-b",
+  );
+  expect((result.httpserver as { remotes: unknown[] }).remotes).toEqual([
+    { name: "same", url: "https://b.example", token_configured: true },
+    { name: "same", url: "https://a.example", token_configured: true },
+  ]);
 });
 
 // A first read that failed leaves nothing to draw; the next reload notice (or the

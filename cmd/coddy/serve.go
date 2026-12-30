@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/external/browser"
 	"github.com/EvilFreelancer/coddy-agent/external/gateway"
 	"github.com/EvilFreelancer/coddy-agent/external/httpserver"
@@ -196,9 +197,10 @@ func runServeMode(ctx context.Context, args []string, ready func(), validating b
 	*addExt = absolutePackagePaths(*addExt)
 
 	cli := config.CLIPaths{
-		Home:   strings.TrimSpace(*homeDir),
-		CWD:    strings.TrimSpace(*serveCWD),
-		Config: strings.TrimSpace(*cfgPath),
+		Home:        strings.TrimSpace(*homeDir),
+		CWD:         strings.TrimSpace(*serveCWD),
+		Config:      strings.TrimSpace(*cfgPath),
+		Credentials: credentials.FromContext(ctx),
 	}
 	// A config check reports on the file and leaves: nothing is created under
 	// the home and no subsystem starts. Next to --dry-run it asks for the full

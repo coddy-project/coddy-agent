@@ -170,7 +170,7 @@ function object(value: unknown): Config | undefined {
 function afterSavedHiddenField(
   draft: Config,
   sent: Config,
-  key: "logout_url" | "client_secret",
+  key: "logout_url" | "client_secret" | "api_key" | "token",
 ): Config {
   const clear = `clear_${key}`;
   const configured = `${key}_configured`;
@@ -200,23 +200,76 @@ export function afterSettingsConfigSaved(draft: Config, sent: Config): Config {
   const http = object(draft.httpserver);
   const login = object(http?.login);
   const sentLogin = object(object(sent.httpserver)?.login);
-  if (!login || !sentLogin) return draft;
+  let result = draft;
+  if (http && login && sentLogin) {
+    const next = afterSavedHiddenField(login, sentLogin, "logout_url");
+    const oidc = object(login.oidc);
+    const sentOidc = object(sentLogin.oidc);
+    const nextOidc =
+      oidc && sentOidc
+        ? afterSavedHiddenField(oidc, sentOidc, "client_secret")
+        : oidc;
+    result = {
+      ...result,
+      httpserver: {
+        ...http,
+        login: nextOidc === oidc ? next : { ...next, oidc: nextOidc },
+      },
+    };
+  }
+  if (sent.host_credentials !== true) return result;
 
-  const next = afterSavedHiddenField(login, sentLogin, "logout_url");
-  const oidc = object(login.oidc);
-  const sentOidc = object(sentLogin.oidc);
-  const nextOidc =
-    oidc && sentOidc
-      ? afterSavedHiddenField(oidc, sentOidc, "client_secret")
-      : oidc;
-  if (next === login && nextOidc === oidc) return draft;
-  return {
-    ...draft,
-    httpserver: {
-      ...http,
-      login: nextOidc === oidc ? next : { ...next, oidc: nextOidc },
-    },
+  const redactRows = (
+    rows: unknown,
+    sentRows: unknown,
+    key: "api_key" | "token",
+  ) => {
+    if (!Array.isArray(rows) || !Array.isArray(sentRows)) return rows;
+    const identity = (row: Config) =>
+      JSON.stringify(
+        (key === "token" ? [row.name, row.url] : [row.name]).map((part) =>
+          String(part ?? "").trim(),
+        ),
+      );
+    const byIdentity = new Map<string, Config>();
+    const submitted = new Set<string>();
+    for (const value of sentRows) {
+      const row = object(value);
+      if (row) {
+        byIdentity.set(identity(row), row);
+        if (typeof row[key] === "string" && row[key] !== "")
+          submitted.add(row[key] as string);
+      }
+    }
+    return rows.map((value) => {
+      const row = object(value);
+      if (!row) return value;
+      const previous = byIdentity.get(identity(row));
+      const next = previous ? afterSavedHiddenField(row, previous, key) : row;
+      if (typeof next[key] === "string" && submitted.has(next[key] as string)) {
+        const redacted = { ...next };
+        delete redacted[key];
+        return redacted;
+      }
+      return next;
+    });
   };
+  result = {
+    ...result,
+    providers: redactRows(draft.providers, sent.providers, "api_key"),
+  };
+  const resultHttp = object(result.httpserver);
+  const sentHttp = object(sent.httpserver);
+  if (resultHttp && sentHttp) {
+    result = {
+      ...result,
+      httpserver: {
+        ...resultHttp,
+        remotes: redactRows(resultHttp.remotes, sentHttp.remotes, "token"),
+      },
+    };
+  }
+  return result;
 }
 
 /**

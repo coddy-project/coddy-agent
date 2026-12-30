@@ -506,6 +506,10 @@ func jsonNumbersToYAML(v interface{}) interface{} {
 // applyUCICommandsToBytes applies the batch to raw YAML and revalidates the
 // resulting typed config without touching any file.
 func applyUCICommandsToBytes(paths Paths, base []byte, cmds []UCICommand) ([]byte, error) {
+	// Commit copies the original into .prev even if the edit removes a key.
+	if err := checkCredentialSource(base, paths); err != nil {
+		return nil, err
+	}
 	fresh := len(bytes.TrimSpace(base)) == 0
 	if fresh {
 		base = []byte("{}\n")
@@ -530,8 +534,7 @@ func applyUCICommandsToBytes(paths Paths, base []byte, cmds []UCICommand) ([]byt
 	if err != nil {
 		return nil, fmt.Errorf("serialize config: %w", err)
 	}
-	expanded := expandConfigBody(string(updated), paths)
-	if _, err := parseValidateYAMLBytes(expanded, paths); err != nil {
+	if _, err := ParseConfigYAML(updated, paths); err != nil {
 		return nil, fmt.Errorf("resulting config is invalid: %w", err)
 	}
 	return ensureSchemaModeline(updated), nil
@@ -783,13 +786,11 @@ func rollbackConfigFromSnapshotLocked(paths Paths) (*ConfigRollbackResult, error
 	if !currentExists {
 		current = []byte{}
 	}
-	expanded := expandConfigBody(string(snapshot), paths)
-	cfg, err := parseValidateYAMLBytes(expanded, paths)
-	if err != nil {
-		return nil, fmt.Errorf("pre-commit snapshot %s is invalid: %w", snapshotPath, err)
-	}
-	if err := prepareOIDCPrimary(cfg, expanded); err != nil {
+	if err := checkCredentialSource(current, paths); err != nil {
 		return nil, err
+	}
+	if _, err := PrepareConfigYAMLWrite(paths, snapshot); err != nil {
+		return nil, fmt.Errorf("pre-commit snapshot %s is invalid: %w", snapshotPath, err)
 	}
 	result := &ConfigRollbackResult{
 		SnapshotPath: snapshotPath,

@@ -26,7 +26,7 @@ func catalogSnapshot(paths config.Paths) (*config.Config, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	current, read, err := config.LoadReadOnly(config.CLIPaths{Home: paths.Home, CWD: paths.CWD, Config: paths.ConfigPath})
+	current, read, err := config.LoadReadOnly(config.CLIPaths{Home: paths.Home, CWD: paths.CWD, Config: paths.ConfigPath, Credentials: paths.Credentials})
 	if err == nil {
 		if !bytes.Equal(snapshot, read) {
 			return nil, nil, errors.New("config changed while reading Kimi catalog")

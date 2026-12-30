@@ -49,7 +49,6 @@ func WriteBackup(configPath string, data []byte) error {
 
 // BackupCurrent copies the current config file to config.yaml.bak, written
 // owner-only (credentialFileMode).
-// Used by the HTTP PUT handler before overwriting config.yaml so rollback is possible.
 func BackupCurrent(configPath string) error {
 	src := strings.TrimSpace(configPath)
 	if src == "" {
@@ -124,6 +123,9 @@ func parseValidateYAMLBytes(expanded string, paths Paths) (*Config, error) {
 	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
 		return nil, relocateSyntaxError(err, expanded)
 	}
+	if err := cfg.checkStoredCredentials(); err != nil {
+		return nil, err
+	}
 	applyDefaults(&cfg)
 	if err := validateSubconfigs(&cfg); err != nil {
 		return &cfg, err // YAML decoded; only semantic validation failed.
@@ -135,6 +137,9 @@ func parseValidateYAMLBytes(expanded string, paths Paths) (*Config, error) {
 func ParseConfigYAML(data []byte, paths Paths) (*Config, error) {
 	if enc := utf16Encoding(data); enc != "" {
 		return nil, fmt.Errorf("config is %s text, not UTF-8; %s", enc, utf16Fix)
+	}
+	if err := checkCredentialSource(data, paths); err != nil {
+		return nil, err
 	}
 	cfg, err := parseValidateYAMLBytes(expandConfigBody(string(data), paths), paths)
 	if err != nil {
@@ -215,10 +220,27 @@ func recordOIDCRecoveryProtection(cfg *Config) error {
 	return nil
 }
 
+// PrepareConfigYAMLWrite validates a settings edit before either file changes.
+// It never recovers from a backup or refreshes one as a side effect of parsing.
+func PrepareConfigYAMLWrite(paths Paths, data []byte) (*Config, error) {
+	if err := checkCredentialSource(data, paths); err != nil {
+		return nil, err
+	}
+	expanded := expandConfigBody(string(data), paths)
+	cfg, err := parseValidateYAMLBytes(expanded, paths)
+	if err != nil {
+		return nil, err
+	}
+	return cfg, prepareOIDCPrimary(cfg, expanded)
+}
+
 // ProtectConfigYAMLWrite records OIDC recovery protection for a validated
 // candidate before a config transaction changes the primary or backup. It
 // does not replace the caller's normal config validation or error handling.
 func ProtectConfigYAMLWrite(paths Paths, data []byte) error {
+	if err := checkCredentialSource(data, paths); err != nil {
+		return err
+	}
 	expanded := expandConfigBody(string(data), paths)
 	cfg, err := parseValidateYAMLBytes(expanded, paths)
 	if err != nil {
@@ -232,6 +254,9 @@ func tryRecoverFromBackup(paths Paths) (*Config, error) {
 	bak := BackupPath(paths.ConfigPath)
 	raw, err := os.ReadFile(bak)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkCredentialSource(raw, paths); err != nil {
 		return nil, err
 	}
 	expanded := expandConfigBody(string(raw), paths)
