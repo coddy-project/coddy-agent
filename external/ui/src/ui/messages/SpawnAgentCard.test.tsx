@@ -77,13 +77,13 @@ test("spawn_agent displays identity and bottom model/reasoning/timeout metadata"
     />,
   );
   expect(screen.getByLabelText("Agent details")).toBeInTheDocument();
-  // The agent is named twice on purpose: on the collapsed summary row and on the card.
   expect(screen.getByTestId("tool-summary-target")).toHaveTextContent(
     "explore",
   );
-  expect(
-    screen.getByLabelText("Agent details").querySelector(".spawn-agent-name"),
-  ).toHaveTextContent("explore");
+  const card = screen.getByLabelText("Agent details");
+  expect(card).not.toHaveTextContent("explore");
+  expect(card).toHaveClass("agent-message-card");
+  expect(card.querySelector(".spawn-agent-icon")).toBeNull();
   expect(screen.getByText("Investigate tests and agents")).toBeInTheDocument();
   expect(screen.getByLabelText("Agent prompt").textContent).toBe(
     JSON.parse(args).prompt,
@@ -192,10 +192,13 @@ test("spawn agent prompt expands through the shared localized overflow control",
   expect(prompt).toHaveAttribute("aria-expanded", "false");
 });
 
-test("the card of a spawn does not lead to the transcript: the task's card does", () => {
+test("the task card alone links to the child transcript", () => {
   render(
     <ToolCallMessage
       toolCallId="spawn-transcript"
+      resultText={
+        "Started subagent explore as background task bg_spawn (child session sess_child).\nHard timeout 30m.\nYou will be woken with the outcome when it finishes, so you can end your turn now."
+      }
       title="spawn_agent"
       status="completed"
       argsText={args}
@@ -205,7 +208,58 @@ test("the card of a spawn does not lead to the transcript: the task's card does"
     />,
   );
   expect(screen.queryByTestId("spawn-agent-open-transcript")).toBeNull();
-  expect(screen.queryByText("Show transcript")).toBeNull();
+  const link = screen.getByText("Show transcript");
+  expect(link).toHaveAttribute("href", "#/s/sess_child");
+  expect(screen.getByTestId("bgtask-row-bg_spawn")).toContainElement(link);
+  expect(screen.queryByLabelText("Agent details")).toBeNull();
+  expect(screen.queryByLabelText("Tool result")).toBeNull();
+  expect(
+    screen.getByTestId("tool-details-spawn-transcript"),
+  ).not.toHaveTextContent("sess_child");
+});
+
+test("a resumed child with a saved transcript needs no second card or More button", () => {
+  render(
+    <ToolCallMessage
+      toolCallId="continued"
+      title="spawn_agent"
+      status="completed"
+      argsText={JSON.stringify({
+        agent: "explore",
+        resume: "sess_child",
+        files: ["file.txt"],
+      })}
+      resultText="Resumed subagent explore as background task bg_20 (child session sess_child)."
+      resultWasTruncated
+      onFetchToolCallFull={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Show transcript")).toHaveAttribute(
+    "href",
+    "#/s/sess_child",
+  );
+  expect(screen.queryByLabelText("Agent details")).toBeNull();
+  expect(screen.queryByTestId("tool-result-more")).toBeNull();
+  expect(screen.queryByLabelText("Tool result")).toBeNull();
+});
+
+test("a failed launch preserves its prompt and error even with linked task metadata", () => {
+  render(
+    <ToolCallMessage
+      toolCallId="failed"
+      title="spawn_agent"
+      status="failed"
+      argsText={args}
+      resultText="Launch failed"
+      backgroundTask={agentTask({
+        agent: { name: "explore", session_id: "sess_child" },
+      })}
+    />,
+  );
+  expect(screen.getByLabelText("Agent prompt")).toBeInTheDocument();
+  expect(screen.getByLabelText("Tool result")).toHaveTextContent(
+    "Launch failed",
+  );
 });
 
 test("a prompt that fits has no More control", () => {

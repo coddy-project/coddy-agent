@@ -170,13 +170,22 @@ test("the suggested swatch toggles the preview only and starts unselected", asyn
   expect(readAppliedUiTheme()).toBe("dark");
 });
 
-test("a later theme choice retires undo even if the same theme is chosen", async () => {
-  await preview();
-  fireEvent.click(screen.getByRole("button", { name: "Apply wallpaper" }));
-  const undo = await screen.findByRole("menuitem", { name: "Undo wallpaper" });
-  act(() => setUiTheme("light"));
-  expect(undo).not.toBeInTheDocument();
-});
+test.each(["dark", "light"] as const)(
+  "choosing %s after applying a wallpaper retires undo, even for the same theme",
+  async (theme) => {
+    await preview();
+    // Finish the apply commit and its theme subscription before the next choice.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Apply wallpaper" }));
+    });
+    const undo = await screen.findByRole("menuitem", {
+      name: "Undo wallpaper",
+    });
+    expect(readAppliedUiTheme()).toBe("dark");
+    act(() => setUiTheme(theme));
+    expect(undo).not.toBeInTheDocument();
+  },
+);
 
 test("previews without uploading, then applies the combined choice and undoes it", async () => {
   const { fetcher } = await preview();

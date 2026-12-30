@@ -94,6 +94,9 @@ export function PermissionPromptSection(props: PermissionPromptSectionProps) {
             {preview.toolName}
           </code>
         </div>
+        {preview.note ? (
+          <div className="structured-tool-output">{preview.note}</div>
+        ) : null}
         <PermissionToolPreview preview={preview} />
         <ExtensionPermissionPreview payload={payload} />
         <div className="permission-prompt-actions">

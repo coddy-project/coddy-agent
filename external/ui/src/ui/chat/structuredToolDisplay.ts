@@ -132,6 +132,17 @@ const SENSITIVE_HEADER =
 // the userinfo, which ends at the last "@" of the authority, as Go's url.Parse reads it.
 const URL_CREDENTIALS = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)@(.*)$/i;
 
+/** Preserve the original spelling, order and repeated values of non-secret parameters. */
+export function maskHttpQuery(address: string): string {
+  return address.replace(
+    /([?&])([^=&#\s]+)=([^&#\s]*)/g,
+    (pair, sep: string, key: string) => {
+      const name = new URLSearchParams(`${key}=`).keys().next().value;
+      return name && SENSITIVE_HEADER.test(name) ? `${sep}${key}=•••` : pair;
+    },
+  );
+}
+
 /** An address with the password (or the lone token) of its userinfo hidden. */
 function hideCredentials(address: string): string {
   const m = URL_CREDENTIALS.exec(address);
@@ -234,8 +245,8 @@ function httpBody(
 }
 
 /** The url, credentials hidden, with the query object appended the way the tool builds it. */
-function httpUrl(args: ToolArgs): string {
-  let url = hideCredentials(str(args.url));
+export function httpUrl(args: ToolArgs): string {
+  const url = maskHttpQuery(hideCredentials(str(args.url)));
   const query = args.query;
   if (query === null || typeof query !== "object" || Array.isArray(query))
     return url;
@@ -253,7 +264,9 @@ function httpUrl(args: ToolArgs): string {
   const hash = url.indexOf("#");
   const base = hash < 0 ? url : url.slice(0, hash);
   const fragment = hash < 0 ? "" : url.slice(hash);
-  return base + (base.includes("?") ? "&" : "?") + encoded + fragment;
+  return maskHttpQuery(
+    base + (base.includes("?") ? "&" : "?") + encoded + fragment,
+  );
 }
 
 /** The request headers, sorted, with sensitive values masked and empty ones removed. */
@@ -283,7 +296,7 @@ function httpProxy(args: ToolArgs): string {
   const proxy = str(args.proxy);
   if (!proxy) return "";
   if (proxy.toLowerCase() === "direct") return "direct";
-  return hideCredentials(proxy);
+  return maskHttpQuery(hideCredentials(proxy));
 }
 
 /** Everything about an http request that changes where it goes and what it sends. */

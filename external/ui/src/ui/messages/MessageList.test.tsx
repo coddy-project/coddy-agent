@@ -66,9 +66,10 @@ test.each(["background_wait", "background_output", "background_stop"])(
       <MessageList items={items} sessionId="current" backgroundTasks={[]} />,
     );
     expect(screen.queryByText("Review the patch")).toBeNull();
-    expect(screen.getByTestId("structured-tool-card")).toHaveTextContent(
-      "bg_1",
-    );
+    expect(screen.getByTestId("tool-summary-target")).toHaveTextContent("bg_1");
+    const card = screen.getByTestId("structured-tool-card");
+    expect(card).toHaveTextContent("10s");
+    expect(card).not.toHaveTextContent("bg_1");
   },
 );
 

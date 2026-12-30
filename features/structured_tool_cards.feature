@@ -3,6 +3,11 @@ Feature: Structured tool cards
   readable actions and results instead of their JSON arguments over the raw
   text the tool wrote for the model.
 
+  Scenario: Built-in actions are readable in the transcript and at approval time
+    Then every built-in tool has an action label in each language
+    And the browser call and permission show the same localized action and destination
+    And a call with fields does not repeat the summary in a box title
+
   Scenario: A model switch names its settings
     Then the model switch card shows the model, reasoning and lifetime
 
@@ -13,6 +18,17 @@ Feature: Structured tool cards
   Scenario: Background work is identifiable
     Then the background task card lists task ids and states
     And the preview server card links to its address
+
+  Scenario: Background work in a disclosure uses the task panel layout
+    Then a command shows the task row inside the disclosure
+    And a subagent shows the task row inside the disclosure
+    And a command launch expands and folds inside one task card
+    And the list uses the task panel rows without controls
+    And a status check keeps the status at the time and the output
+    And the output uses the same open task card as the panel
+
+  Scenario: A parent sends an instruction to a running subagent
+    Then a steering call shows the recipient, message, queue receipt and transcript link
 
   Scenario: Documentation presents references and sections
     Then the documentation search card lists matching sections

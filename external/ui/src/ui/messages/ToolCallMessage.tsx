@@ -17,15 +17,22 @@ import {
 import { letterForOptionIndex } from "../chat/questionTypes";
 import { Chevron } from "../components/Chevron";
 import { PermissionToolPreview } from "../chat/PermissionPromptPreview";
+import { toolRecord, ToolRecord } from "../chat/ToolPreviewFields";
+import { ToolSummary } from "../chat/toolPreviewLabels";
 import {
   type WebSearchReport,
   webSearchReport,
   webSearchResultMarkdown,
 } from "../chat/webToolResults";
 import {
+  agentTaskName,
+  agentTranscriptSessionId,
   displayElapsedSeconds,
   formatDuration as formatTaskDuration,
 } from "../tasks/taskStatus";
+import { ReadonlyTaskCard } from "../tasks/BackgroundTasksPanel";
+import { parseToolArgs } from "../chat/structuredToolDisplay";
+import { transcriptLaunchTask } from "../tasks/transcriptTask";
 import type { BackgroundTask } from "../tasks/types";
 import {
   buildToolCallPreview,
@@ -39,6 +46,7 @@ import type { ToolArtifact } from "../chat/toolArtifacts";
 import { useT } from "../i18n/I18nProvider";
 import { parseSpawnAgentArgs } from "../chat/spawnAgentDisplay";
 import { SpawnAgentCard } from "./SpawnAgentCard";
+import { AgentMessage, agentMessageDetails } from "./SteerCard";
 import { SchedulerToolCard } from "./SchedulerToolCard";
 import {
   StructuredToolCard,
@@ -54,6 +62,14 @@ import { Markdown } from "../markdown/Markdown";
 import { formatStepDuration } from "./formatStepDuration";
 import { ToolImagePreviews } from "./ToolImagePreviews";
 import { ToolArtifactCards } from "./ToolArtifactCards";
+
+// Keep paths, commands and ambiguous input in the body. These scalar targets
+// already appear verbatim beside the disclosure and have no separate action.
+const summaryFields: Readonly<Record<string, string>> = {
+  session_search: "query",
+  worktree_open: "branch",
+  preview_unpublish: "name",
+};
 
 const LEGACY_MAX_TOKENS_CUTOFF =
   "not run: the call was cut off at the model's output limit (max_tokens) before its arguments were complete";
@@ -305,6 +321,8 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
    *  after the tool itself returned. */
   backgroundTask?: BackgroundTask | undefined;
   referencedTask?: BackgroundTask | undefined;
+  steerRecipient?: BackgroundTask | undefined;
+  scopedBackgroundTasks?: BackgroundTask[] | undefined;
   /** Shared clock from the shell so every ticker advances together. */
   backgroundNowMs?: number | undefined;
   /** Roots this session works in - its own directory, then its worktrees -
@@ -350,6 +368,18 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     (props.kind || "").toLowerCase() === "question";
 
   const rawNameLower = rawName.toLowerCase();
+  const peerMessage = rawNameLower === "subagent_message";
+  const agentMessage =
+    peerMessage || rawNameLower === "subagent_steer"
+      ? agentMessageDetails(toolPreview)
+      : null;
+  const recipient =
+    !peerMessage &&
+    agentMessage &&
+    props.steerRecipient &&
+    agentTranscriptSessionId(props.steerRecipient) === agentMessage.sessionId
+      ? props.steerRecipient
+      : undefined;
   const kindLower = (props.kind || "").trim().toLowerCase();
   const isSpawnAgentTool =
     rawNameLower === "spawn_agent" || kindLower === "spawn_agent";
@@ -394,6 +424,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
       props.inputPreview,
       status,
       targetContext,
+      t,
     ],
   );
   // The row is one line and clips its end, which is where a path carries the file
@@ -402,10 +433,12 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   // the call was actually given.
   const summaryTarget = useMemo(
     () =>
-      summaryTargetFull && toolCallTargetIsPath(targetContext)
-        ? relativeToolTarget(summaryTargetFull, props.pathRoots || [])
-        : summaryTargetFull,
-    [props.pathRoots, summaryTargetFull, targetContext],
+      recipient && agentTaskName(recipient)
+        ? agentTaskName(recipient)
+        : summaryTargetFull && toolCallTargetIsPath(targetContext)
+          ? relativeToolTarget(summaryTargetFull, props.pathRoots || [])
+          : summaryTargetFull,
+    [props.pathRoots, summaryTargetFull, targetContext, recipient],
   );
   // The lines a read takes, in a mention's spelling (":120-180"), so a collapsed
   // row tells two pages of one file apart. Empty for a whole file and for every
@@ -422,7 +455,8 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
       (!props.title && kindLower === "write"));
   const isEditTool = !isPatchTool && rawNameLower === "edit";
   /** Tools whose argument preview can be arbitrarily large and needs a capped viewport. */
-  const isLargePreviewTool = isPatchTool || isWriteTool || isEditTool;
+  const isLargePreviewTool =
+    isPatchTool || isWriteTool || isEditTool || toolPreview.kind === "fields";
   const argsTextIsCompleteJSON = useMemo(() => {
     if (!props.argsText) return false;
     try {
@@ -472,6 +506,18 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     t,
   ]);
 
+  // Keep the full target in the panel when the one-line summary may shorten it.
+  const summaryLabels = useMemo(
+    () =>
+      [
+        displayLabel,
+        status === "in_progress"
+          ? toolDisplayName(rawName, props.argsText)
+          : "",
+        summaryTarget.length <= 48 ? summaryTarget : "",
+      ].filter(Boolean),
+    [displayLabel, status, rawName, props.argsText, summaryTarget],
+  );
   const permissionWaiting = props.permissionWaiting === true;
 
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -540,12 +586,12 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   const [showExpanded, setShowExpanded] = useState(false);
   const [loadingFull, setLoadingFull] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [searchFetchFailed, setSearchFetchFailed] = useState(false);
+  const [fullFetchFailed, setFullFetchFailed] = useState(false);
 
   useEffect(() => {
     setShowExpanded(false);
     setLoadingFull(false);
-    setSearchFetchFailed(false);
+    setFullFetchFailed(false);
   }, [props.toolCallId]);
 
   // The sessions list caps argsPreview at 200 chars. Fetch the saved full args when that
@@ -586,33 +632,38 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   ]);
 
   const fetchFull = props.onFetchToolCallFull;
+  const isTaskLog =
+    rawNameLower === "background_output" ||
+    rawNameLower === "background_wait" ||
+    (rawNameLower === "run_command" &&
+      preview.startsWith("Command still running after "));
   // A search is read as its list of hits, and the row's preview is cut inside the
   // engine report that leads the answer - often before the first hit. Opening the
-  // row is the request for the results, so the whole answer is fetched then, once,
+  // row requests the results. Task logs need the last line too, so fetch once
   // and shown without a More control; a closed row costs nothing. Only a failed
   // fetch hands the reader the ordinary control to try again.
-  const loadsWholeSearch =
-    (isWebSearchTool || isSchedulerReadTool) &&
+  const loadsWholeResult =
+    (isWebSearchTool || isSchedulerReadTool || (isTaskLog && !!fetchFull)) &&
     status === "completed" &&
     props.resultWasTruncated === true &&
-    !searchFetchFailed;
-  const searchFetchAttemptedRef = useRef(false);
+    !fullFetchFailed;
+  const fullFetchAttemptedRef = useRef(false);
   useEffect(() => {
-    searchFetchAttemptedRef.current = false;
+    fullFetchAttemptedRef.current = false;
   }, [props.toolCallId]);
   useEffect(() => {
-    if (!loadsWholeSearch || !detailsOpen || full || !fetchFull) return;
-    if (searchFetchAttemptedRef.current) return;
-    searchFetchAttemptedRef.current = true;
+    if (!loadsWholeResult || !detailsOpen || full || !fetchFull) return;
+    if (fullFetchAttemptedRef.current) return;
+    fullFetchAttemptedRef.current = true;
     setLoadingFull(true);
     fetchFull(props.toolCallId)
-      .catch(() => setSearchFetchFailed(true))
+      .catch(() => setFullFetchFailed(true))
       .finally(() => setLoadingFull(false));
-  }, [detailsOpen, fetchFull, full, loadsWholeSearch, props.toolCallId]);
+  }, [detailsOpen, fetchFull, full, loadsWholeResult, props.toolCallId]);
 
   const canExpand =
     !isQuestionTool &&
-    !loadsWholeSearch &&
+    !loadsWholeResult &&
     props.resultWasTruncated === true &&
     terminalStatus;
 
@@ -643,9 +694,23 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   }, []);
 
   const resultBody =
-    (showExpanded || loadsWholeSearch) && full ? full : preview;
+    (showExpanded || loadsWholeResult) && full ? full : preview;
+  const record = useMemo(
+    () =>
+      status === "completed" && !props.agentTool && resultBody
+        ? toolRecord(rawNameLower, resultBody)
+        : undefined,
+    [status, props.agentTool, rawNameLower, resultBody],
+  );
+  const repeatsBranch =
+    rawNameLower === "git_branch_create" &&
+    record?.kind === "object" &&
+    record.entries.length === 1 &&
+    record.entries[0]?.key === "branch" &&
+    record.entries[0].value.kind === "string" &&
+    record.entries[0].value.value === summaryTargetFull;
   const useTallViewport =
-    !loadsWholeSearch &&
+    !loadsWholeResult &&
     (props.resultWasTruncated === true || (showExpanded && full.trim() !== ""));
 
   const showToggleRow = canExpand && !!fetchFull && !!(preview || full);
@@ -692,6 +757,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     (toolPreview.kind === "diff" && toolPreview.lines.length > 0) ||
     (toolPreview.kind === "todo" && toolPreview.entries.length > 0) ||
     toolPreview.kind === "plan_exit" ||
+    toolPreview.kind === "http" ||
     toolPreview.kind === "action" ||
     (toolPreview.kind === "move" &&
       (toolPreview.sourcePath.trim() !== "" ||
@@ -743,7 +809,8 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   const showInputDraft =
     status === "pending" && !!props.inputPreview && !argsTextIsCompleteJSON;
   const searchLoading =
-    loadsWholeSearch &&
+    !isTaskLog &&
+    loadsWholeResult &&
     !full &&
     (isWebSearchTool ? searchResultMarkdown === null : schedulerCard === null);
   const markdownResultBody =
@@ -751,13 +818,96 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     (isWebFetchTool && status === "completed" ? resultBody : null);
   const showSkillBody =
     (isLoadSkillTool && status === "completed") || markdownResultBody !== null;
-  // load_skill already names the skill on the summary row; its body is the skill itself.
+  const isTaskLaunch = rawNameLower === "run_command" || isSpawnAgentTool;
+  const launchSnapshot =
+    isTaskLaunch && status === "completed"
+      ? transcriptLaunchTask(
+          isSpawnAgentTool ? "spawn_agent" : rawNameLower,
+          resultBody || "",
+          parseToolArgs(props.argsText) ?? null,
+          spawnAgent?.description,
+        )
+      : null;
+  const launchTask = isTaskLaunch
+    ? backgroundTask &&
+      (!launchSnapshot || launchSnapshot.id === backgroundTask.id)
+      ? backgroundTask
+      : launchSnapshot
+    : undefined;
+  // The task replaces both launch panels. Foreground results, failed calls
+  // and agents with no transcript still need their original details.
+  const compactLaunch =
+    status === "completed" &&
+    !!launchTask &&
+    (isSpawnAgentTool
+      ? !!agentTranscriptSessionId(launchTask)
+      : !!launchTask.command);
+  // A foreground timeout can hand off a command along with real output.
+  const captured =
+    launchSnapshot &&
+    rawNameLower === "run_command" &&
+    resultBody.startsWith("Command still running after ")
+      ? resultBody.match(
+          /\nOutput captured so far:\r?\n(?:\r?\n)?([\s\S]*)$/,
+        )?.[1]
+      : undefined;
+  const launchNotice = compactLaunch && !!launchSnapshot;
+  const messageQueued =
+    !!agentMessage &&
+    status === "completed" &&
+    resultBody.trim() ===
+      (peerMessage
+        ? "Queued for peer polling; not necessarily read."
+        : "Queued steering in the child's current run.");
+  const visiblePreview = useMemo(() => {
+    const key = summaryFields[rawNameLower];
+    if (
+      !key ||
+      status !== "completed" ||
+      !resultBody.trim() ||
+      toolPreview.kind !== "fields" ||
+      !summaryTarget ||
+      !summaryLabels.includes(summaryTarget)
+    )
+      return toolPreview;
+    const fields = toolPreview.entries.filter((entry) => entry.key === key);
+    const target = fields[0]?.value;
+    if (
+      fields.length !== 1 ||
+      target?.kind !== "string" ||
+      target.value !== summaryTarget
+    )
+      return toolPreview;
+    const entries = toolPreview.entries.filter((entry) => entry.key !== key);
+    return entries.length ? { ...toolPreview, entries } : null;
+  }, [
+    rawNameLower,
+    status,
+    resultBody,
+    toolPreview,
+    summaryTarget,
+    summaryLabels,
+  ]);
   const showToolPreview =
+    !!visiblePreview &&
+    !agentMessage &&
+    !(
+      toolPreview.kind === "action" &&
+      status === "completed" &&
+      resultBody.trim()
+    ) &&
+    !compactLaunch &&
     !isQuestionTool &&
     !spawnAgent &&
     !isLoadSkillTool &&
     !schedulerCard &&
     !structuredCard &&
+    !(
+      toolPreview.kind === "path" &&
+      !toolPreview.meta.length &&
+      summaryLabels.includes(toolPreview.header) &&
+      !toolCallTargetIsPath(targetContext)
+    ) &&
     toolPreviewHasContent;
   const showPatchResult =
     isPatchTool &&
@@ -765,6 +915,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     !resultBody.trim().toLowerCase().startsWith("patch applied successfully");
   const showResult =
     !isQuestionTool &&
+    !repeatsBranch &&
     !isPatchTool &&
     !structuredCard &&
     (!schedulerCard || searchLoading) &&
@@ -772,14 +923,19 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
       status === "completed" &&
       (toolPreview.kind === "todo" || toolPreview.kind === "plan_exit")
     ) &&
-    !!(resultBody && resultBody.length > 0);
+    !launchNotice &&
+    !messageQueued &&
+    !!resultBody;
   const hasConnectedResult =
-    (showToolPreview || !!spawnAgent) && (showPatchResult || showResult);
+    (showToolPreview || !!spawnAgent || !!agentMessage) &&
+    (showPatchResult || showResult);
   const hasBody =
     showInputDraft ||
     toolCutoff ||
     !!schedulerCard ||
     structuredCard ||
+    !!launchTask ||
+    !!agentMessage ||
     !!spawnAgent ||
     isQuestionTool ||
     showToolPreview ||
@@ -939,37 +1095,75 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
                   status={props.status}
                 />
               ) : null}
-              {!showInputDraft && showToolPreview ? (
-                <PermissionToolPreview
-                  preview={toolPreview}
-                  interactive={false}
-                  overflowControls={isLargePreviewTool}
-                  toolStatus={status}
-                />
-              ) : null}
-              {!showInputDraft && spawnAgent ? (
-                <SpawnAgentCard details={spawnAgent} />
-              ) : null}
-              {!showInputDraft && schedulerCard ? (
-                <SchedulerToolCard readout={schedulerCard} status={status} />
-              ) : null}
-              {!showInputDraft && structuredCard ? (
-                <StructuredToolCard
-                  name={rawName}
-                  task={props.referencedTask}
-                  argsText={props.argsText}
-                  resultText={resultBody}
-                  status={status}
-                  // A truncated answer caps the card's body, not the card: the bar
-                  // naming the call stays in view while the body scrolls.
-                  bodyRef={resultViewportRef}
-                  bodyClassName={
-                    useTallViewport
-                      ? `tool-result-viewport tool-result-viewport--tall tool-result-viewport--${viewportMode}`
-                      : undefined
-                  }
-                />
-              ) : null}
+              <ToolSummary.Provider value={summaryLabels}>
+                {!showInputDraft && agentMessage ? (
+                  <AgentMessage
+                    peer={peerMessage}
+                    details={agentMessage}
+                    task={recipient}
+                    queued={messageQueued}
+                  />
+                ) : null}
+                {!showInputDraft && launchTask ? (
+                  <ReadonlyTaskCard
+                    task={launchTask}
+                    nowMs={backgroundNowMs}
+                    startCollapsed
+                    output={captured || undefined}
+                    commandMeta={
+                      toolPreview.kind === "shell"
+                        ? toolPreview.meta.join(" · ")
+                        : undefined
+                    }
+                    detail={
+                      launchTask === launchSnapshot
+                        ? t("structuredTool.atTimeOfResponse")
+                        : undefined
+                    }
+                    showId
+                  />
+                ) : null}
+                {!showInputDraft && showToolPreview && visiblePreview ? (
+                  <PermissionToolPreview
+                    preview={visiblePreview}
+                    interactive={false}
+                    overflowControls={isLargePreviewTool}
+                    toolStatus={status}
+                  />
+                ) : null}
+                {!showInputDraft && !compactLaunch && spawnAgent ? (
+                  <SpawnAgentCard
+                    details={spawnAgent}
+                    taskHeading={
+                      !!launchTask &&
+                      (!spawnAgent.description ||
+                        spawnAgent.description === launchTask.label)
+                    }
+                  />
+                ) : null}
+                {!showInputDraft && schedulerCard ? (
+                  <SchedulerToolCard readout={schedulerCard} status={status} />
+                ) : null}
+                {!showInputDraft && structuredCard ? (
+                  <StructuredToolCard
+                    name={rawName}
+                    task={props.referencedTask}
+                    nowMs={props.backgroundNowMs}
+                    tasks={props.scopedBackgroundTasks}
+                    argsText={props.argsText}
+                    resultText={resultBody}
+                    status={status}
+                    // A truncated answer caps the card's body, not the card: the bar
+                    // naming the call stays in view while the body scrolls.
+                    bodyRef={resultViewportRef}
+                    bodyClassName={
+                      useTallViewport
+                        ? `tool-result-viewport tool-result-viewport--tall tool-result-viewport--${viewportMode}`
+                        : undefined
+                    }
+                  />
+                ) : null}
+              </ToolSummary.Provider>
               {showPatchResult || showResult ? (
                 <div
                   className={[
@@ -1002,6 +1196,8 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
                       >
                         {t("messages.toolLoading")}
                       </div>
+                    ) : record ? (
+                      <ToolRecord name={rawNameLower} node={record} />
                     ) : showSkillBody ? (
                       <Markdown text={markdownResultBody ?? resultBody} />
                     ) : (
@@ -1010,7 +1206,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
                   </div>
                 </div>
               ) : null}
-              {toggleButton ? (
+              {toggleButton && (!launchNotice || fullFetchFailed) ? (
                 <div className="tool-result-toggle-row">{toggleButton}</div>
               ) : null}
             </div>

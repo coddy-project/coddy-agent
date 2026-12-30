@@ -1,68 +1,14 @@
-.spawn-agent-card {
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--text) 10%, var(--coddy-blend-base));
-  border-radius: 12px;
-  background: var(--coddy-surface-inset);
-  color: var(--coddy-surface-code-fg);
-}
-
-.spawn-agent-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.spawn-agent-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 34px;
-  height: 34px;
-  border-radius: 10px;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.spawn-agent-icon svg {
-  width: 22px;
-  height: 22px;
-}
-
-.spawn-agent-identity {
-  flex: 1 1 120px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.spawn-agent-name {
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.spawn-agent-description {
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.spawn-agent-timeout {
-  margin-top: 2px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: color-mix(in srgb, var(--text) 62%, var(--coddy-blend-base));
-}
-
 .spawn-agent-meta {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: 10px;
-  font-size: 11px;
-  line-height: 1.4;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--text) 72%, var(--coddy-blend-base));
+  overflow-wrap: anywhere;
 }
 
 .spawn-agent-model {
@@ -70,15 +16,9 @@
   font-family: var(--mono, ui-monospace, monospace);
 }
 
-.spawn-agent-reasoning {
-  color: color-mix(in srgb, var(--text) 68%, var(--coddy-blend-base));
-}
-
 .spawn-agent-prompt {
-  padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--text) 8%, var(--coddy-blend-base));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg) 65%, transparent);
+  margin-top: 4px;
+  color: var(--text);
   font-family: inherit;
   font-size: 13px;
   line-height: 1.6;
@@ -87,7 +27,7 @@
 }
 
 .spawn-agent-prompt--collapsed {
-  max-height: 5.2em;
+  max-height: 6.4em;
   overflow: hidden;
 }
 
@@ -96,21 +36,6 @@
   overflow-y: auto;
 }
 
-/* The toggle hangs from the prompt's lower edge past the box's rounded corner,
-   as it does under every tool box (.tool-overflow-toggle): flush left it covered
-   that corner and the box seemed to lose it. */
 .spawn-agent-prompt-toggle {
-  margin-left: 8px;
-}
-
-.coddy-tool-call-body--connected-result > .spawn-agent-card {
-  border-radius: 12px 12px 0 0;
-}
-
-.coddy-tool-call-body--connected-result
-  > .spawn-agent-card
-  + .tool-call-result-card {
-  margin-top: -8px;
-  border-top: 0;
-  border-radius: 0 0 12px 12px;
+  margin-top: 4px;
 }

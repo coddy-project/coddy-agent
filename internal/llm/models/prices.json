@@ -163,6 +163,11 @@
     "output": 0,
     "cached": 0
   },
+  "crux-alpha-free": {
+    "input": 0,
+    "output": 0,
+    "cached": 0
+  },
   "deepseek-v4-flash": {
     "input": 0.14,
     "output": 0.28,

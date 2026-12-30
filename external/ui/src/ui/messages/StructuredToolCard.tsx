@@ -1,5 +1,6 @@
 import { openCanvas } from "../canvas/canvasBus";
-import { Children, memo, type ReactNode, type Ref } from "react";
+import { Children, memo, useContext, type ReactNode, type Ref } from "react";
+import { ToolSummary, toolFieldLabel } from "../chat/toolPreviewLabels";
 
 import {
   backgroundView,
@@ -30,10 +31,15 @@ import { useT } from "../i18n/I18nProvider";
 import { Markdown } from "../markdown/Markdown";
 import { docsHrefFromCoddyLink } from "../scheduler/hashRoute";
 import { taskStatusLabel } from "../tasks/taskStatus";
-import { TaskIdentity } from "../tasks/BackgroundTasksPanel";
+import { ReadonlyTaskCard } from "../tasks/BackgroundTasksPanel";
+import {
+  transcriptTask,
+  taskLineDetail,
+  taskLineNote,
+} from "../tasks/transcriptTask";
 import type { BackgroundTask, BackgroundTaskStatus } from "../tasks/types";
 import { formatUtcForLocalDisplay } from "./formatMessageTime";
-import { parseMcpToolName } from "./toolDisplayName";
+import { parseMcpToolName, toolDisplayName } from "./toolDisplayName";
 
 /**
  * Built-in tools whose call reads better as a card than as its JSON arguments over
@@ -181,12 +187,29 @@ function withoutKey(node: ObjectNode, key: string): ObjectNode {
   return { ...node, entries: node.entries.filter((e) => e.key !== key) };
 }
 
-function objectFields(node: ObjectNode): ReactNode {
+// Translate Coddy's own field names, never the keys of an MCP server or nested user data.
+function objectFields(
+  node: ObjectNode,
+  label: (key: string) => string = (key) => key,
+): ReactNode {
   return fields(
     fieldRows(node).map(
-      (row): Row => [row.key, <FieldValueView value={row.value} />],
+      (row): Row => [label(row.key), <FieldValueView value={row.value} />],
     ),
   );
+}
+
+function argumentFields(node: ObjectNode): ReactNode {
+  return objectFields(node, toolFieldLabel);
+}
+
+/**
+ * What a card's bar names when the arguments gave it nothing: the call itself,
+ * so the bar is never blank. A specific argument - a path, a query, a pattern -
+ * always wins over this.
+ */
+function headingOrToolName(heading: string, name: string): string {
+  return heading || toolDisplayName(name);
 }
 
 /** The answer under the request, set apart from the arguments above it by a rule. */
@@ -199,12 +222,12 @@ function answerSection(node: ReactNode): ReactNode {
  * fields, other JSON indented, Markdown as a document, anything else as the text
  * it is. JSON is shown from its own text, never printed back from a parsed value.
  */
-function resultNode(text: string): ReactNode {
+function resultNode(text: string, label?: (key: string) => string): ReactNode {
   if (!text.trim()) return null;
   const json = parseJsonDocument(text);
   if (json !== undefined) {
     if (json.kind === "object" && json.entries.length <= 30) {
-      return objectFields(json);
+      return objectFields(json, label);
     }
     return output(indentJson(json.source));
   }
@@ -224,6 +247,11 @@ function Card(
   },
 ) {
   const { t } = useT();
+  const summary = useContext(ToolSummary);
+  const showHeading =
+    typeof props.heading !== "string" ||
+    (!!props.heading &&
+      (!summary.includes(props.heading) || !hasContent(props.children)));
   return (
     <div
       className="permission-preview structured-tool-card"
@@ -231,9 +259,11 @@ function Card(
       role="group"
       aria-label={t("messages.toolResultAriaLabel")}
     >
-      <div className="permission-preview-bar">
-        <span className="permission-preview-location">{props.heading}</span>
-      </div>
+      {showHeading ? (
+        <div className="permission-preview-bar">
+          <span className="permission-preview-location">{props.heading}</span>
+        </div>
+      ) : null}
       {hasContent(props.children) ? (
         <div
           ref={props.bodyRef}
@@ -370,12 +400,48 @@ function StatusLabel(props: { status: string }) {
 function TaskRow(props: {
   task: TaskLine;
   showId: boolean;
-  showStatus?: boolean;
+  current?: BackgroundTask | undefined;
   historical?: boolean;
+  log?: string | undefined;
+  nowMs?: number | undefined;
 }) {
   const { task } = props;
   const { t } = useT();
   const url = task.url && /^https?:\/\//.test(task.url) ? task.url : "";
+  // A list records the states at the time of the call. A lookup can also
+  // use the panel clock, even when the tool rounded its elapsed time differently.
+  const current = props.current?.id === task.id ? props.current : undefined;
+  const useCurrent =
+    current &&
+    (props.historical !== undefined ||
+      (!current.running && current.status === task.status));
+  const snapshot = transcriptTask(task, current);
+  if (snapshot) {
+    return (
+      <>
+        <ReadonlyTaskCard
+          task={useCurrent ? current : snapshot}
+          nowMs={props.nowMs}
+          output={props.log}
+          detail={useCurrent ? undefined : taskLineDetail(task.detail)}
+          showId={props.showId}
+        />
+        {props.historical ? (
+          <div className="scheduler-tool-row">
+            <Muted>{t("structuredTool.atTimeOfResponse")}</Muted>
+            <StatusLabel status={task.status} />
+            {task.detail ? <Muted>{taskLineDetail(task.detail)}</Muted> : null}
+          </div>
+        ) : null}
+        {url ? (
+          <a href={url} target="_blank" rel="noopener noreferrer">
+            {url}
+          </a>
+        ) : null}
+        {task.note ? <Muted>{taskLineNote(task.note)}</Muted> : null}
+      </>
+    );
+  }
   return (
     <div className="scheduler-tool-row">
       {props.showId ? (
@@ -386,7 +452,7 @@ function TaskRow(props: {
           {t("structuredTool.atTimeOfResponse")}
         </span>
       ) : null}
-      {props.showStatus !== false ? <StatusLabel status={task.status} /> : null}
+      <StatusLabel status={task.status} />
       <span className="scheduler-tool-row-text">{task.label}</span>
       {url ? (
         <a href={url} target="_blank" rel="noopener noreferrer">
@@ -399,6 +465,7 @@ function TaskRow(props: {
       {task.note ? (
         <span className="scheduler-tool-muted">{task.note}</span>
       ) : null}
+      {output(props.log ?? "")}
     </div>
   );
 }
@@ -409,9 +476,12 @@ function BackgroundCard(
     args: ToolArgs;
     result: string;
     task?: BackgroundTask | undefined;
+    nowMs?: number | undefined;
+    tasks?: BackgroundTask[] | undefined;
   },
 ) {
   const { t } = useT();
+  const summary = useContext(ToolSummary);
   const taskId = str(props.args.task_id);
   const view = backgroundView(props.name, props.result);
   const currentTask = props.task?.id === taskId ? props.task : undefined;
@@ -420,11 +490,6 @@ function BackgroundCard(
     currentTask &&
     view.task.id === currentTask.id &&
     view.task.status !== currentTask.status;
-  const sameStatus =
-    view.kind === "task" &&
-    currentTask &&
-    view.task.id === currentTask.id &&
-    view.task.status === currentTask.status;
   const timeout =
     typeof props.args.timeout_seconds === "number" &&
     props.args.timeout_seconds > 0
@@ -440,7 +505,13 @@ function BackgroundCard(
           <ul className="scheduler-tool-rows">
             {view.tasks.map((task, i) => (
               <li key={`${task.id}-${i}`}>
-                <TaskRow task={task} showId />
+                <TaskRow
+                  task={task}
+                  current={props.tasks?.find(
+                    (current) => current.id === task.id,
+                  )}
+                  showId
+                />
               </li>
             ))}
           </ul>
@@ -451,8 +522,14 @@ function BackgroundCard(
         <>
           <TaskRow
             task={view.task}
-            showId={view.task.id !== taskId}
-            showStatus={!sameStatus}
+            showId={!summary.includes(view.task.id)}
+            current={currentTask}
+            nowMs={props.nowMs}
+            log={
+              props.name === "background_stop" && !view.output
+                ? undefined
+                : view.output
+            }
             historical={!!historical}
           />
           {view.waitedSeconds !== null ? (
@@ -470,11 +547,6 @@ function BackgroundCard(
           {view.earlierDropped ? (
             <Muted>{t("structuredTool.earlierDropped")}</Muted>
           ) : null}
-          {props.name === "background_output" && !view.output ? (
-            <Muted>{t("structuredTool.noOutput")}</Muted>
-          ) : (
-            output(view.output)
-          )}
         </>
       );
       break;
@@ -500,34 +572,69 @@ function BackgroundCard(
     case "pending":
       break;
   }
+  const timeoutField =
+    timeout !== null
+      ? fields([[t("structuredTool.timeout"), `${timeout}s`]])
+      : null;
+  if (
+    view.kind === "task" ||
+    (view.kind === "tasks" && view.tasks.length) ||
+    (view.kind === "pending" && currentTask)
+  ) {
+    return (
+      <div
+        role="group"
+        aria-label={t("messages.toolResultAriaLabel")}
+        data-testid="structured-tool-card"
+      >
+        {view.kind === "pending" && currentTask ? (
+          <ReadonlyTaskCard
+            task={currentTask}
+            nowMs={props.nowMs}
+            showId={!summary.includes(taskId)}
+          />
+        ) : null}
+        {body}
+        {timeoutField}
+      </div>
+    );
+  }
   return (
     <Card
-      heading={taskId || t("structuredTool.backgroundTasks")}
+      heading={taskId || toolDisplayName(props.name)}
       bodyRef={props.bodyRef}
       bodyClassName={props.bodyClassName}
     >
-      {currentTask ? (
-        <>
-          <div className="scheduler-tool-row">
-            <TaskIdentity task={currentTask} />
-          </div>
-          <StatusLabel status={currentTask.status} />
-          {currentTask.command ? output(currentTask.command) : null}
-        </>
-      ) : null}
-      {timeout !== null
-        ? fields([[t("structuredTool.timeout"), `${timeout}s`]])
-        : null}
+      {timeoutField}
       {body}
     </Card>
   );
 }
 
 function PreviewServerCard(
-  props: BodyProps & { args: ToolArgs; result: string },
+  props: BodyProps & {
+    args: ToolArgs;
+    result: string;
+    tasks?: BackgroundTask[] | undefined;
+  },
 ) {
   const { t } = useT();
   const view = previewServerView(props.result);
+  const currentTask = view?.taskId
+    ? props.tasks?.find((entry) => entry.id === view.taskId)
+    : undefined;
+  const task =
+    currentTask ??
+    (view?.taskId
+      ? transcriptTask({
+          id: view.taskId,
+          label: view.directory,
+          url: view.url,
+          status: "running",
+          detail: "",
+          note: "",
+        })
+      : null);
   return (
     <Card
       heading={
@@ -538,6 +645,14 @@ function PreviewServerCard(
     >
       {view ? (
         <>
+          {task ? (
+            <ReadonlyTaskCard
+              task={task}
+              detail={
+                currentTask ? undefined : t("structuredTool.atTimeOfResponse")
+              }
+            />
+          ) : null}
           <a
             className="structured-tool-link"
             href={view.url}
@@ -842,27 +957,39 @@ function SessionFilingCard(
   }
   return (
     <Card heading={heading} {...body}>
-      {objectFields(props.argsNode)}
+      {argumentFields(props.argsNode)}
       {resultNode(props.result)}
     </Card>
   );
 }
 
 function ConfigCard(
-  props: BodyProps & { args: ToolArgs; argsNode: ObjectNode; result: string },
+  props: BodyProps & {
+    name: string;
+    args: ToolArgs;
+    argsNode: ObjectNode;
+    result: string;
+  },
 ) {
   const { t } = useT();
   // The result repeats what the call staged with secrets redacted, so once it is in
-  // it replaces the arguments rather than sitting under them.
+  // it replaces the arguments rather than sitting under them. A revert, a commit
+  // or a rollback often addresses nothing: with no path to name, the bar says
+  // what the call does rather than a bare "Configuration".
+  const heading =
+    str(props.args.path) ||
+    (props.argsNode.entries.length > 0
+      ? t("structuredTool.config")
+      : toolDisplayName(props.name));
   return (
     <Card
-      heading={str(props.args.path) || t("structuredTool.config")}
+      heading={heading}
       bodyRef={props.bodyRef}
       bodyClassName={props.bodyClassName}
     >
       {props.result.trim()
-        ? resultNode(props.result)
-        : objectFields(props.argsNode)}
+        ? resultNode(props.result, toolFieldLabel)
+        : argumentFields(props.argsNode)}
     </Card>
   );
 }
@@ -942,7 +1069,7 @@ function MemoryCard(
     case "coddy_memory_list": {
       const entries = props.result ? memoryEntries(props.result) : null;
       return (
-        <Card heading={path} {...body}>
+        <Card heading={headingOrToolName(path, props.name)} {...body}>
           {entries === null ? (
             output(props.result)
           ) : entries.length === 0 ? (
@@ -971,7 +1098,7 @@ function MemoryCard(
     }
     default:
       return (
-        <Card heading={path} {...body}>
+        <Card heading={headingOrToolName(path, props.name)} {...body}>
           {props.result ? <Muted>{props.result}</Muted> : null}
         </Card>
       );
@@ -988,7 +1115,7 @@ function ArgumentsCard(
       bodyRef={props.bodyRef}
       bodyClassName={props.bodyClassName}
     >
-      {objectFields(props.argsNode)}
+      {argumentFields(props.argsNode)}
       {props.result ? <Muted>{props.result}</Muted> : null}
     </Card>
   );
@@ -1055,6 +1182,8 @@ export const StructuredToolCard = memo(function StructuredToolCard(
     resultText: string;
     status: string;
     task?: BackgroundTask | undefined;
+    nowMs?: number | undefined;
+    tasks?: BackgroundTask[] | undefined;
   },
 ) {
   const { t } = useT();
@@ -1072,7 +1201,14 @@ export const StructuredToolCard = memo(function StructuredToolCard(
       <HttpCard args={args} argsNode={argsNode} result={result} {...body} />
     );
   if (name === "preview_server")
-    return <PreviewServerCard args={args} result={result} {...body} />;
+    return (
+      <PreviewServerCard
+        args={args}
+        result={result}
+        tasks={props.tasks}
+        {...body}
+      />
+    );
   if (name === "canvas_show")
     return <CanvasShowCard args={args} result={result} {...body} />;
   if (name.startsWith("background_"))
@@ -1082,6 +1218,8 @@ export const StructuredToolCard = memo(function StructuredToolCard(
         args={args}
         result={result}
         task={props.task}
+        nowMs={props.nowMs}
+        tasks={props.tasks}
         {...body}
       />
     );
@@ -1095,15 +1233,29 @@ export const StructuredToolCard = memo(function StructuredToolCard(
     return <SessionFilingCard argsNode={argsNode} result={result} {...body} />;
   if (name.startsWith("config_"))
     return (
-      <ConfigCard args={args} argsNode={argsNode} result={result} {...body} />
+      <ConfigCard
+        name={name}
+        args={args}
+        argsNode={argsNode}
+        result={result}
+        {...body}
+      />
     );
   if (name.startsWith("coddy_memory_"))
     return <MemoryCard name={name} args={args} result={result} {...body} />;
   if (name === "keep_result") {
+    // A pin of a grep result names its pattern, a pin of a page its file, a
+    // command pin its reference: the heading is whichever the call carries,
+    // never blank when there is no path at all.
+    const headingKey = ["pattern", "path", "command_id"].find(
+      (key) => str(args[key]) !== "",
+    );
     return (
       <ArgumentsCard
-        heading={str(args.path)}
-        argsNode={withoutKey(argsNode, "path")}
+        heading={
+          headingKey ? str(args[headingKey]) : toolDisplayName("keep_result")
+        }
+        argsNode={headingKey ? withoutKey(argsNode, headingKey) : argsNode}
         result={result}
         {...body}
       />

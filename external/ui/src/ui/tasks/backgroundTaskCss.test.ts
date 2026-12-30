@@ -16,13 +16,14 @@ function ruleBody(selector: string): string {
 test("task colors are derived from theme tokens, not hardcoded greys", () => {
   // mix-text() mixes the theme's --text token; both spellings name it.
   const fromText = /mix-text\(|var\(--text\)/;
+  // Match the base rules, not nested overrides in a transcript card.
   for (const selector of [
     ".bgtask-card-label {",
     ".bgtask-card-meta {",
     ".bgtask-card-foot {",
     ".bgtask-card-output-head {",
   ]) {
-    expect(ruleBody(selector)).toMatch(fromText);
+    expect(ruleBody(`\n${selector}`)).toMatch(fromText);
   }
 });
 
@@ -242,7 +243,7 @@ test("the stop glyph is centred in its circle by the rule, not by luck", () => {
 });
 
 test("the tag that leads a card is derived from theme tokens and never pushes the title out", () => {
-  const tag = ruleBody(".bgtask-tag {");
+  const tag = ruleBody("\n.bgtask-tag {");
   expect(tag).toContain("var(--accent)");
   // A long agent name gives way to the title instead of taking the row.
   expect(tag).toContain("max-width:");
@@ -277,10 +278,10 @@ test("the way into a task stands on a row of its own in the folded summary", () 
   expect(address).not.toContain("text-overflow: ellipsis");
 });
 
-test("a card answers the pointer with a tint from the theme", () => {
-  expect(ruleBody(".bgtask-card-summary:hover {")).toMatch(
-    /mix-text\(|var\(--text\)/,
-  );
+test("only an expandable card answers the pointer with a tint from the theme", () => {
+  const hover = ruleBody(".bgtask-card-summary:has(.bgtask-card-open):hover {");
+  expect(hover).toMatch(/mix-text\(|var\(--text\)/);
+  expect(css).not.toContain("\n.bgtask-card-summary:hover {");
 });
 
 test("the output of an open card scrolls inside a box of its own height", () => {

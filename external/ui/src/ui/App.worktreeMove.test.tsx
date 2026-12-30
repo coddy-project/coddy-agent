@@ -194,7 +194,9 @@ test("a finished worktree_open moves the plate during the turn", async () => {
   await waitFor(() => expect(contextReads).toBeGreaterThan(before));
   // The turn is still running, and the plate already names the branch.
   expect(posts[0]!.closed).toBe(false);
-  expect(await screen.findByText("feature/demo")).toBeInTheDocument();
+  expect(
+    await screen.findByRole("button", { name: /: feature\/demo$/ }),
+  ).toBeInTheDocument();
 });
 
 test("the end of the tab's own turn reads the workspace again without a turn_ended event", async () => {
@@ -208,5 +210,7 @@ test("the end of the tab's own turn reads the workspace again without a turn_end
     turn.done();
   });
   await waitFor(() => expect(contextReads).toBeGreaterThan(before));
-  expect(await screen.findByText("feature/demo")).toBeInTheDocument();
+  expect(
+    await screen.findByRole("button", { name: /: feature\/demo$/ }),
+  ).toBeInTheDocument();
 });

@@ -3,15 +3,49 @@
 package ui
 
 import (
+	"encoding/json"
+	"os"
+	"slices"
 	"testing"
 
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 	"github.com/cucumber/godog"
 )
 
+// The Vitest case exercises both locales. Keep its inventory in step with the
+// actual registry, including tools enabled by optional build tags.
+func TestBuiltinToolPreviewInventory(t *testing.T) {
+	data, err := os.ReadFile("src/ui/messages/builtinTools.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	if err := json.Unmarshal(data, &names); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range tools.KnownToolNames() {
+		if !slices.Contains(names, name) {
+			t.Errorf("missing tool preview coverage for %s", name)
+		}
+	}
+}
+
 func TestStructuredToolCardsFeature(t *testing.T) {
 	const testFile = "src/ui/messages/StructuredToolCard.test.tsx"
+	const previewFile = "src/ui/messages/BuiltinToolPreview.test.tsx"
+	const taskFile = "src/ui/messages/BackgroundTaskToolCard.test.tsx"
 	const viewportCSS = "src/ui/chat/permissionPreviewViewportCss.test.ts"
 	steps := map[string][2]string{
+		`^a steering call shows the recipient, message, queue receipt and transcript link$`: {"src/ui/messages/SteerCard.test.tsx", "steering reads as one message to the named child"},
+		`^a call with fields does not repeat the summary in a box title$`:                   {previewFile, "the summary owns the action, the card starts with the fields"},
+		`^a command shows the task row inside the disclosure$`:                              {taskFile, "run_command renders the panel task row only inside the expanded call"},
+		`^a subagent shows the task row inside the disclosure$`:                             {taskFile, "spawn_agent renders the panel task row only inside the expanded call"},
+		`^the list uses the task panel rows without controls$`:                              {taskFile, "background list renders the panel task identity in a read-only row"},
+		`^a command launch expands and folds inside one task card$`:                         {taskFile, "a command launch opens its output on demand and folds independently"},
+		`^the output uses the same open task card as the panel$`:                            {taskFile, "the transcript and panel share the whole open task card"},
+		`^a status check keeps the status at the time and the output$`:                      {taskFile, "background output keeps the historical status and captured output"},
+		`^every built-in tool has an action label in each language$`:                        {previewFile, "every built-in tool has an action label in each language"},
+		`^the browser call and permission show the same localized action and destination$`:  {previewFile, "the browser call and permission show the same localized action and destination"},
 		`^the model switch card shows the model, reasoning and lifetime$`:                   {testFile, "switch_model names the choice and lifetime"},
 		`^the HTTP card separates the request and response and masks credentials$`:          {testFile, "http_request separates response status, headers and body and masks credentials"},
 		`^the HTTP card names the real address, the proxy and the certificate check$`:       {testFile, "http_request shows every setting that changes where it goes and what it trusts"},

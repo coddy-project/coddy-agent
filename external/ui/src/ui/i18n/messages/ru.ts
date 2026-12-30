@@ -1,12 +1,14 @@
 import { ru as canvasEdit } from "./canvasEdit";
 import { ru as canvasDraw } from "./canvasDraw";
 import { ru as canvasAsk } from "./canvasAsk";
+import { ru as toolPreviews } from "./toolPreviews";
 
 /** Russian UI strings for the Coddy SPA. Key set mirrors messages/en.ts. */
 export const messagesRu: Record<string, string> = {
   ...canvasEdit,
   ...canvasDraw,
   ...canvasAsk,
+  ...toolPreviews,
   "settings.privacyPolicy": "Политика конфиденциальности",
   "bugReport.title": "Сообщить об ошибке",
   "bugReport.notice":
@@ -3319,7 +3321,7 @@ export const messagesRu: Record<string, string> = {
   // без записи остаются с исходным идентификатором.
   "tool.name.run_command": "выполняю команду",
   "tool.name.run_command_background": "выполняю команду в фоне",
-  "tool.name.ssh_run_command": "выполняю команду по ssh",
+  "tool.name.ssh_run_command": "выполняю команду по SSH",
   "tool.name.read": "читаю файл",
   "tool.name.read_directory": "просматриваю директорию",
   "tool.name.write": "пишу файл",
@@ -3345,7 +3347,7 @@ export const messagesRu: Record<string, string> = {
   "tool.name.switch_model": "переключаю модель",
   "tool.name.question": "задаю вопрос",
   "tool.name.webfetch": "загружаю страницу",
-  "tool.name.http_request": "отправляю http-запрос",
+  "tool.name.http_request": "отправляю HTTP-запрос",
   "tool.name.preview_server": "запускаю сервер предпросмотра",
   "tool.name.preview_publish": "публикую предпросмотр",
   "tool.name.preview_unpublish": "снимаю опубликованный предпросмотр",
