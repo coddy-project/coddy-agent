@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/statistics"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/openai/openai-go"
@@ -515,7 +516,7 @@ func isRetryableLLMError(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, providerconsent.ErrDenied) {
 		return false
 	}
 	// An ACP agent decides by kind, ahead of every text needle below: its

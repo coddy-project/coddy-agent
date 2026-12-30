@@ -19,6 +19,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 )
 
 const cursorCommandTimeout = 20 * time.Second
@@ -32,6 +33,9 @@ var cursorURL = regexp.MustCompile(`https://[^\s]+`)
 // Cursor owns all credential storage. Coddy invokes fixed subcommands on the
 // default agent or a command from a saved Cursor row, never one posted by HTTP.
 func cursorCommand(ctx context.Context, p config.ProviderConfig, args ...string) (*exec.Cmd, error) {
+	if err := providerconsent.Check(providerconsent.Recipient{Kind: providerconsent.CursorCLI}); err != nil {
+		return nil, err
+	}
 	acp := config.CursorACPConfig(p.ACP)
 	command := strings.TrimSpace(acp.Command)
 	if strings.HasPrefix(command, "~/") || strings.HasPrefix(command, `~\`) {

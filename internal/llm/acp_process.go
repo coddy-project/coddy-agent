@@ -23,6 +23,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/llm/acpcursor"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 )
 
 // acpMaxLine bounds one line from the agent, as the SDK's reader does: a
@@ -149,6 +150,9 @@ func acpExecutableName(command string, cursorDefaultCommand bool, lookPath func(
 func startACPProcess(ctx context.Context, spec acpSpec, log *slog.Logger) (*acpProcess, error) {
 	if log == nil {
 		log = slog.Default()
+	}
+	if err := providerconsent.Check(providerconsent.Recipient{Kind: providerconsent.ACP}); err != nil {
+		return nil, err
 	}
 	cmd := exec.Command(acpExecutableName(spec.command, spec.cursorDefaultCommand, exec.LookPath), spec.args...)
 	cmd.Env = spec.env
@@ -1007,6 +1011,16 @@ func (s acpStdin) Write(b []byte) (int, error) { return s.p.write(b) }
 func (p *acpProcess) write(b []byte) (int, error) {
 	if err := p.writeErr.Load(); err != nil {
 		return 0, *err
+	}
+	// Sessions share a process. Recheck even for replies to pending tools.
+	// Only Coddy's own cancellation and close messages may still go through.
+	if err := providerconsent.Check(providerconsent.Recipient{Kind: providerconsent.ACP}); err != nil {
+		var envelope struct {
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(b, &envelope) != nil || (envelope.Method != "session/cancel" && envelope.Method != "session/close") {
+			return 0, err
+		}
 	}
 	tr, err := p.handPrompt(b)
 	if err != nil {
