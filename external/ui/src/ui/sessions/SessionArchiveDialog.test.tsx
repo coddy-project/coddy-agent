@@ -221,6 +221,15 @@ it("offers export but never import in the session menu", async () => {
   );
 });
 
+it("uses the same menu trigger for folders and sessions, not the new-chat button", () => {
+  renderHistory("workspace");
+  const folder = screen.getByTestId("session-group-menu-cwd:/work/Project B");
+  const session = screen.getByTestId("session-menu-row");
+  expect(folder).toHaveClass("session-row-menu-trigger");
+  expect(session).toHaveClass("session-row-menu-trigger");
+  expect(folder).not.toHaveClass("session-group-new");
+});
+
 it("imports into the folder from its menu, not the project of a chat in it", async () => {
   vi.stubGlobal(
     "fetch",

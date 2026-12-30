@@ -119,7 +119,9 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   rest**, not revealed on hover: a way to start work in this folder or project is worth a glance,
   not a hunt with the pointer. There is no row count - the rows are right there to be looked at.
 - **Folder actions** live in a **⋮** menu immediately to the left of **`+`** on folder headings
-  under **Group by → Folder**. Right-clicking the folder heading opens the same menu.
+  under **Group by → Folder**. The button matches a session row's **⋮** in size and opacity.
+  It brightens on heading hover, keyboard focus or while the menu is open.
+  Right-clicking the folder heading opens the same menu.
   **Import session…** opens the dialog with the full folder path
   filled in. The folder does not select a project; the dialog still offers project selection.
   Project, pinned, date, tag and **No project** headings have no group menu. The History

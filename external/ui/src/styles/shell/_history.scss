@@ -811,6 +811,7 @@
   pointer-events: auto;
 }
 
+.session-group-bar:hover .session-row-menu-trigger,
 .session-item:hover .session-row-menu-trigger,
 .session-row-menu-trigger:focus-visible,
 .session-row-menu-trigger[aria-expanded="true"] {

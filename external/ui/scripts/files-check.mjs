@@ -1935,7 +1935,7 @@ async function scenarioTouch(sid) {
   // from the foot. It used to stop 30% of the screen above the foot, to leave
   // backdrop for a tap back to the conversation, and read as a panel that did
   // not open all the way beside the Scheduler's. A folder's whole row folds
-  // it, up to the plus, and its head's close control is the way back.
+  // it up to the folder actions, and its head's close control is the way back.
   await page.getByTestId("nav-history").tap();
   const drawer = page.locator(".sessions.drawer");
   await drawer.waitFor();
@@ -1948,40 +1948,64 @@ async function scenarioTouch(sid) {
       Math.abs(390 - (box.x + box.width) - 10) <= 1,
     JSON.stringify(box),
   );
-  const bar = page.locator(".session-group-bar").first();
-  if (await bar.count()) {
-    const row = await bar.boundingBox();
-    const head = await bar.locator(".session-group-head").boundingBox();
-    const plus = bar.locator(".session-group-new");
-    const plusBox = (await plus.count()) ? await plus.boundingBox() : null;
-    check(
-      "the heading of a group is a fold target across its row",
-      head.width >= row.width - (plusBox ? plusBox.width : 0) - 8,
-      JSON.stringify({ row, head, plusBox }),
-    );
-    if (plusBox) {
-      check(
-        "the plus of a group is a box a finger can hit",
-        plusBox.width >= 34 && plusBox.height >= 32,
-        JSON.stringify(plusBox),
-      );
-    }
-    const toggle = bar.locator(".session-group-head");
-    const before = await toggle.getAttribute("aria-expanded");
-    await page.touchscreen.tap(
-      head.x + head.width - 6,
-      head.y + head.height / 2,
-    );
-    await page.waitForTimeout(200);
-    check(
-      "a tap at the far end of the heading folds the group",
-      (await toggle.getAttribute("aria-expanded")) !== before,
-    );
-    await page.touchscreen.tap(
-      head.x + head.width - 6,
-      head.y + head.height / 2,
-    );
-  }
+  const folderMenuId = /^session-group-menu-cwd:/;
+  const bar = drawer
+    .locator(".session-group-bar")
+    .filter({ has: page.getByTestId(folderMenuId) })
+    .first();
+  const toggle = bar.locator(".session-group-head");
+  const menu = bar.getByTestId(folderMenuId);
+  const plus = bar.getByTestId(/^session-group-new-cwd:/);
+  const row = await bar.boundingBox();
+  const head = await toggle.boundingBox();
+  const menuBox = await menu.boundingBox();
+  const plusBox = await plus.boundingBox();
+  const geometry = JSON.stringify({ row, head, menuBox, plusBox });
+  check(
+    "the folder heading is a fold target across the space left by both actions",
+    head.width >= row.width - menuBox.width - plusBox.width - 8,
+    geometry,
+  );
+  check(
+    "the folder menu sits between the heading and plus without overlap",
+    head.x + head.width < menuBox.x &&
+      menuBox.x + menuBox.width < plusBox.x &&
+      plusBox.x + plusBox.width <= row.x + row.width,
+    geometry,
+  );
+  const sessionMenu = bar
+    .locator("..")
+    .getByTestId(/^session-menu-/)
+    .first();
+  const sessionMenuBox = await sessionMenu.boundingBox();
+  const menuStyle = (trigger) =>
+    trigger.evaluate((el) => {
+      const { opacity, color } = getComputedStyle(el);
+      return { opacity, color };
+    });
+  const folderStyle = await menuStyle(menu);
+  const sessionStyle = await menuStyle(sessionMenu);
+  check(
+    "the folder and session menu triggers share their default size and appearance",
+    menuBox.width === sessionMenuBox.width &&
+      menuBox.height === sessionMenuBox.height &&
+      folderStyle.opacity === sessionStyle.opacity &&
+      folderStyle.color === sessionStyle.color,
+    JSON.stringify({ menuBox, sessionMenuBox, folderStyle, sessionStyle }),
+  );
+  check(
+    "the plus of a group is a box a finger can hit",
+    plusBox.width >= 34 && plusBox.height >= 32,
+    JSON.stringify(plusBox),
+  );
+  const before = await toggle.getAttribute("aria-expanded");
+  await page.touchscreen.tap(head.x + head.width - 6, head.y + head.height / 2);
+  await page.waitForTimeout(200);
+  check(
+    "a tap at the far end of the heading folds the group",
+    (await toggle.getAttribute("aria-expanded")) !== before,
+  );
+  await page.touchscreen.tap(head.x + head.width - 6, head.y + head.height / 2);
   await page.getByTestId("sessions-close").tap();
   await until(
     "History put away by the close control in its head",

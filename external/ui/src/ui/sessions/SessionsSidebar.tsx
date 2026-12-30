@@ -128,7 +128,6 @@ function IconFilters() {
   );
 }
 
-/** The row's own menu: everything that can be done to one conversation. */
 function IconKebab() {
   return (
     <svg
@@ -1312,7 +1311,7 @@ export function SessionsSidebar(props: {
                     {folder && (
                       <button
                         type="button"
-                        className="session-group-new"
+                        className="session-row-menu-trigger"
                         data-testid={`session-group-menu-${group.key}`}
                         onClick={(event) => {
                           if (menu) setActions(null);
