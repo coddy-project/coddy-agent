@@ -11,13 +11,17 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
 
-// Usage and model caches live only in this process. A per-process key keeps
-// their account identifiers unrelated across restarts.
+// Cache comparisons are local to the process. OpenCode also saves the first
+// ID of an imported login on rotation and reuses that ID thereafter.
 var usageCacheKey = []byte(rand.Text())
 
 func UsageCredentialFingerprint(value string) string {
+	return hashSecret([]byte(value))
+}
+
+func hashSecret(data []byte) string {
 	mac := hmac.New(sha256.New, usageCacheKey)
-	mac.Write([]byte(value))
+	mac.Write(data)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
