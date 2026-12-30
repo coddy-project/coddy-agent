@@ -279,7 +279,12 @@ export function buildOnboardingConfig(input: {
         (existingProvider.mode || "subscription") !== provider.mode ||
         (existingProvider.region || "global") !== provider.region);
     if (changedTarget) {
-      if (existingProvider.api_key || existingProvider.api_key_command) {
+      if (
+        existingProvider.api_key ||
+        existingProvider.api_key_command ||
+        (baseDoc.host_credentials === true &&
+          existingProvider.api_key_configured === true)
+      ) {
         throw new Error(translate("onboarding.kimi.credentialTargetConflict"));
       }
       delete provider.kimi_identity;

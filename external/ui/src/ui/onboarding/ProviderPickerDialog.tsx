@@ -137,7 +137,10 @@ function ScopedProviderPickerDialog(props: {
   const kimiCredentialConflict = !!(
     savedKimi &&
     (savedKimi.type !== "kimi" || kimiTarget !== savedKimiTarget) &&
-    (savedKimi.api_key || savedKimi.api_key_command)
+    (savedKimi.api_key ||
+      savedKimi.api_key_command ||
+      (baseDoc?.host_credentials === true &&
+        savedKimi.api_key_configured === true))
   );
   // A preset must never retarget an existing key or credential helper.
   const conflict = !!(

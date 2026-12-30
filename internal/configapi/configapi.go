@@ -313,6 +313,20 @@ func (b *Backend) saveLocked(body []byte) (string, error) {
 	if err != nil {
 		return cfgPath, fmt.Errorf("%w: %s", errParse, err.Error())
 	}
+	edit, err := newCfg.StageCredentials()
+	var installed *config.Config
+	retainCredentials := false
+	defer func() {
+		if retainCredentials {
+			return
+		}
+		if cleanupErr := edit.Finish(c, installed); cleanupErr != nil {
+			b.log().Warn("host credential cleanup failed", "error", cleanupErr)
+		}
+	}()
+	if err != nil {
+		return cfgPath, err
+	}
 	// Rendered over the file that is there, so the operator's comments, the
 	// editor schema modeline and the spelling of every value the form did not
 	// change survive a save from the settings screen. A value sent back as it
@@ -322,31 +336,73 @@ func (b *Backend) saveLocked(body []byte) (string, error) {
 	if err != nil {
 		return cfgPath, errSerialize
 	}
-	if err := config.ProtectConfigYAMLWrite(paths, yb); err != nil {
+	// Parse without LoadWithPaths: loading refreshes .bak and can recover a
+	// rejected candidate from that file before Install gets to see it.
+	reloaded, err := config.PrepareConfigYAMLWrite(paths, yb)
+	if err != nil {
 		return cfgPath, err
 	}
-	if err := config.BackupCurrent(cfgPath); err != nil {
-		b.log().Error("coddy config backup", "error", err)
+	previous, existed, readErr := snapshotConfigFile(cfgPath)
+	if readErr != nil {
+		return cfgPath, errBackup
+	}
+	backupPath := config.BackupPath(cfgPath)
+	previousBackup, backupExisted, readErr := snapshotConfigFile(backupPath)
+	if readErr != nil {
 		return cfgPath, errBackup
 	}
 	if err := config.AtomicWriteConfigYAML(cfgPath, yb); err != nil {
 		b.log().Error("coddy config write", "error", err)
 		return cfgPath, errWrite
 	}
-	reloaded, err := config.LoadWithPaths(paths)
-	if err == nil {
+	backupWritten := false
+	if err = config.WriteBackup(cfgPath, yb); err != nil {
+		b.log().Error("coddy config backup", "error", err)
+		err = errBackup
+	} else {
+		backupWritten = true
 		err = b.Install(reloaded)
 	}
 	if err != nil {
-		b.log().Error("coddy config reload after write", "error", err)
-		if bak, er2 := os.ReadFile(config.BackupPath(cfgPath)); er2 == nil {
-			if er3 := config.AtomicWriteConfigYAML(cfgPath, bak); er3 != nil {
-				b.log().Error("coddy config rollback", "error", er3)
-			}
+		rollbackErr := restoreConfigFile(cfgPath, previous, existed)
+		if backupWritten {
+			rollbackErr = errors.Join(rollbackErr, restoreConfigFile(backupPath, previousBackup, backupExisted))
+		}
+		if rollbackErr != nil {
+			b.log().Error("coddy config rollback", "error", rollbackErr)
+			retainCredentials = true
+			return cfgPath, errors.New("config rollback failed; credentials retained")
 		}
 		return cfgPath, err
 	}
+	installed = reloaded
 	return cfgPath, nil
+}
+
+func snapshotConfigFile(path string) ([]byte, bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, false, fmt.Errorf("not a regular file: %s", path)
+	}
+	data, err := os.ReadFile(path)
+	return data, true, err
+}
+
+func restoreConfigFile(path string, data []byte, existed bool) error {
+	if existed {
+		return config.AtomicWriteFile(path, data, 0600)
+	}
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // ApplyPath writes one JSON path of the configuration document - an object

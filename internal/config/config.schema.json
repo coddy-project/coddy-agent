@@ -104,6 +104,10 @@
           "name",
           "type"
         ],
+        "allOf": [
+          { "not": { "required": ["api_key_ref", "api_key"] } },
+          { "not": { "required": ["api_key_ref", "api_key_command"] } }
+        ],
         "properties": {
           "name": {
             "type": "string",
@@ -156,6 +160,11 @@
             "enum": ["", "openai", "anthropic", "coddy"],
             "default": "",
             "description": "Client identity for types openai and anthropic. Empty (the default), openai or anthropic keeps the current provider SDK identity (OpenAI/Go or Anthropic/Go); coddy sends Coddy/<running version>. Applies to completions and model listing. Ignored for other provider types."
+          },
+          "api_key_ref": {
+            "type": "string",
+            "description": "The core generates this reference for the host store using 32 lowercase hexadecimal characters. Do not set it by hand or in Settings. Mutually exclusive with api_key and api_key_command. Without a matching host reference, do not use ordinary credentials as a fallback.",
+            "pattern": "^[0-9a-f]{32}$"
           },
           "api_key": {
             "type": "string",
@@ -1679,6 +1688,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
+            "not": { "required": ["token_ref", "token"] },
             "properties": {
               "name": {
                 "type": "string",
@@ -1687,6 +1697,11 @@
               "url": {
                 "type": "string",
                 "description": "Base URL of the remote coddy serve server or relay, e.g. \"https://box.example:12345\"."
+              },
+              "token_ref": {
+                "type": "string",
+                "description": "The core generates this reference for the host store using 32 lowercase hexadecimal characters. Do not set it by hand or in Settings. Mutually exclusive with token. Without a matching host reference, do not use ordinary credentials as a fallback.",
+                "pattern": "^[0-9a-f]{32}$"
               },
               "token": {
                 "type": "string",

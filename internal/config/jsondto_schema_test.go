@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
 
@@ -349,6 +350,26 @@ func TestConfigJSONCoversEveryConfigSection(t *testing.T) {
 	assertJSONCoversYAML(t, reflect.TypeOf(config.Config{}), reflect.TypeOf(config.ConfigJSON{}), "Config")
 }
 
+func TestConfigJSONCredentialMetadataIsServerOwned(t *testing.T) {
+	const body = `{
+		"host_credentials": false,
+		"providers": [{"name":"openai","type":"openai","api_key_ref":"forged","api_key_configured":true}],
+		"httpserver": {"remotes":[{"name":"remote","url":"https://remote.example","token_ref":"forged","token_configured":true,"token_route":"/forged"}]}
+	}`
+	cfg, err := config.ParseAndValidateConfigJSON([]byte(body), config.Paths{Credentials: new(credentials.Host)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Providers[0].APIKeyRef != "" || cfg.HTTPServer.Remotes[0].TokenRef != "" {
+		t.Fatal("JSON input installed a protected credential reference")
+	}
+	dto := config.ConfigToJSONDTO(cfg)
+	p, r := dto.Providers[0], dto.HTTPServer.Remotes[0]
+	if !dto.HostCredentials || p.APIKeyConfigured == nil || *p.APIKeyConfigured || r.TokenConfigured == nil || *r.TokenConfigured || r.TokenRoute != "" {
+		t.Fatal("JSON input overrode server-owned credential metadata")
+	}
+}
+
 func assertJSONCoversYAML(t *testing.T, cfgT, dtoT reflect.Type, prefix string) {
 	t.Helper()
 	jsonFields := map[string]reflect.Type{}
@@ -363,6 +384,12 @@ func assertJSONCoversYAML(t *testing.T, cfgT, dtoT reflect.Type, prefix string) 
 		f := cfgT.Field(i)
 		name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
 		if name == "" || name == "-" {
+			continue
+		}
+		if path := prefix + "." + name; path == "Config.providers.api_key_ref" || path == "Config.httpserver.remotes.token_ref" {
+			if _, present := jsonFields[name]; present || f.Tag.Get("json") != "-" {
+				t.Errorf("%s must be YAML-only", path)
+			}
 			continue
 		}
 		jt, ok := jsonFields[name]

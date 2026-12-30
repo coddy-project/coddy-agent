@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/EvilFreelancer/coddy-agent/credentials"
 	"github.com/EvilFreelancer/coddy-agent/internal/webauth"
 )
 
 // ConfigJSON is the JSON shape for GET/PUT /coddy/config (snake_case keys match YAML).
 type ConfigJSON struct {
+	HostCredentials bool                      `json:"host_credentials,omitempty"`
 	ExtensionValues map[string]map[string]any `json:"extension_values,omitempty"`
 	Extensions      ExtensionsConfig          `json:"extensions,omitempty"`
 	Providers       []ProviderJSON            `json:"providers,omitempty"`
@@ -109,20 +111,21 @@ type InstructionsJSON struct {
 }
 
 // ProviderJSON mirrors ProviderConfig for JSON APIs.
-// Field order and types must match ProviderConfig (direct struct conversion is used below).
 type ProviderJSON struct {
-	Name          string `json:"name"`
-	Type          string `json:"type"`
-	Mode          string `json:"mode,omitempty"`
-	Region        string `json:"region,omitempty"`
-	KimiIdentity  string `json:"kimi_identity,omitempty"`
-	APIBase       string `json:"api_base,omitempty"`
-	UserAgent     string `json:"user_agent,omitempty"`
-	CacheTTL      string `json:"cache_ttl,omitempty"`
-	APIKey        string `json:"api_key,omitempty"`
-	APIKeyCommand string `json:"api_key_command,omitempty"`
-	Proxy         string `json:"proxy,omitempty"`
-	TimeoutMS     int    `json:"timeout_ms,omitempty"`
+	Name             string `json:"name"`
+	Type             string `json:"type"`
+	Mode             string `json:"mode,omitempty"`
+	Region           string `json:"region,omitempty"`
+	KimiIdentity     string `json:"kimi_identity,omitempty"`
+	APIBase          string `json:"api_base,omitempty"`
+	UserAgent        string `json:"user_agent,omitempty"`
+	CacheTTL         string `json:"cache_ttl,omitempty"`
+	APIKey           string `json:"api_key,omitempty"`
+	APIKeyCommand    string `json:"api_key_command,omitempty"`
+	APIKeyConfigured *bool  `json:"api_key_configured,omitempty"`
+	ClearAPIKey      bool   `json:"clear_api_key,omitempty"`
+	Proxy            string `json:"proxy,omitempty"`
+	TimeoutMS        int    `json:"timeout_ms,omitempty"`
 	// UsageLimitsPanel keeps the three states of the YAML key: absent (on),
 	// true, false. omitempty leaves an unset switch out of the document.
 	UsageLimitsPanel *bool `json:"usage_limits_panel,omitempty"`
@@ -492,14 +495,15 @@ type HTTPCORSJSON struct {
 	AllowedOrigins []string `json:"allowed_origins,omitempty"`
 }
 
-// HTTPRemoteJSON mirrors HTTPRemote. Token travels both ways, like a provider's
-// api_key: it is a credential for another server that the page itself presents
-// when it switches to that remote, not one that grants access to this server,
-// which is what the write-only fields are. config_get still redacts it.
+// HTTPRemoteJSON mirrors HTTPRemote. Desktop settings read and write Token.
+// Protected host settings read only its configured state and token route.
 type HTTPRemoteJSON struct {
-	Name  string `json:"name"`
-	URL   string `json:"url"`
-	Token string `json:"token,omitempty"`
+	Name            string `json:"name"`
+	URL             string `json:"url"`
+	Token           string `json:"token,omitempty"`
+	TokenConfigured *bool  `json:"token_configured,omitempty"`
+	ClearToken      bool   `json:"clear_token,omitempty"`
+	TokenRoute      string `json:"token_route,omitempty"`
 }
 
 // SwarmJSON mirrors SwarmConfig. Every credential is write-only: reading the
@@ -627,11 +631,20 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 	out.Extensions.Packages = cloneExtensionPackages(c.Extensions.Packages)
 	out.Extensions.Channels = cloneExtensionChannels(c.Extensions.Channels)
 	out.ExtensionValues = cloneExtensionValues(c.ExtensionValues)
+	out.HostCredentials = c.Paths.Credentials != nil
 	for _, p := range c.Providers {
-		pj := ProviderJSON(p)
-		// Hand the DTO its own copy of the pointer field, as the models do.
-		pj.UsageLimitsPanel = cloneBoolPtr(p.UsageLimitsPanel)
-		pj.Enable = cloneBoolPtr(p.Enable)
+		pj := ProviderJSON{
+			Name: p.Name, Type: p.Type, Mode: p.Mode, Region: p.Region, KimiIdentity: p.KimiIdentity,
+			APIBase: p.APIBase, UserAgent: p.UserAgent, CacheTTL: p.CacheTTL,
+			Proxy: p.Proxy, TimeoutMS: p.TimeoutMS, ACP: p.ACP,
+			UsageLimitsPanel: cloneBoolPtr(p.UsageLimitsPanel), Enable: cloneBoolPtr(p.Enable),
+		}
+		if out.HostCredentials {
+			configured := p.HostKeyConfigured()
+			pj.APIKeyConfigured = &configured
+		} else {
+			pj.APIKey, pj.APIKeyCommand = p.APIKey, p.APIKeyCommand
+		}
 		out.Providers = append(out.Providers, pj)
 	}
 	for _, m := range c.Models {
@@ -802,7 +815,15 @@ func ConfigToJSONDTO(c *Config) *ConfigJSON {
 		},
 	}
 	for _, rm := range c.HTTPServer.Remotes {
-		out.HTTPServer.Remotes = append(out.HTTPServer.Remotes, HTTPRemoteJSON(rm))
+		rj := HTTPRemoteJSON{Name: rm.Name, URL: rm.URL}
+		if out.HostCredentials {
+			configured := rm.TokenRef != "" && rm.host.Configured(remoteToken, rm.credentialTarget(), rm.TokenRef)
+			rj.TokenConfigured = &configured
+			rj.TokenRoute = rm.TokenRoute()
+		} else {
+			rj.Token = rm.Token
+		}
+		out.HTTPServer.Remotes = append(out.HTTPServer.Remotes, rj)
 	}
 	out.Swarm = SwarmJSON{
 		Enabled:                  c.Swarm.Enabled,
@@ -915,9 +936,12 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 	cfg.Extensions.Channels = cloneExtensionChannels(j.Extensions.Channels)
 	cfg.ExtensionValues = cloneExtensionValues(j.ExtensionValues)
 	for _, p := range j.Providers {
-		pc := ProviderConfig(p)
-		pc.UsageLimitsPanel = cloneBoolPtr(p.UsageLimitsPanel)
-		pc.Enable = cloneBoolPtr(p.Enable)
+		pc := ProviderConfig{
+			Name: p.Name, Type: p.Type, Mode: p.Mode, Region: p.Region, KimiIdentity: p.KimiIdentity,
+			APIBase: p.APIBase, UserAgent: p.UserAgent, CacheTTL: p.CacheTTL,
+			APIKey: p.APIKey, APIKeyCommand: p.APIKeyCommand, Proxy: p.Proxy, TimeoutMS: p.TimeoutMS,
+			UsageLimitsPanel: cloneBoolPtr(p.UsageLimitsPanel), Enable: cloneBoolPtr(p.Enable), ACP: p.ACP,
+		}
 		// The settings form seeds every new row from the schema defaults, the
 		// acp block included: only an acp row keeps it.
 		if strings.TrimSpace(pc.Type) != "acp" && strings.TrimSpace(pc.Type) != CursorProviderType {
@@ -1086,7 +1110,7 @@ func JSONDTOToConfig(j *ConfigJSON, paths Paths) *Config {
 		},
 	}
 	for _, rm := range j.HTTPServer.Remotes {
-		cfg.HTTPServer.Remotes = append(cfg.HTTPServer.Remotes, HTTPRemote(rm))
+		cfg.HTTPServer.Remotes = append(cfg.HTTPServer.Remotes, HTTPRemote{Name: rm.Name, URL: rm.URL, Token: rm.Token})
 	}
 	cfg.Swarm = SwarmConfig{
 		Enabled:                  j.Swarm.Enabled,
@@ -1252,8 +1276,8 @@ func ParseAndValidateConfigJSON(data []byte, paths Paths) (*Config, error) {
 }
 
 // ParseConfigJSONPreservingSecrets is like ParseAndValidateConfigJSON but, when current is
-// non-nil, carries write-only secrets that GET /coddy/config redacts (currently the
-// httpserver auth tokens) from current into the incoming config when the payload omitted them.
+// non-nil, carries write-only secrets that GET /coddy/config redacts from current
+// into the incoming config when the payload omitted them.
 // This lets the UI save an edited, redacted config without wiping tokens it never received.
 func ParseConfigJSONPreservingSecrets(data []byte, paths Paths, current *Config) (*Config, error) {
 	j := ConfigJSON{ComputerUse: DefaultComputerUseConfig()}
@@ -1282,6 +1306,11 @@ func ParseConfigJSONPreservingSecrets(data []byte, paths Paths, current *Config)
 		cfg.HTTPServer.Login.OIDC.ClientSecret = ""
 	}
 	applyDefaults(cfg)
+	if paths.Credentials != nil {
+		if err := preserveHostCredentialRefs(cfg, &j, current); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateSubconfigs(cfg); err != nil {
 		return nil, err
 	}
@@ -1537,4 +1566,69 @@ func (i destinationIndex[T]) lookup(addr, name string) (T, bool) {
 		return only[0], true
 	}
 	return zero, false
+}
+
+func preserveHostCredentialRefs(cfg *Config, dto *ConfigJSON, current *Config) error {
+	providerRefs, remoteRefs := map[string]string{}, map[string]string{}
+	if current != nil {
+		for i, p := range current.Providers {
+			target := p.credentialTarget()
+			if _, ok := providerRefs[target]; ok {
+				return fmt.Errorf("current providers[%d]: duplicate credential destination", i)
+			}
+			providerRefs[target] = p.APIKeyRef
+		}
+		for i, r := range current.HTTPServer.Remotes {
+			target := r.credentialTarget()
+			if _, ok := remoteRefs[target]; ok {
+				return fmt.Errorf("current httpserver.remotes[%d]: duplicate credential destination", i)
+			}
+			remoteRefs[target] = r.TokenRef
+		}
+	}
+
+	for i := range cfg.Providers {
+		p := &cfg.Providers[i]
+		if p.APIKeyCommand != "" {
+			return fmt.Errorf("providers[%d].api_key_command is not allowed in protected host settings", i)
+		}
+		clear := dto.Providers[i].ClearAPIKey
+		if strings.TrimSpace(p.APIKey) != "" {
+			if !credentials.ValidValue(p.APIKey) {
+				return fmt.Errorf("providers[%d]: invalid api_key", i)
+			}
+			if clear {
+				return fmt.Errorf("providers[%d]: clear_api_key cannot be combined with api_key", i)
+			}
+			continue
+		}
+		p.APIKey = ""
+		if !clear {
+			p.APIKeyRef = providerRefs[p.credentialTarget()]
+		}
+	}
+	seenRemotes := make(map[string]bool, len(cfg.HTTPServer.Remotes))
+	for i := range cfg.HTTPServer.Remotes {
+		r := &cfg.HTTPServer.Remotes[i]
+		target := r.credentialTarget()
+		if seenRemotes[target] {
+			return fmt.Errorf("httpserver.remotes[%d]: duplicate credential destination", i)
+		}
+		seenRemotes[target] = true
+		clear := dto.HTTPServer.Remotes[i].ClearToken
+		if strings.TrimSpace(r.Token) != "" {
+			if !credentials.ValidValue(r.Token) {
+				return fmt.Errorf("httpserver.remotes[%d]: invalid token", i)
+			}
+			if clear {
+				return fmt.Errorf("httpserver.remotes[%d]: clear_token cannot be combined with token", i)
+			}
+			continue
+		}
+		r.Token = ""
+		if !clear {
+			r.TokenRef = remoteRefs[target]
+		}
+	}
+	return nil
 }

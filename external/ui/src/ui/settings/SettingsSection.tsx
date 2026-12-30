@@ -47,6 +47,7 @@ import { NeuralDeepRegionField } from "./NeuralDeepRegionField";
 import { KimiAuthField } from "./KimiAuthField";
 import { OpenCodeAuthField } from "./OpenCodeAuthField";
 import { MarkdownLineEditor } from "../markdown/MarkdownLineEditor";
+import { UndoIcon } from "../markup/markupIcons";
 import { ModelField } from "./ModelField";
 import { ModelPicker } from "./ModelPicker";
 import { ProviderModelList } from "./ProviderModelList";
@@ -59,6 +60,7 @@ import { ProxySettingField } from "./ProxySettingField";
 import { ReasoningLevelsField } from "./ReasoningLevelsField";
 import {
   defaultForSchema,
+  IconTrash,
   SchemaForm,
   type FieldOverride,
   type JsonSchema,
@@ -376,10 +378,18 @@ export function overrideTexts(
     secondDesc: translate(ignore.desc),
   });
   if (domain === "providers") {
+    if (doc?.host_credentials === true && path === "api_key_command")
+      return false;
     if (path === "proxy") {
       return proxy(SETTINGS_TEXTS.proxyIgnoreSystem);
     }
     const providerType = rowText(parent, "type");
+    if (
+      doc?.host_credentials === true &&
+      path === "api_key" &&
+      !["codex", "acp", "cursor"].includes(providerType)
+    )
+      return { primary: label() };
     if (path === "kimi_identity") return false;
     if (path === "mode" || path === "region") {
       return providerType === "kimi"
@@ -588,6 +598,7 @@ function browserFieldOverride(row: Record<string, unknown>): FieldOverride {
 function providerFieldOverride(
   ctx: FieldOverrideContext,
   onSignedIn: () => void,
+  hostCredentials = false,
 ) {
   const box = boxFor("providers", ctx);
   if (box === false || box === null) {
@@ -600,7 +611,8 @@ function providerFieldOverride(
     const mode = ctx.path === "mode";
     const hasCredential = !!(
       rowText(ctx.parentObj, "api_key").trim() ||
-      rowText(ctx.parentObj, "api_key_command").trim()
+      rowText(ctx.parentObj, "api_key_command").trim() ||
+      (hostCredentials && ctx.parentObj?.api_key_configured === true)
     );
     const value = String(ctx.value || (mode ? "subscription" : "global"));
     return (
@@ -1240,7 +1252,89 @@ function BuiltinSettingsSection(props: {
             return null;
           }
         : key === "providers"
-          ? (ctx) => providerFieldOverride(ctx, refreshSignedInModels)
+          ? (ctx) => {
+              if (
+                doc.host_credentials === true &&
+                ctx.path === "api_key_command"
+              )
+                return false;
+              if (
+                doc.host_credentials === true &&
+                ctx.path === "api_key" &&
+                ctx.parentObj
+              ) {
+                if (
+                  overrideTexts(
+                    "providers",
+                    ctx.path,
+                    ctx.parentObj,
+                    ctx.schema,
+                    doc,
+                  ) === false
+                )
+                  return false;
+                const parent = ctx.parentObj;
+                const clearing = parent.clear_api_key === true;
+                const configured = parent.api_key_configured === true;
+                const action = translate(
+                  clearing ? "settings.auth.undoClear" : "settings.auth.clear",
+                );
+                const label = schemaFieldLabel(
+                  "providers",
+                  ctx.path,
+                  ctx.schema.title,
+                  ctx.path,
+                );
+                return (
+                  <div className="settings-row">
+                    <FieldLabel label={label} />
+                    <div className="settings-secret-input">
+                      <input
+                        className="settings-input"
+                        type="password"
+                        autoComplete="new-password"
+                        aria-label={label}
+                        value={String(ctx.value ?? "")}
+                        placeholder={translate(
+                          clearing
+                            ? "settings.auth.clearPending"
+                            : configured
+                              ? "settings.secret.keep"
+                              : "settings.secret.unset",
+                        )}
+                        onChange={(e) =>
+                          ctx.updateParent?.(parent, {
+                            api_key: e.target.value,
+                            clear_api_key: false,
+                          })
+                        }
+                      />
+                      {(configured || clearing) && (
+                        <button
+                          type="button"
+                          className="settings-btn-icon"
+                          title={action}
+                          aria-label={action}
+                          onClick={() =>
+                            ctx.updateParent?.(parent, {
+                              api_key: "",
+                              clear_api_key: !clearing,
+                            })
+                          }
+                        >
+                          {clearing ? <UndoIcon /> : <IconTrash />}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+              return providerFieldOverride(
+                ctx,
+                refreshSignedInModels,
+                doc.host_credentials === true,
+              );
+            }
           : undefined;
     // Renaming a logical model id must follow through to every model selector,
     // or the saved config becomes invalid ("not found in models list").

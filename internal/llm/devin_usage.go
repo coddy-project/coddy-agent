@@ -76,6 +76,9 @@ type DevinUsage struct {
 // minting one is not just wasted here - it empties the response.
 func DevinUsageForProvider(ctx context.Context, provider config.ProviderConfig, authPath string, cliLogin bool) (*DevinUsage, error) {
 	key, keyErr := provider.EffectiveAPIKeyContextErr(ctx)
+	if keyErr != nil && provider.APIKeyRef != "" {
+		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "credential unavailable"}
+	}
 	cred, err := resolveDevinCredential(key, authPath, cliLogin)
 	if err != nil {
 		kind := ProviderUsageUnauthorized

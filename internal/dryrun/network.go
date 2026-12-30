@@ -374,7 +374,17 @@ func (r *runner) remoteProbes() []probe {
 		}
 		out = append(out, func(ctx context.Context) []Check {
 			base := strings.TrimRight(strings.TrimSpace(rem.URL), "/")
-			token := strings.TrimSpace(rem.Token)
+			if r.req.Cfg.Paths.Credentials != nil {
+				if _, err := rem.ManagedURL(); err != nil {
+					path := "httpserver.remotes[" + rem.Name + "]"
+					return []Check{r.check(StatusWarning, path, path+".url", "invalid managed remote URL: "+shortErr(err), "check the remote URL")}
+				}
+			}
+			token, err := rem.EffectiveToken()
+			if err != nil {
+				path := "httpserver.remotes[" + rem.Name + "]"
+				return []Check{r.check(StatusWarning, path, path+".token_ref", "cannot load the remote token: "+shortErr(err), "re-enter the remote token in Settings")}
+			}
 			a := r.askRemote(ctx, &http.Client{}, base, token)
 			return []Check{r.check(configuredRemoteVerdict(rem, a))}
 		})
@@ -407,6 +417,15 @@ type remoteAnswer struct {
 
 func (r *runner) askRemote(ctx context.Context, hc *http.Client, base, token string) remoteAnswer {
 	var a remoteAnswer
+	if r.req.Cfg != nil && r.req.Cfg.Paths.Credentials != nil {
+		if _, err := (config.HTTPRemote{URL: base}).ManagedURL(); err != nil {
+			a.err = err
+			return a
+		}
+		client := *hc
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		hc = &client
+	}
 	a.status, _, a.err = r.get(ctx, hc, base+"/v1/models", nil, token)
 	if a.err != nil || a.status == http.StatusOK {
 		return a
@@ -450,7 +469,11 @@ func refused(status int) bool {
 // only when asked for, so nothing here is worse than a warning.
 func configuredRemoteVerdict(rem config.HTTPRemote, a remoteAnswer) (Status, string, string, string, string) {
 	path := "httpserver.remotes[" + rem.Name + "]"
-	withToken := strings.TrimSpace(rem.Token) != ""
+	withToken := strings.TrimSpace(rem.Token) != "" || rem.TokenRef != ""
+	tokenPath, tokenFix := path+".token", "set "+path+".token"
+	if rem.TokenRef != "" {
+		tokenPath, tokenFix = path+".token_ref", "update the remote token in Settings"
+	}
 	switch {
 	case a.err != nil:
 		return StatusWarning, path, path + ".url", fmt.Sprintf("cannot reach %s: %s", rem.URL, shortErr(a.err)),
@@ -462,15 +485,15 @@ func configuredRemoteVerdict(rem config.HTTPRemote, a remoteAnswer) (Status, str
 		}
 		return StatusOK, path, path + ".url", msg, ""
 	case a.relay && refused(a.nodesStatus) && withToken:
-		return StatusWarning, path, path + ".token", fmt.Sprintf("the relay %s rejected the token (HTTP %d)", rem.URL, a.nodesStatus),
-			"set " + path + ".token to the relay's client token (its swarm.auth_token)"
+		return StatusWarning, path, tokenPath, fmt.Sprintf("the relay %s rejected the token (HTTP %d)", rem.URL, a.nodesStatus),
+			tokenFix + " to the relay's client token (its swarm.auth_token)"
 	case a.relay:
 		return StatusOK, path, path + ".url", rem.URL + " is a swarm relay; its client token comes from the browser or --remote-token", ""
 	case a.status == http.StatusOK && withToken:
 		return StatusOK, path, path + ".url", rem.URL + " accepts the token", ""
 	case refused(a.status) && withToken:
-		return StatusWarning, path, path + ".token", fmt.Sprintf("%s rejected the token (HTTP %d)", rem.URL, a.status),
-			"set " + path + ".token to the server's httpserver.auth_token"
+		return StatusWarning, path, tokenPath, fmt.Sprintf("%s rejected the token (HTTP %d)", rem.URL, a.status),
+			tokenFix + " to the server's httpserver.auth_token"
 	case a.status == http.StatusNotFound:
 		return StatusWarning, path, path + ".url", fmt.Sprintf("%s answered HTTP 404 and is neither a coddy serve nor a swarm relay", rem.URL),
 			"check " + path + ".url"
