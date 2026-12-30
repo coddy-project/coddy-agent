@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -169,22 +170,28 @@ func TestManagedRemoteForward(t *testing.T) {
 		mobile.HTTPServer.AuthToken = ""
 		mobileSrv := New(&mobile, session.NewManager(&mobile, noopSender{}, nil, log, home, nil), log, home)
 		next := mobileSrv.Handler()
-		app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		app := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if c, err := r.Cookie("native"); err == nil && c.Value == "valid" {
 				r = AuthenticatedHostRequest(r, paths.Credentials)
 			}
 			next.ServeHTTP(w, r)
 		}))
 		defer app.Close()
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := app.Client()
+		client.Jar = jar
 		for cookie, want := range map[string]int{"valid": 200, "wrong": 403} {
 			req, err := http.NewRequest("GET", app.URL+route+"/v1/models", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			req.AddCookie(&http.Cookie{Name: "native", Value: cookie})
+			jar.SetCookies(req.URL, []*http.Cookie{{Name: "native", Value: cookie, Secure: true, HttpOnly: true}})
 			req.Header.Set("Sec-Fetch-Site", "same-origin")
 			req.Header.Set("X-Coddy-Remote", "1")
-			res, err := app.Client().Do(req)
+			res, err := client.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
