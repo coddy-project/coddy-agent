@@ -2365,6 +2365,56 @@ export const messagesRu: Record<string, string> = {
   "nav.more": "Ещё",
   "nav.dashboard": "Дашборд",
 
+  "sessions.archive.importAction": "Импортировать сессию…",
+  "sessions.archive.exportAction": "Экспортировать сессию…",
+  "sessions.archive.importProject": "Импортировать сессию в проект {project}",
+  "sessions.archive.import": "Импорт полного архива сессии",
+  "sessions.archive.export": "Экспорт полного архива сессии",
+  "sessions.archive.importScope":
+    "Восстановите новый чат из полного архива сессии. Экспорт переписки и отчёт для поддержки не подходят для восстановления.",
+  "sessions.archive.exportScope":
+    "Полный архив для продолжения чата. Это не экспорт переписки и не отчёт для поддержки. Запросы, журналы инструментов и вложения могут содержать конфиденциальные данные.",
+  "sessions.archive.node": "Узел: {node}",
+  "sessions.archive.nodeChanged":
+    "Узел сменился. Откройте это действие в истории нужного узла.",
+  "sessions.archive.file": "ZIP-архив",
+  "sessions.archive.preview": "Предпросмотр архива",
+  "sessions.archive.bufferLimit":
+    "Без потоковой записи этот браузер может сохранить не больше 64 МиБ. Повторите попытку в браузере с потоковой записью в выбранный файл.",
+  "sessions.archive.noModel":
+    "Модель из архива недоступна. Настройте модель для чата на этом узле и снова откройте импорт сессии.",
+  "sessions.archive.projectUnavailable":
+    'Проект больше недоступен. Выберите другой проект или вариант "Без проекта".',
+  "sessions.archive.projectsFailed":
+    'Не удалось загрузить проекты. Откройте импорт сессии заново или выберите вариант "Без проекта".',
+  "sessions.archive.projectsLoading": "Загрузка проектов…",
+  "sessions.archive.size": "Файлов: {files} · Размер после распаковки: {bytes}",
+  "sessions.archive.source": "Исходная папка: {cwd} · Модель: {model}",
+  "sessions.archive.excluded": "Исключено: {items}",
+  "sessions.archive.dependencies":
+    "Внешние зависимости не скопированы: {items}",
+  "sessions.archive.missingModel":
+    "Исходная модель недоступна на этом узле. Выберите замену, если есть настроенные модели.",
+  "sessions.archive.destination": "Место восстановления",
+  "sessions.archive.projectFolder":
+    "Папка проекта (если не определится автоматически)",
+  "sessions.archive.projectFolderRequired":
+    "Укажите абсолютный путь к папке проекта и повторите попытку.",
+  "sessions.archive.project": "Проект",
+  "sessions.archive.noProject": "Без проекта",
+  "sessions.archive.folder": "Папка назначения",
+  "sessions.archive.defaultFolder": "Рабочая папка сервера",
+  "sessions.archive.absoluteFolder":
+    "Укажите абсолютный путь на сервере назначения.",
+  "sessions.archive.model": "Модель для восстановления",
+  "sessions.archive.defaultModel": "Сохранить выбор модели из архива",
+  "sessions.archive.working": "Передача архива…",
+  "sessions.archive.error": "Не удалось передать архив: {error}",
+  "sessions.archive.cancelTransfer": "Отменить передачу",
+  "sessions.archive.restore": "Восстановить как новую сессию",
+  "sessions.archive.download": "Скачать архив",
+  "sessions.archive.save": "Сохранить ZIP",
+  "sessions.archive.share": "Поделиться ZIP",
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",
   "sessions.searchPlaceholder": "Заголовки, теги, папки, текст",

@@ -125,6 +125,14 @@ const nodeFetch = vi.fn(
     const path = requested.startsWith(NODE_MOUNT)
       ? requested.slice(NODE_MOUNT.length)
       : requested;
+    if (path.endsWith("/coddy/sessions/import?preview=1"))
+      return new Promise<Response>((_resolve, reject) => {
+        _init?.signal?.addEventListener(
+          "abort",
+          () => reject(_init.signal?.reason),
+          { once: true },
+        );
+      });
     if (path === "/coddy/workspace/groups")
       return json({ groups: [{ id: PROJECT_ID, name: "Storefront" }] });
     if (path === "/coddy/events") return heldStream();
@@ -628,4 +636,68 @@ test("History remembers separate grouping choices for remotes and swarm nodes", 
   await checkHistory("time");
   visit(second);
   await checkHistory("project");
+});
+
+test("archive import uses the authenticated two-hop mount and aborts on a node switch", async () => {
+  const nested = NODE_MOUNT + "/swarm/nodes/nested";
+  setEnv({
+    mode: "remote",
+    baseUrl: nested,
+    token: "archive-token",
+    swarmRelay: RELAY,
+    swarmNode: "worker-a/nested",
+  });
+  history.replaceState(null, "", "/#/?history=1");
+  const proto = HTMLDialogElement.prototype;
+  Object.defineProperties(proto, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+  try {
+    render(
+      <EnvScope>
+        <ConfirmProvider>
+          <App />
+        </ConfirmProvider>
+      </EnvScope>,
+    );
+    fireEvent.click(await screen.findByTestId("sessions-import-header"));
+    const file = new File(["zip"], "story.zip");
+    fireEvent.change(await screen.findByLabelText("ZIP archive"), {
+      target: { files: [file] },
+    });
+    const calls = () =>
+      nodeFetch.mock.calls.filter(([url]) =>
+        String(url).includes("/coddy/sessions/import"),
+      );
+    await waitFor(() => expect(calls()).toHaveLength(1));
+    const [url, init] = calls()[0]!;
+    expect(url).toBe(nested + "/coddy/sessions/import?preview=1");
+    expect(new Headers(init?.headers).get("Authorization")).toBe(
+      "Bearer archive-token",
+    );
+    expect(init?.body).toBe(file);
+    act(() =>
+      setEnv({ mode: "remote", baseUrl: NODE_MOUNT, token: "other-token" }),
+    );
+    await waitFor(() => expect(init?.signal?.aborted).toBe(true));
+    expect(
+      screen.queryByRole("dialog", { name: /import full session archive/i }),
+    ).not.toBeInTheDocument();
+    expect(calls()).toHaveLength(1);
+  } finally {
+    cleanup();
+    Reflect.deleteProperty(proto, "showModal");
+    Reflect.deleteProperty(proto, "close");
+  }
 });

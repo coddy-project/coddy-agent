@@ -96,6 +96,28 @@ beforeEach(() => {
         return new Response(new ReadableStream());
       if (url.pathname === "/coddy/sessions")
         return Response.json({ sessions });
+      if (url.pathname === "/coddy/workspace/groups")
+        return Response.json({ groups: [] });
+      if (url.pathname === "/coddy/sessions/import") {
+        expect(url.searchParams.has("cwd")).toBe(false);
+        const preview = url.searchParams.has("preview");
+        const row = {
+          id: preview ? "source" : "restored",
+          title: "Imported",
+          cwd: preview ? "/source" : "/destination",
+        };
+        if (!preview) sessions.push(row);
+        return Response.json(
+          {
+            ...row,
+            model: "local",
+            files: 1,
+            bytes: 42,
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+          { status: preview ? 200 : 201 },
+        );
+      }
       if (init?.method === "DELETE") return Response.json({}, { status: 500 });
       if (url.pathname.endsWith("/workspace")) {
         const body = JSON.parse(String(init?.body));
@@ -335,4 +357,46 @@ test("deleting the active draft does not recreate it on leaving", async () => {
   expect(field().value).toBe("");
   expect(files()).toBe("");
   expect(readClientDraftSessions()).toEqual([]);
+});
+
+test("restoring an archive opens its new id without consuming a workspace draft", async () => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+  try {
+    await plus("/a/repo");
+    type("draft still here");
+    attach("one.txt");
+    if (!screen.queryByTestId("sessions"))
+      fireEvent.click(screen.getByText("History"));
+    fireEvent.click(await screen.findByTestId("sessions-import-header"));
+    fireEvent.change(await screen.findByLabelText("ZIP archive"), {
+      target: { files: [new File(["zip"], "story.zip")] },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Restore as new session" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("owner")).toHaveTextContent("restored"),
+    );
+    expect(field().value).toBe("");
+    await plus("/a/repo");
+    expect(field().value).toBe("draft still here");
+    expect(files()).toBe("one.txt");
+  } finally {
+    cleanup();
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
+  }
 });

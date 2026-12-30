@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Transfer a Coddy session archive</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow { grid-template-columns: repeat(4, 1fr); gap: 36px; }
+      .flow .box { min-height: 100px; }
+    </style>
+  </head>
+  <body style="--width: 1160px">
+    <h1>Transfer a Coddy session archive</h1>
+    <div class="cols flow">
+      <section>
+        <h2>1. Source chat</h2>
+        <div class="box blue" id="chat">Export session<span class="sub">Snapshot the saved data of an idle root chat.</span></div>
+      </section>
+      <section>
+        <h2>2. Portable ZIP</h2>
+        <div class="box amber" id="zip">Archive v1<span class="sub">Manifest and allowed session files. The checkout stays on the source server.</span></div>
+      </section>
+      <section>
+        <h2>3. Destination project</h2>
+        <div class="box blue" id="preview">Import session<span class="sub">Preview the archive and check the destination folder and model.</span></div>
+      </section>
+      <section>
+        <h2>4. New chat</h2>
+        <div class="box green" id="restore">Restore as new session<span class="sub">New session IDs. No turn starts until you send a message.</span></div>
+      </section>
+    </div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#chat", to: "#zip", color: "amber" },
+        { from: "#zip", to: "#preview", color: "blue" },
+        { from: "#preview", to: "#restore", color: "green" }
+      ]);
+    </script>
+  </body>
+</html>

@@ -797,8 +797,7 @@
   background: mix-text(6%);
 }
 
-/* One control per row, not a strip of them: the actions have room for their
-   words inside the menu it opens, and the title keeps the width the icons took. */
+/* Row actions share the menu trigger’s footprint and interaction states. */
 .session-row-menu-trigger {
   opacity: 0.38;
   flex-shrink: 0;
@@ -1111,4 +1110,85 @@
   border: 0;
   padding: 6px 2px;
   font-size: 13px;
+}
+
+.sessions-archive-head-action {
+  margin-inline-start: auto;
+}
+
+.sessions-archive-import-icon {
+  display: inline-flex;
+  transform: rotate(180deg);
+}
+
+dialog.session-archive-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color-scheme: inherit;
+
+  &::backdrop {
+    background: var(--coddy-overlay-scrim-bg);
+  }
+
+  .session-archive-body {
+    display: flex;
+    flex-direction: column;
+    gap: inherit;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  p {
+    margin: 0 0 6px;
+  }
+  fieldset {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    margin: 0;
+    border: 1px solid mix-text(18%);
+    border-radius: 8px;
+  }
+  label {
+    display: grid;
+    gap: 4px;
+  }
+  input,
+  select {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    min-height: 36px;
+    padding: 6px 8px;
+    border: 1px solid mix-text(18%);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+  }
+  ::file-selector-button {
+    margin-inline-end: 8px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 5px;
+    background: mix-text(10%);
+    color: inherit;
+    font: inherit;
+  }
+  progress {
+    display: block;
+    width: 100%;
+  }
+  .confirm-dialog-actions {
+    flex: none;
+  }
 }

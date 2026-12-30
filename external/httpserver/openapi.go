@@ -6014,6 +6014,7 @@ func openAPISpec() map[string]interface{} {
 	mergeWallpaperOpenAPI(doc)
 	mergeResponsesOpenAPI(doc)
 	mergeExtensionsOpenAPI(doc)
+	mergeSessionArchiveOpenAPI(doc)
 	return doc
 }
 

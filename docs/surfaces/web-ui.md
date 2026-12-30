@@ -783,6 +783,8 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 
 ## Session list
 
+In **History**, choose **Export session…** on a chat row or **Import session…** in a project heading. The **History** heading and empty view also offer import. Check the preview before downloading the ZIP or restoring the archive as a new session. See [Session export](../features/session-export.md#transfer-a-session-archive).
+
 ![History grouped by folder, with a plus on the heading](../assets/sessions-history-grouping-dark-1280.png)
 
 *Grouped by folder: the heading is the folder name, and the plus beside it starts a new chat in that workspace. The pinned row sits on top under Pinned*

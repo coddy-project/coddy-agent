@@ -5714,18 +5714,7 @@ export function App() {
     }
   });
 
-  async function newChatInProject(id: string) {
-    projectReadRef.current?.abort();
-    const request = new AbortController();
-    projectReadRef.current = request;
-    const route = window.location.href;
-    const environment = switchGeneration();
-    const stillCurrent = () =>
-      !request.signal.aborted &&
-      route === window.location.href &&
-      environment === switchGeneration() &&
-      isAppEnvironment();
-    setProjectStartError(null);
+  function projectLookupPaths(id: string) {
     const paths = new Set<string>();
     for (const row of [...sessions, ...groupHints]) {
       if (row.workspaceGroupId !== id) continue;
@@ -5738,8 +5727,27 @@ export function App() {
         if (main) paths.add(main);
       }
     }
+    return paths;
+  }
+
+  async function newChatInProject(id: string) {
+    projectReadRef.current?.abort();
+    const request = new AbortController();
+    projectReadRef.current = request;
+    const route = window.location.href;
+    const environment = switchGeneration();
+    const stillCurrent = () =>
+      !request.signal.aborted &&
+      route === window.location.href &&
+      environment === switchGeneration() &&
+      isAppEnvironment();
+    setProjectStartError(null);
     try {
-      const project = await resolveSavedProject(id, paths, request.signal);
+      const project = await resolveSavedProject(
+        id,
+        projectLookupPaths(id),
+        request.signal,
+      );
       if (!stillCurrent()) return;
       if (project) startSavedProject(project);
       else
@@ -9215,7 +9223,42 @@ export function App() {
     return rows;
   }, [activeEnv, configuredRemotes, sessionsOrigin, t]);
 
+  const archiveScope = switchGeneration();
+  const archiveEnv = getEnv();
+  const archiveOwner = environmentKey(archiveEnv);
+  const archiveScopeMatches = () =>
+    archiveScope === switchGeneration() &&
+    archiveOwner === environmentKey(getEnv());
+  const archiveFetch: typeof fetch = (path, init) => {
+    if (!archiveScopeMatches())
+      return Promise.reject(new Error(t("sessions.archive.nodeChanged")));
+    // The fetch shim supplies the owning environment's full API prefix and authentication.
+    return fetch(path, init);
+  };
   const sessionPanelShared = {
+    archive: {
+      scope: `${archiveScope}:${archiveOwner}`,
+      node:
+        archiveEnv.mode === "remote"
+          ? archiveEnv.swarmNode || archiveEnv.name || archiveEnv.baseUrl
+          : window.location.host,
+      models: llmModelIds,
+      request: archiveFetch,
+      resolveProject: async (id: string, signal: AbortSignal) =>
+        (
+          await resolveSavedProject(
+            id,
+            projectLookupPaths(id),
+            signal,
+            archiveFetch,
+          )
+        )?.path,
+      onImported: ({ id }: { id: string }) => {
+        if (!archiveScopeMatches()) return;
+        pickSession(id);
+        void loadSessionsList(true);
+      },
+    },
     sessionId: sidebarActiveId,
     namingSessionIds,
     permissionPendingSessionIds: permissionPendingSids,

@@ -187,6 +187,13 @@ func (m *Manager) StatisticsImportStatus() (statistics.Settings, error) {
 }
 
 func (m *Manager) importStatisticsSession(s *statistics.Store, id string, before time.Time) error {
+	// An imported chat starts with another installation's usage. All turns
+	// made here already have live events; never backfill the foreign prefix.
+	if _, err := os.Stat(filepath.Join(m.store.SessionPath(id), importedMarker)); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	snap, err := m.store.ReadSnapshot(id)
 	if err != nil {
 		return err

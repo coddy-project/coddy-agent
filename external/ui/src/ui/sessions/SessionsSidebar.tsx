@@ -1,9 +1,13 @@
 import { SchedulerIconPlus } from "../scheduler/schedulerToolbarIcons";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
+  type ComponentType,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -25,6 +29,7 @@ import {
 } from "./projectFilter";
 import { appNavHrefDraft, appNavHrefSession } from "../scheduler/hashRoute";
 import { isClientDraftSessionId } from "./draftSessions";
+import { useRailEscapeStep } from "../nav/railEscape";
 import { sameTabInAppNavClick } from "../nav/sameTabInAppNav";
 import {
   groupSessions,
@@ -52,7 +57,30 @@ import {
   sessionRowShowsErrorUnseen,
   sessionRowShowsUnreadDot,
 } from "./sessionRowActivity";
+import { IconDownload } from "../settings/icons";
+import type { ArchiveIntent } from "./SessionArchiveDialog";
+import type { ArchiveRequest, ArchiveSummary } from "./sessionArchive";
 import type { SessionRow } from "./types";
+
+function ArchiveDialogLoadError() {
+  const { t } = useT();
+  return (
+    <p className="sessions-empty" role="alert">
+      {t("sessions.archive.error", { error: t("changes.invalidResponse") })}
+    </p>
+  );
+}
+
+type ArchiveDialogProps = ComponentProps<
+  typeof import("./SessionArchiveDialog").SessionArchiveDialog
+>;
+
+const SessionArchiveDialog = lazy<ComponentType<ArchiveDialogProps>>(() =>
+  import("./SessionArchiveDialog").then(
+    ({ SessionArchiveDialog }) => ({ default: SessionArchiveDialog }),
+    () => ({ default: ArchiveDialogLoadError }),
+  ),
+);
 
 /** How far a mouse press travels before it is a drag of a pinned row, not a click. */
 const PIN_DRAG_SLOP_PX = 4;
@@ -164,6 +192,17 @@ export function SessionsSidebar(props: {
   /** Extra classes on the root aside (e.g. offset when Scheduler is docked). */
   className?: string;
   onClose?: () => void;
+  archive?: {
+    node: string;
+    scope: string;
+    request: ArchiveRequest;
+    resolveProject: (
+      id: string,
+      signal: AbortSignal,
+    ) => Promise<string | undefined>;
+    models: string[];
+    onImported: (summary: ArchiveSummary, projectId: string) => void;
+  };
   onPick: (id: string) => void;
   onTitleSave?: (id: string, title: string) => void;
   onDelete: (id: string) => void;
@@ -291,10 +330,37 @@ export function SessionsSidebar(props: {
   const sortKey: SessionSortKey = props.sortKey ?? "updated";
   const projectFilter: SessionProjectFilter =
     props.projectFilter ?? DEFAULT_PROJECT_FILTER;
+  const [archiveSelection, setArchiveSelection] = useState<{
+    intent: ArchiveIntent;
+    scope: string;
+  }>();
+  const archiveScope = props.archive?.scope;
+  const archiveIntent =
+    archiveSelection?.scope === archiveScope
+      ? archiveSelection?.intent
+      : undefined;
+  useRailEscapeStep(
+    "history",
+    isOpen && archiveIntent ? () => setArchiveSelection(undefined) : null,
+  );
+  const selectArchive = (intent: ArchiveIntent) => {
+    if (archiveScope !== undefined)
+      setArchiveSelection({ intent, scope: archiveScope });
+  };
+  const openImport = (projectId?: string) =>
+    selectArchive(
+      projectId ? { kind: "import", projectId } : { kind: "import" },
+    );
   const [savedProjects, setSavedProjects] = useState<HistoryProject[]>();
+  useEffect(() => {
+    setArchiveSelection(undefined);
+    setSavedProjects(undefined);
+  }, [archiveScope]);
   const [projectsFailed, setProjectsFailed] = useState(false);
   const needsProjects =
-    groupMode === "project" || (filtersOpen && !!props.onProjectFilterChange);
+    groupMode === "project" ||
+    archiveIntent?.kind === "import" ||
+    (filtersOpen && !!props.onProjectFilterChange);
   useEffect(() => {
     if (!isOpen || !needsProjects) return;
     let pending: AbortController | undefined;
@@ -323,7 +389,7 @@ export function SessionsSidebar(props: {
       pending?.abort();
       window.removeEventListener(savedProjectsChanged, readProjects);
     };
-  }, [isOpen, needsProjects]);
+  }, [isOpen, needsProjects, archiveScope]);
   const extensionFilters = useExtensionSessionFilters();
   // An extension predicate needs the actual row, not just its grouping fields.
   const hints = extensionFilters.some((f) => f.filter)
@@ -885,8 +951,38 @@ export function SessionsSidebar(props: {
             ) : null}
           </a>
         )}
+        {props.archive && !isClientDraftSessionId(s.id) && (
+          <button
+            type="button"
+            className="session-row-menu-trigger session-row-export"
+            data-testid={`session-export-${s.id}`}
+            title={t("sessions.archive.exportAction")}
+            aria-label={t("sessions.archive.exportAction")}
+            onClick={(event) => {
+              event.stopPropagation();
+              selectArchive({ kind: "export", id: s.id });
+            }}
+          >
+            <IconDownload />
+          </button>
+        )}
         {(() => {
           const items: SessionRowMenuItem[] = [];
+          if (props.archive) {
+            if (!isClientDraftSessionId(s.id))
+              items.push({
+                key: "export",
+                label: t("sessions.archive.exportAction"),
+                testId: `session-menu-export-${s.id}`,
+                onPick: () => selectArchive({ kind: "export", id: s.id }),
+              });
+            items.push({
+              key: "import",
+              label: t("sessions.archive.importAction"),
+              testId: `session-menu-import-${s.id}`,
+              onPick: () => openImport(s.workspaceGroupId),
+            });
+          }
           if (onPin) {
             items.push({
               key: "pin",
@@ -1018,11 +1114,41 @@ export function SessionsSidebar(props: {
       data-testid="sessions"
       data-variant="drawer"
     >
+      {archiveIntent && props.archive && (
+        <Suspense fallback={null}>
+          <SessionArchiveDialog
+            key={props.archive.scope}
+            intent={archiveIntent}
+            {...props.archive}
+            projects={savedProjects}
+            projectsFailed={projectsFailed}
+            onClose={() => setArchiveSelection(undefined)}
+            onImported={(summary, projectId) => {
+              props.archive?.onImported(summary, projectId);
+              setArchiveSelection(undefined);
+            }}
+          />
+        </Suspense>
+      )}
       <div className="sessions-head">
         <div className="panel-title-row">
           <span>{t("sessions.history")}</span>
           <PanelHelp page="surfaces/web-ui#session-list" />
         </div>
+        {props.archive && (
+          <button
+            className="session-group-new sessions-archive-head-action"
+            type="button"
+            data-testid="sessions-import-header"
+            onClick={() => openImport()}
+            title={t("sessions.archive.importAction")}
+            aria-label={t("sessions.archive.importAction")}
+          >
+            <span className="sessions-archive-import-icon">
+              <IconDownload />
+            </span>
+          </button>
+        )}
         <button
           type="button"
           className="sessions-close"
@@ -1134,6 +1260,16 @@ export function SessionsSidebar(props: {
         {!props.error && visibleSessions.length === 0 && !props.hasMore ? (
           <div className="sessions-empty" data-testid="sessions-empty">
             {t("sessions.empty")}
+            {props.archive && (
+              <button
+                type="button"
+                className="sessions-page-more"
+                data-testid="sessions-import-empty"
+                onClick={() => openImport()}
+              >
+                {t("sessions.archive.importAction")}
+              </button>
+            )}
           </div>
         ) : null}
         {groupMode === "none" && !visibleSessions.some((s) => s.pinned)
@@ -1148,6 +1284,8 @@ export function SessionsSidebar(props: {
                 !pending && (!group.rows.length || collapsed.has(group.key));
               const label = groupLabel(group);
               const newChat = newChatAction(group, label);
+              const importProjectId =
+                !projectsFailed && chatProjectIds.get(group.key);
               return (
                 <div
                   className={`session-group${group.key === "pinned" ? " is-pinned" : ""}`}
@@ -1197,6 +1335,24 @@ export function SessionsSidebar(props: {
                         className="session-group-caret"
                       />
                     </button>
+                    {props.archive && importProjectId && (
+                      <button
+                        type="button"
+                        className="session-group-new"
+                        data-testid={`session-group-import-${group.key}`}
+                        onClick={() => openImport(importProjectId)}
+                        title={t("sessions.archive.importProject", {
+                          project: label,
+                        })}
+                        aria-label={t("sessions.archive.importProject", {
+                          project: label,
+                        })}
+                      >
+                        <span className="sessions-archive-import-icon">
+                          <IconDownload />
+                        </span>
+                      </button>
+                    )}
                     {newChat ? (
                       <button
                         type="button"

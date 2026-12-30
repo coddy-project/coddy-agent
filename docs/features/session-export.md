@@ -2,6 +2,36 @@
 
 The built-in `/export` command writes the current conversation to a file inside the session workspace. It runs the way `/compact` and `/plugin` do: deterministically, without a model turn, on every prompt surface (the console TUI, ACP editors, the web UI composer, `POST /v1/responses`). The command follows qwen-code's `/export`; the trimming options follow the export dialog of OpenCode-based tools such as Kilo Code.
 
+## Transfer a session archive
+
+Use a full session archive to resume a chat on another Coddy server or restore a saved copy. `/export` and `coddy sessions export` still write transcripts with the same defaults and options. Coddy cannot restore transcripts or support reports.
+
+1. In **History**, choose **Export session…** on the chat row. If the chat is busy, wait for the turn and background tasks to finish. Check the preview and choose **Download archive** or **Save ZIP**.
+2. On the destination server, choose **Import session…** in the project heading. You can also start from the **History** heading or the empty **History** view and choose **No project** if you want to restore without a project. Select the ZIP, preview it, and check the destination folder and model. If the archived model is unavailable, choose an available one.
+3. Choose **Restore as new session**. Coddy assigns new session IDs and leaves the original chat unchanged. Import does not start a model turn or restart tasks. To continue, send a message in the restored chat.
+
+![Archive import preview with the destination folder and model](../assets/session-export/import-preview-dark-1280.png)
+
+*Check the destination folder and model before restoring the session.*
+
+![Session archive transfer from source chat to preview and restore on the destination server](../assets/diagrams/session-archive.png)
+
+### Archive format and scope
+
+An archive uses classic ZIP without ZIP64 or comments. The root `manifest.json` identifies the format as `coddy.session`, version `1`, and lists each portable file by relative path, byte size and SHA-256 digest. Coddy rejects unsupported archive versions. The payload can include the saved transcript, tool calls and results, uploaded files and artifacts, plans and todos, saved background task logs, and nested subagent sessions. It can carry historical session statistics, but Coddy does not backfill them into the destination server's spending statistics. New turns count as local usage.
+
+The archive covers one root chat. It does not copy files from the primary project folder, worktrees or external folders, or copy server configuration. Recreate any workspace dependencies on the destination. Source paths in the preview are for reference. Runtime state, permission grants and overrides, locks and provider handles do not carry over. The manifest lists unrecognized files skipped during export under `excluded`.
+
+Coddy checks the manifest, digests and allowed path layout. It rejects unsafe paths, links, unexpected entries and untrusted system-role messages. SHA-256 verifies integrity, not authorship. Import only archives from sources you trust. The ZIP is not encrypted or scrubbed of sensitive content. Prompts, tool logs and attachments may contain credentials or private data.
+
+### Limits
+
+- 10,000 ZIP entries excluding the manifest and 256 sessions including the root and its nested subagents;
+- 1 GiB unpacked and 512 MiB per file, with 64 MiB limits for messages, the UI log and the rewind tail;
+- 4 MiB for the manifest and other parsed metadata; JSON documents have a limit of 32,768 array elements along with other structural checks.
+
+Without a streaming save picker, the browser falls back to a Blob download capped at 64 MiB. Use the [HTTP API](../reference/http-api.md#portable-session-archives) with `curl` for larger downloads.
+
 ## Usage
 
 ```text

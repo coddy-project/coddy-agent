@@ -33,11 +33,12 @@ export async function resolveSavedProject(
   id: string,
   paths: Iterable<string>,
   signal: AbortSignal,
+  request: typeof fetch = fetch,
 ): Promise<SavedProjectStart | null> {
   let failure: Error | undefined;
   for (const path of paths) {
     signal.throwIfAborted();
-    const res = await fetch(
+    const res = await request(
       `/coddy/workspace/group?path=${encodeURIComponent(path)}&projectId=${encodeURIComponent(id)}`,
       { signal },
     );

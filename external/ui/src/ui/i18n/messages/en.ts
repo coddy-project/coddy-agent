@@ -2277,6 +2277,54 @@ export const messagesEn: Record<string, string> = {
   "nav.more": "More",
   "nav.dashboard": "Dashboard",
 
+  "sessions.archive.importAction": "Import session…",
+  "sessions.archive.exportAction": "Export session…",
+  "sessions.archive.importProject": "Import session into {project}",
+  "sessions.archive.import": "Import full session archive",
+  "sessions.archive.export": "Export full session archive",
+  "sessions.archive.importScope":
+    "Restore a new chat from a full session archive. Transcript exports and support reports cannot be restored.",
+  "sessions.archive.exportScope":
+    "A full, resumable archive, not a transcript export or support report. Prompts, tool logs and attachments may contain sensitive information.",
+  "sessions.archive.node": "Node: {node}",
+  "sessions.archive.nodeChanged":
+    "The owning node changed. Reopen this action from History on the intended node.",
+  "sessions.archive.file": "ZIP archive",
+  "sessions.archive.preview": "Preview archive",
+  "sessions.archive.bufferLimit":
+    "This browser can save at most 64 MiB without streaming. Use a browser with a streaming file picker and try again.",
+  "sessions.archive.noModel":
+    "The archive model is unavailable. Configure a chat model on this node in Settings, then reopen Import session.",
+  "sessions.archive.projectUnavailable":
+    "This project is no longer available. Select another project or explicitly choose No project.",
+  "sessions.archive.projectsFailed":
+    "Could not load projects. Reopen Import session to retry or explicitly choose No project.",
+  "sessions.archive.projectsLoading": "Loading projects…",
+  "sessions.archive.size": "Files: {files} · Unpacked size: {bytes}",
+  "sessions.archive.source": "Source folder: {cwd} · Model: {model}",
+  "sessions.archive.excluded": "Excluded: {items}",
+  "sessions.archive.dependencies": "External dependencies not copied: {items}",
+  "sessions.archive.missingModel":
+    "The source model is unavailable on this node. Select a replacement if one is configured.",
+  "sessions.archive.destination": "Restore destination",
+  "sessions.archive.projectFolder": "Project folder (auto-detect if possible)",
+  "sessions.archive.projectFolderRequired":
+    "Enter the absolute folder for this project and retry.",
+  "sessions.archive.project": "Project",
+  "sessions.archive.noProject": "No project",
+  "sessions.archive.folder": "Destination folder",
+  "sessions.archive.defaultFolder": "Server working directory",
+  "sessions.archive.absoluteFolder":
+    "Enter an absolute path on the destination server.",
+  "sessions.archive.model": "Destination model",
+  "sessions.archive.defaultModel": "Use archived model preference",
+  "sessions.archive.working": "Transferring archive…",
+  "sessions.archive.error": "Archive transfer failed: {error}",
+  "sessions.archive.cancelTransfer": "Cancel transfer",
+  "sessions.archive.restore": "Restore as new session",
+  "sessions.archive.download": "Download archive",
+  "sessions.archive.save": "Save ZIP",
+  "sessions.archive.share": "Share ZIP",
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
   "sessions.searchPlaceholder": "Titles, tags, folders, messages",
