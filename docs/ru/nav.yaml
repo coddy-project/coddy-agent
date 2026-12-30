@@ -304,6 +304,12 @@ pages:
     en:
       title: "OpenCode"
       summary: "Using the OpenCode Go and Console gateways with account login or a service account key - model protocols, client headers and gateway selection."
+  features/provider-consent.md:
+    title: "Согласие на передачу данных провайдерам"
+    summary: "Как приложение со встроенным Coddy проверяет согласие перед каждым запросом к провайдеру и какие операции блокирует после отзыва согласия."
+    en:
+      title: "Consent to share data with providers"
+      summary: "How an embedding app checks consent before each provider request and what withdrawal stops."
   features/acp-provider.md:
     title: "ACP-агент как модель"
     summary: "Локальный ACP-агент (Claude Code, Codex, OpenCode, ZCode, Pi, другой Coddy) в роли модели - блок acp, одна сессия агента на сессию Coddy, запросы разрешений агента, режимы \"План\" и \"Чат\", процесс агента."

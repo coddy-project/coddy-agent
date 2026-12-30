@@ -205,3 +205,17 @@ func BenchmarkCodexPersistentHistory(b *testing.B) {
 		})
 	}
 }
+func BenchmarkProviderDispatch(b *testing.B) {
+	req, err := http.NewRequestWithContext(b.Context(), http.MethodGet, "https://example.org/v1/models", nil)
+	if err != nil {
+		b.Fatal(err)
+	}
+	reply := &http.Response{StatusCode: 200, Body: http.NoBody}
+	tr := httpTraceTransport{inner: diagnosticRoundTripFunc(func(*http.Request) (*http.Response, error) { return reply, nil })}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := tr.RoundTrip(req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
