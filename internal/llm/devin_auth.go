@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 )
 
 // Devin (Cognition) sign-in and credentials. A Devin account is reached
@@ -785,6 +786,10 @@ func DevinSignIn(ctx context.Context, proxyOrClient any, authPath string, opts D
 		}
 	}()
 
+	webapp := envOr(EnvDevinWebappURL, devinDefaultWebapp)
+	if err := providerconsent.CheckBrowserLogin(webapp); err != nil {
+		return DevinAccount{}, err
+	}
 	if opts.Paste != nil {
 		go func() {
 			sc := bufio.NewScanner(opts.Paste)
@@ -812,7 +817,7 @@ func DevinSignIn(ctx context.Context, proxyOrClient any, authPath string, opts D
 	q.Set("prompt", "select_account")
 	q.Set("code_challenge", challenge)
 	q.Set("code_challenge_method", "S256")
-	authURL := envOr(EnvDevinWebappURL, devinDefaultWebapp) + "/auth/cli/continue?" + q.Encode()
+	authURL := webapp + "/auth/cli/continue?" + q.Encode()
 	if opts.OnPrompt != nil {
 		opts.OnPrompt(DevinLoginPrompt{AuthURL: authURL, RedirectURI: redirectURI})
 	}

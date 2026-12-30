@@ -22,6 +22,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/decisioncatalog"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 )
 
 // NeuralDeep hub sign-in. Two flows share the stored credential:
@@ -397,6 +398,9 @@ func NeuralDeepSignIn(ctx context.Context, hub string, hc *http.Client, authPath
 	authURL := fmt.Sprintf("%s/api/cli/auth/start?port=%d&state=%s&client=%s",
 		hub, port, url.QueryEscape(state), url.QueryEscape(NeuralDeepClientID))
 	if onPrompt != nil {
+		if err := providerconsent.CheckBrowserLogin(authURL); err != nil {
+			return "", err
+		}
 		onPrompt(NeuralDeepLoginPrompt{AuthURL: authURL})
 	}
 

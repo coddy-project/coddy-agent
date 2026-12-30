@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
 )
 
 const (
@@ -72,6 +73,9 @@ func grokBinary() string {
 func grokClientVersion(ctx context.Context) (string, error) {
 	if v := strings.TrimSpace(os.Getenv("CODDY_GROK_CLIENT_VERSION")); v != "" {
 		return v, nil
+	}
+	if err := providerconsent.Check(providerconsent.Recipient{Kind: providerconsent.GrokCLI}); err != nil {
+		return "", err
 	}
 	bin := grokBinary()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
