@@ -239,6 +239,16 @@
   font-size: 13px;
 }
 
+.terminal-load-error {
+  inset: 12% 12px auto;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  flex-direction: row;
+  padding: 12px;
+  font: 14px $coddy-sans;
+}
+
 .terminal-error {
   flex: none;
   padding: 5px 12px;

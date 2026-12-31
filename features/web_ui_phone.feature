@@ -33,7 +33,7 @@ Feature: The web UI on a phone
     Then the brand gives way and the top bar icons never slide over it
     And the start screen never widens the page
 
-  Scenario: The top bar folds Dashboard and Scheduler into More
+  Scenario: The start screen folds Dashboard and Scheduler into More
     Then a phone bar keeps History, the environment and More
     And a relay bar adds the swarm beside the environment
     And the menu lists Dashboard, Scheduler and the other available panels, with sign-out last
@@ -71,5 +71,13 @@ Feature: The web UI on a phone
   Scenario: Reading a growing answer with the phone keyboard open
     Then the phone chat follows and jumps to the newest message without scrolling the document
 
-  Scenario: Reading a conversation on a phone
-    Then a vertical swipe folds the chat title and the reverse swipe restores it
+  Scenario: Reading and writing in a phone chat
+    Then the phone can hide and restore chat tools while writing
+    And the phone opens the chat canvas on demand without replacing the draft
+
+  Scenario: Choosing a folder in a new chat
+    Then a new phone chat offers the folder menu before the workspace loads
+
+  Scenario: Opening a file and returning to the folder on a phone
+    Then a phone opening a file uses the compact bar before the transcript arrives
+    And on a phone reopening Files shows the tree and keeps remembered tabs

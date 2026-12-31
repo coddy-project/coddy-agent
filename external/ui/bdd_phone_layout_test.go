@@ -9,6 +9,7 @@ import (
 )
 
 func TestWebUIPhoneFeature(t *testing.T) {
+	const phoneChat = "src/ui/chat/phoneChatTitle.test.tsx"
 	const composer = "src/ui/chat/Composer.test.tsx"
 	const layout = "src/ui/phoneLayoutCss.test.ts"
 	const nav = "src/ui/nav/NavRail.test.tsx"
@@ -19,8 +20,20 @@ func TestWebUIPhoneFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "web_ui_phone",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
-			sc.Step(`^a vertical swipe folds the chat title and the reverse swipe restores it$`, func() error {
-				return runVitestScenario("src/ui/chat/phoneChatTitle.test.tsx", "a vertical swipe folds the chat title and the reverse swipe restores it")
+			sc.Step(`^a phone opening a file uses the compact bar before the transcript arrives$`, func() error {
+				return runVitestScenario(phoneChat, "a phone opening a file uses the compact bar before the transcript arrives")
+			})
+			sc.Step(`^on a phone reopening Files shows the tree and keeps remembered tabs$`, func() error {
+				return runVitestScenario("src/ui/files/FilesView.test.tsx", "on a phone reopening Files shows the tree and keeps remembered tabs")
+			})
+			sc.Step(`^a new phone chat offers the folder menu before the workspace loads$`, func() error {
+				return runVitestScenario(phoneChat, "a new phone chat offers the folder menu before the workspace loads")
+			})
+			sc.Step(`^the phone can hide and restore chat tools while writing$`, func() error {
+				return runVitestScenario(phoneChat, "the phone can hide and restore chat tools while writing")
+			})
+			sc.Step(`^the phone opens the chat canvas on demand without replacing the draft$`, func() error {
+				return runVitestScenario(phoneChat, "the phone opens the chat canvas on demand without replacing the draft")
 			})
 			sc.Step(`^on a phone the live line shows a short plural task count and still opens the Tasks panel$`, func() error {
 				return runVitestScenario("src/ui/messages/TurnTasksSegment.phone.test.tsx", "phone task counts live uses a compact count and keeps the panel action")

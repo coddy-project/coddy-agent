@@ -50,6 +50,7 @@
     min-height: 0;
     overflow-y: auto !important;
     overscroll-behavior-y: contain;
+    padding-top: 0;
     padding-bottom: 0;
   }
 
@@ -58,62 +59,158 @@
     padding-bottom: 6px;
   }
 
-  // Keep the title in flow while it moves. Resizing the scrollport during
-  // a gesture would move the paragraph under the reader's finger.
   html[data-phone-chat-scroll="inner"] {
     --coddy-mobile-bar-h: calc(56px + env(safe-area-inset-top, 0px));
     --coddy-top-rhythm: 4px;
   }
   html[data-phone-chat-scroll="inner"] .rail-pill {
     height: 48px;
-    padding-block: 3px;
+    padding: 3px 4px;
+    gap: 2px;
     border-radius: 16px;
+    .rail-brand {
+      padding-inline: 3px;
+    }
+    .rail-nav-hit:not(.rail-new-chat, .is-active, :hover, :focus-visible) {
+      border-color: transparent;
+      background: transparent;
+      box-shadow: none;
+    }
+    .rail-middle {
+      gap: 2px;
+    }
+    .phone-chat-tools-toggle {
+      order: 6;
+    }
+    .rail-more-menu {
+      max-height: calc(100dvh - var(--coddy-mobile-bar-h) - 24px);
+      overflow-y: auto;
+    }
+  }
+  html[data-phone-chat-scroll="inner"] .chat-header {
+    padding: 3px 46px 3px 10px;
+    .chat-title {
+      min-width: 52px;
+    }
+    .chat-title-btn {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    .chat-views {
+      margin-left: 2px;
+      min-width: 0;
+      flex-shrink: 1;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    min-height: 48px;
+  }
+  .phone-canvas-notice {
+    position: absolute;
+    top: calc(100% + 4px);
+    inset-inline: 8px 48px;
+    padding: 8px;
+    border-radius: 12px;
+    background: var(--coddy-canvas-gradient-top);
+    color: var(--text);
+    text-align: center;
+    pointer-events: none;
+  }
+  .phone-chat-tools-toggle {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    .coddy-chevron {
+      scale: 1.35;
+    }
+    &:active {
+      background: mix-text(8%);
+    }
+  }
+  html[data-phone-chat-scroll="inner"] .chat-title-column {
+    position: relative;
+    .phone-chat-tools-toggle {
+      position: absolute;
+      top: 4px;
+      right: 3px;
+    }
+  }
+  // Free the row immediately. Only its paint slides out, not the scroll anchor.
+  html[data-phone-chat-scroll="inner"] .chat-scroll-sticky-head[inert] {
+    height: 0;
+    padding: 0;
+    visibility: hidden;
+    pointer-events: none;
   }
   @media (prefers-reduced-motion: no-preference) {
     html[data-phone-chat-scroll="inner"] .chat-scroll-sticky-head {
       transition:
-        transform 150ms ease-out,
-        opacity 120ms ease-out;
+        transform 160ms ease-out,
+        opacity 140ms;
+      &[inert] {
+        opacity: 0;
+        transform: translateX(65%);
+        transition:
+          transform 160ms ease-in,
+          opacity 140ms,
+          visibility 0s 160ms;
+      }
     }
   }
-  html[data-phone-chat-scroll="inner"]
-    .chat-scroll-sticky-head.is-reading:not(:focus-within),
-  html[data-phone-chat-scroll="inner"]
-    .chat-stack:has(textarea#composer:focus)
-    .chat-scroll-sticky-head {
-    transform: translateY(-100%);
-    opacity: 0;
-    pointer-events: none;
-  }
-  html[data-phone-chat-scroll="inner"] .chat-header {
-    padding: 3px 8px;
+  // The collapse button needs a clear strip even halfway through a reply.
+  html[data-phone-chat-scroll="inner"] .chat-stack.is-writing .messages-inner {
+    visibility: hidden;
   }
   // Put prompt history beside the title instead of reserving a gutter
   // along every message in the transcript.
   html[data-phone-chat-scroll="inner"]
     .chat-title-column:has(.prompt-rail)
     .chat-header {
-    padding-right: 40px;
+    padding-right: 86px;
   }
   html[data-phone-chat-scroll="inner"] .prompt-rail {
     top: 50%;
-    right: 6px;
+    right: 43px;
     transform: translateY(-50%);
+    .prompt-rail-button {
+      width: 40px;
+      padding-right: 10px;
+    }
   }
   html[data-phone-chat-scroll="inner"]
     .chat-scroll:has(.prompt-rail)
     .messages-inner {
     padding-inline-end: 0;
   }
-  html[data-phone-chat-scroll="inner"]
-    .chat-bottom
-    .composer-wrap-docked:not(.composer-wrap--expanded) {
+  html[data-phone-chat-scroll="inner"] .chat-bottom .composer-wrap-docked {
     textarea#composer {
+      height: 44px;
       min-height: 44px;
     }
     .composer-bar {
       padding-block: 4px;
     }
+  }
+
+  [data-phone-workspace] .workspace-bar .workspace-bar-repo {
+    min-width: min(96px, 32%);
+  }
+  html[data-phone-chat-scroll="inner"] .workspace-bar {
+    padding: 0 6px;
+    .workspace-bar-repo {
+      min-height: 40px;
+    }
+    gap: 4px;
   }
 
   html[data-phone-chat-scroll="inner"] .chat-scroll-tail {

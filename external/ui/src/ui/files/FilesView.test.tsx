@@ -801,6 +801,29 @@ test("on a phone the window shows the file it was opened on, and a file picked i
   expect(screen.queryByTestId("files-tree")).toBeNull();
 });
 
+test("on a phone reopening Files shows the tree and keeps remembered tabs", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width: 599px"),
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }));
+  const first = render(view({ initialPath: "notes.txt" }));
+  await screen.findByText("first note");
+  first.unmount();
+
+  const onNavigate = vi.fn();
+  render(view({ onNavigate }));
+  expect(onNavigate).not.toHaveBeenCalled();
+  expect(screen.getByTestId("files-tree")).toBeTruthy();
+  fireEvent.click(screen.getByTestId("files-toggle-tree"));
+  expect(await screen.findByText("first note")).toBeTruthy();
+});
+
 test("an open file revalidates on focus and reports a concurrent rewrite", async () => {
   render(view({ initialPath: "notes.txt" }));
   await screen.findByText("first note");

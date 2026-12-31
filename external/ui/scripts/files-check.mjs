@@ -1906,6 +1906,18 @@ async function scenarioTouch(sid) {
   const t = await openPage({ width: 390, height: 844, touch: true });
   const { page, context } = t;
   await page.goto(`${RELAY}/#/s/${sid}`);
+  await page.getByTestId("phone-chat-tools-toggle").waitFor({ timeout: 15000 });
+  await page.getByTestId("nav-more").tap();
+  await page.getByTestId("nav-chat-tasks").tap();
+  await page.getByTestId("bgtasks-list-empty").waitFor();
+  await page.getByTestId("bgtasks-panel-close").tap();
+  await page.getByTestId("bgtasks-panel").waitFor({ state: "detached" });
+  check(
+    "the phone opens empty Tasks from More and closes them with one tap",
+    !(await page.getByTestId("nav-chat-tasks").isVisible()),
+  );
+  // The tablet keeps the empty Tasks button and its tooltip in the header.
+  await page.setViewportSize({ width: 600, height: 844 });
   const tasks = page.getByTestId("chat-views-tasks");
   await tasks.waitFor({ timeout: 15000 });
   const tip = () =>
@@ -1930,6 +1942,7 @@ async function scenarioTouch(sid) {
     "no tooltip comes back when the panel has gone from over the button",
     (await tip()) === "0",
   );
+  await page.setViewportSize({ width: 390, height: 844 });
   // History keeps the band every drawer of the stacked shell keeps, the
   // Scheduler's dock included: 10px from the sides, under the top strip, 14px
   // from the foot. It used to stop 30% of the screen above the foot, to leave
@@ -2061,40 +2074,28 @@ async function scenarioPhone(sid) {
       .isVisible()
       .catch(() => false)),
   );
-  // On a phone Files and Terminal are their icons alone, in the 40px square of
-  // the top bar, and Background tasks the dot, all beside the title, which
-  // keeps its room.
   await p.page.keyboard.press("Escape");
   await until("the window put away", async () => (await win.count()) === 0);
-  const phoneButtons = await viewButtons(p.page);
-  const [pf, pterm, pt] = phoneButtons;
+  const toggle = p.page.getByTestId("phone-chat-tools-toggle");
+  const folder = p.page.getByTestId("workspace-bar-repo");
+  const box = await toggle.boundingBox();
   check(
-    "on a phone Files and Terminal are 40px icons and Tasks the dot, beside the title, inside the header",
-    phoneButtons.length === 3 &&
-      phoneButtons.every(
-        (b) =>
-          b.inHeader &&
-          b.besideTitle &&
-          Math.round(b.box.height) === 40 &&
-          b.box.right <= 390,
-      ) &&
-      pf.text === "" &&
-      pf.icon === 18 &&
-      Math.round(pf.box.width) === 40 &&
-      pterm.text === "" &&
-      pterm.icon === 18 &&
-      Math.round(pterm.box.width) === 40 &&
-      pt.dot &&
-      pt.text === "" &&
-      Math.round(pt.box.width) === 40 &&
-      new Set(phoneButtons.map((b) => Math.round(b.box.top))).size === 1,
-    JSON.stringify(
-      phoneButtons.map((b) => [b.id, b.text, b.icon, b.dot, b.box]),
-    ),
+    "a phone keeps the title toggle but no empty view buttons",
+    (await viewButtons(p.page)).length === 0 &&
+      box?.width >= 40 &&
+      box.height >= 40 &&
+      box.x + box.width <= 390,
   );
-  await p.page.getByTestId("chat-views-files").click();
-  await win.waitFor();
-  check("on a phone the Files button opens the window", true);
+  await p.page.getByTestId("nav-more").click();
+  check(
+    "More holds Canvas and empty Tasks",
+    (await p.page.getByTestId("nav-chat-canvas").isVisible()) &&
+      (await p.page.getByTestId("nav-chat-tasks").isVisible()),
+  );
+  await p.page.keyboard.press("Escape");
+  await folder.click();
+  await win.getByTestId("files-tree").waitFor();
+  check("the phone folder opens the tree even with a remembered file", true);
   await p.page.keyboard.press("Escape");
   await until("the window put away", async () => (await win.count()) === 0);
   // On a tablet the dock and the window are both sheets: the window opens over

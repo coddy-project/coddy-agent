@@ -360,7 +360,6 @@ import {
 } from "./scheduler/hashRoute";
 import { DocsView } from "./docs/DocsView";
 import { FilesView, type CanvasFocus } from "./files/FilesView";
-import { TerminalPanel } from "./terminal/TerminalPanel";
 import type { CanvasPrompt } from "./canvas/CanvasBoard";
 import { onOpenCanvas } from "./canvas/canvasBus";
 import { hasDrawGuard, leaveDraw } from "./canvas/drawGuard";
@@ -429,6 +428,24 @@ import type {
   SubagentPermissionEvent,
 } from "./chat/serverEvents";
 
+function TerminalLoadError({ onClose }: { onClose: () => void }) {
+  const { t } = useT();
+  return (
+    <div className="terminal-panel terminal-actions terminal-load-error">
+      <span role="alert">{t("terminal.loadFailed")}</span>
+      <button type="button" onClick={onClose}>
+        {t("common.close")}
+      </button>
+    </div>
+  );
+}
+
+const TerminalPanel = lazy(() =>
+  import("./terminal/TerminalPanel").then(
+    ({ TerminalPanel }) => ({ default: TerminalPanel }),
+    () => ({ default: TerminalLoadError }),
+  ),
+);
 const Settings = lazy(() =>
   import("./settings/Settings").then(({ Settings }) => ({ default: Settings })),
 );
@@ -10185,12 +10202,14 @@ export function App() {
             it stands over whatever else is open and nothing closes it but its
             own control. */}
         {terminalOpen && sessionId.trim() ? (
-          <TerminalPanel
-            key={`terminal:${sessionId}`}
-            sessionId={sessionId}
-            workspacePath={workspaceCtx?.path || chatWorkspace}
-            onClose={() => setTerminalOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <TerminalPanel
+              key={`terminal:${sessionId}`}
+              sessionId={sessionId}
+              workspacePath={workspaceCtx?.path || chatWorkspace}
+              onClose={() => setTerminalOpen(false)}
+            />
+          </Suspense>
         ) : null}
 
         {/* After the dock, so on the stacked shell, where both are sheets over

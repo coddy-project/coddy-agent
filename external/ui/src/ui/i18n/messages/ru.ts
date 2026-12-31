@@ -2556,6 +2556,8 @@ export const messagesRu: Record<string, string> = {
   "chat.newChat": "Новый чат",
   "chat.namingChat": "Придумываю название чата…",
   "chat.chatTitleAriaLabel": "Заголовок чата",
+  "chat.hideTitle": "Скрыть заголовок чата",
+  "chat.showTitle": "Показать заголовок чата",
   "chat.views.label": "Панели этого чата",
   "chat.views.filesTitle": "Файлы рабочей папки ({key})",
   "chat.archived.notice":
@@ -3162,6 +3164,8 @@ export const messagesRu: Record<string, string> = {
   "files.title": "Файлы",
   "terminal.title": "Терминал",
   "terminal.open": "Открыть терминал",
+  "terminal.loadFailed":
+    "Не удалось загрузить терминал. Обновите страницу, чтобы повторить попытку.",
   "terminal.close": "Закрыть терминал",
   "terminal.restart": "Перезапустить",
   "terminal.starting": "запуск…",

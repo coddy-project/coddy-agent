@@ -226,7 +226,9 @@ try {
     // The title rests one stack gap below the inset, but once pinned it is
     // one top-rhythm step below the bar (specs/ui/layout.md, Top rhythm).
     if (empty.stacked) {
-      const pinned = near(empty.stickyHead.top, empty.stickyTop);
+      const pinned =
+        empty.phoneChatScroll === "inner" ||
+        near(empty.stickyHead.top, empty.stickyTop);
       const expectedGap = pinned
         ? empty.rhythm
         : empty.mobileInset + empty.stackGap - empty.pill.bottom;
@@ -246,6 +248,21 @@ try {
         near(empty.blockTop - empty.expand.bottom, 10),
       `control ${empty.expand.top.toFixed(0)}-${empty.expand.bottom.toFixed(0)} centre ${centre(empty.expand).toFixed(1)}, composer top ${empty.blockTop.toFixed(0)}, wand centre ${centre(empty.wand).toFixed(1)}`,
     );
+    if (empty.phoneChatScroll === "inner") {
+      await page.fill(
+        "#composer",
+        "A draft that wraps without Return. ".repeat(5),
+      );
+      const wrapped = await geometry(page);
+      check(
+        `${at}: wrapping grows the editor without covering the chat tools`,
+        wrapped.field.height > floor &&
+          wrapped.expand.top > wrapped.head.bottom &&
+          (await page
+            .locator('[data-testid="phone-chat-tools-toggle"]')
+            .isVisible()),
+      );
+    }
     await page.fill("#composer", "one\ntwo\nthree\nfour");
     const four = await geometry(page);
     check(
@@ -287,9 +304,32 @@ try {
     check(
       `${at}: expanded, header, control and card stand one step apart`,
       near(open.expand.top - open.head.bottom, open.rhythm) &&
-        near(open.card.top - open.expand.bottom, open.rhythm),
-      `header->control ${(open.expand.top - open.head.bottom).toFixed(1)}, control->card ${(open.card.top - open.expand.bottom).toFixed(1)}, step ${open.rhythm}`,
+        near(open.blockTop - open.expand.bottom, open.rhythm),
+      `header->control ${(open.expand.top - open.head.bottom).toFixed(1)}, control->card ${(open.blockTop - open.expand.bottom).toFixed(1)}, step ${open.rhythm}`,
     );
+    if (open.phoneChatScroll === "inner") {
+      const toggle = '[data-testid="phone-chat-tools-toggle"]';
+      await page.tap(toggle);
+      await page.waitForFunction(
+        () => document.querySelector(".chat-scroll-sticky-head").inert,
+      );
+      await page.waitForTimeout(100);
+      const hidden = await geometry(page);
+      check(
+        `${at}: folding the tools gives the expanded editor their space`,
+        hidden.field.height > open.field.height &&
+          hidden.expand.top >= hidden.pill.bottom &&
+          hidden.draft === open.draft,
+      );
+      await page.tap(toggle);
+      await page.waitForTimeout(100);
+      const restored = await geometry(page);
+      check(
+        `${at}: the tools reopen above the expanded editor`,
+        near(restored.head.bottom + restored.rhythm, restored.expand.top) &&
+          near(restored.field.height, open.field.height),
+      );
+    }
     // The skills picker opens inside the expanded field, at its foot, and
     // dims nothing.
     await page.fill("#composer", "/");

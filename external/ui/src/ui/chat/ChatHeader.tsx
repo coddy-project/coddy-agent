@@ -1,61 +1,9 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import {
-  subscribePhone,
-  snapshotPhone,
-  serverSnapshotPhone,
-} from "../shellBreakpoint";
+import { useEffect, useRef, useState } from "react";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import { useT } from "../i18n/I18nProvider";
 import { countTasks } from "../tasks/taskStatus";
 import type { BackgroundTask } from "../tasks/types";
 import { filesShortcutLabel } from "../files/filesHotkey";
-
-// Follow the reader's gesture, not scrollTop: streaming, restoring history and
-// prepending older messages all scroll the port without a gesture.
-function usePhoneTitle() {
-  const ref = useRef<HTMLElement>(null);
-  const phone = useSyncExternalStore(
-    subscribePhone,
-    snapshotPhone,
-    serverSnapshotPhone,
-  );
-  useEffect(() => {
-    if (!phone || document.documentElement.dataset.telegramMiniApp === "true")
-      return;
-    const head = ref.current?.closest(".chat-scroll-sticky-head");
-    const port = head?.closest<HTMLElement>(".chat-scroll");
-    if (!port || !head) return;
-    let start: Touch | undefined;
-    function begin(event: TouchEvent) {
-      start = event.touches.length === 1 ? event.touches[0] : undefined;
-    }
-    function move(event: TouchEvent) {
-      if (!start || event.touches.length !== 1) {
-        start = undefined;
-        return;
-      }
-      const point = event.touches[0];
-      if (!point) return;
-      const dy = point.clientY - start.clientY;
-      if (Math.abs(dy) < 16) return;
-      if (
-        Math.abs(dy) > Math.abs(point.clientX - start.clientX) &&
-        !head?.querySelector("input")
-      ) {
-        head?.classList.toggle("is-reading", dy < 0);
-      }
-      start = point;
-    }
-    port.addEventListener("touchstart", begin, { passive: true });
-    port.addEventListener("touchmove", move, { passive: true });
-    return () => {
-      port.removeEventListener("touchstart", begin);
-      port.removeEventListener("touchmove", move);
-      head.classList.remove("is-reading");
-    };
-  }, [phone]);
-  return ref;
-}
 
 export function ChatHeader(props: {
   title: string;
@@ -76,6 +24,7 @@ export function ChatHeader(props: {
   tasksOpen?: boolean;
   /** Opens the window of the session's files. */
   onOpenFiles?: () => void;
+  hideEmptyTasks?: boolean;
   /** The files window is open. */
   filesOpen?: boolean;
   /** Opens the terminal under the chat. */
@@ -83,7 +32,6 @@ export function ChatHeader(props: {
   terminalOpen?: boolean;
 }) {
   const { t } = useT();
-  const headerRef = usePhoneTitle();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(props.title || "");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -104,7 +52,7 @@ export function ChatHeader(props: {
   const canEdit = !!props.editable && !!props.onTitleSave;
 
   return (
-    <header ref={headerRef} className="chat-header">
+    <header className="chat-header">
       {props.subagentName !== undefined && (
         <span className="chat-child-badge" title={props.subagentName}>
           <span>{props.subagentName || t("chat.subagentBadge")}</span>
@@ -167,6 +115,7 @@ export function ChatHeader(props: {
       </div>
       {props.onOpenTasks ? (
         <HeaderViews
+          hideEmptyTasks={props.hideEmptyTasks === true}
           tasks={props.tasks ?? []}
           onOpenTasks={props.onOpenTasks}
           tasksOpen={props.tasksOpen === true}
@@ -184,25 +133,12 @@ export function ChatHeader(props: {
 
 type ViewId = "tasks" | "files" | "terminal";
 
-/**
- * The views of a chat in its header - its files, its background tasks - as a
- * row of buttons at the right of the sticky header, the way the views of a
- * session sit at the top of Claude's app. They are icons at every width, as a
- * phone always showed them: Files is its icon alone, the size of the rail's, in
- * a square of the top bar's size. Background tasks come last, at the right
- * edge: the dot and the running / total count of the control the header always
- * had, the dot in the accent while work is in flight, and the word only while
- * there are no counts yet. The edits open from git's count in the bar over the
- * composer, not from here. The full name is in the tooltip everywhere. A button opens its
- * view and, pressed again, puts it away; the button of a view on show is
- * pressed (aria-pressed: brighter text, border and ground, the way the Tasks
- * control always marked its open panel).
- */
 function HeaderViews(props: {
   tasks: BackgroundTask[];
   onOpenTasks: () => void;
   tasksOpen: boolean;
   onOpenFiles?: () => void;
+  hideEmptyTasks?: boolean;
   filesOpen: boolean;
   onOpenTerminal?: () => void;
   terminalOpen: boolean;
@@ -237,12 +173,13 @@ function HeaderViews(props: {
       run: props.onOpenTerminal,
     });
   }
-  views.push({
-    id: "tasks",
-    name: tasksName,
-    pressed: props.tasksOpen,
-    run: props.onOpenTasks,
-  });
+  if (!props.hideEmptyTasks || total)
+    views.push({
+      id: "tasks",
+      name: tasksName,
+      pressed: props.tasksOpen,
+      run: props.onOpenTasks,
+    });
 
   return (
     <div

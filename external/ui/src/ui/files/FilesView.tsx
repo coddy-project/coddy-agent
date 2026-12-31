@@ -164,8 +164,7 @@ export function FilesView(props: {
   }));
   // On a phone a file asked for by its address shows at once, not under the tree.
   const [treeOpen, setTreeOpen] = useState(
-    () =>
-      !(onPhone() && (props.initialPath || openFilesMemory.get(key)?.active)),
+    () => !(onPhone() && props.initialPath),
   );
   const [expandedWindow, setExpandedWindow] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -272,10 +271,10 @@ export function FilesView(props: {
     openFilesMemory.set(key, { tabs, active, lines: kept });
   }, [key, tabs, active, lines]);
 
-  // Opened without a file, the window shows the one it was on; the address
-  // learns it, so a reload comes back to it.
+  // A phone opens on the tree. Writing the remembered tab into its address
+  // would turn a folder visit into a direct file visit.
   useEffect(() => {
-    if (!props.initialPath && active)
+    if (!props.initialPath && active && !onPhone())
       props.onNavigate?.(active, lines[active] || 1);
     // Once, as the window opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
