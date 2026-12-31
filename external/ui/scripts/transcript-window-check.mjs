@@ -594,11 +594,16 @@ const browser = await launcher.launch(
 );
 
 /** A page with CPU throttling, a long task recorder and request log. */
-async function openPage(viewport, { throttle = THROTTLE, init } = {}) {
+async function openPage(
+  viewport,
+  { throttle = THROTTLE, init, serviceWorkers = "allow" } = {},
+) {
   // English whatever the machine's locale: the steps find controls by their
   // English names ("Retry"), which a Russian system locale renamed.
   const context = await browser.newContext({
     viewport,
+    // In WebKit a controlled page can bypass page.route and rewind the real fixture.
+    serviceWorkers,
     deviceScaleFactor: 1,
     locale: "en-US",
   });
@@ -969,7 +974,7 @@ async function scenarioPhone() {
 async function scenarioEditIndex() {
   const { context, page } = await openPage(
     { width: 1280, height: 900 },
-    { throttle: 1 },
+    { throttle: 1, serviceWorkers: "block" },
   );
   const rewinds = [];
   await page.route("**/rewind", async (route) => {
@@ -1013,7 +1018,7 @@ async function scenarioRetry() {
   // A failed read of the page above waits for the reader: no read every frame.
   const { context, page, requests } = await openPage(
     { width: 1280, height: 900 },
-    { throttle: 1 },
+    { throttle: 1, serviceWorkers: "block" },
   );
   let fail = true;
   await page.route("**/messages?limit=80&before=*", (route) =>
@@ -1140,6 +1145,24 @@ async function scenarioShort() {
   check(
     "short session: no read of an older page",
     messagesReads(requests, SHORT).every((q) => !q.includes("before=")),
+  );
+  // At the start of a fully loaded chat, folding the title can clamp
+  // scrollTop to zero. Restoring it should put the reader back on the same line.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const toggle = page.getByTestId("phone-chat-tools-toggle");
+  await toggle.waitFor();
+  const port = page.locator("#messages");
+  await port.evaluate((el) => {
+    el.scrollTop = 20;
+  });
+  await toggle.click();
+  const folded = await port.evaluate((el) => el.scrollTop);
+  await toggle.click();
+  const restored = await port.evaluate((el) => el.scrollTop);
+  check(
+    "short session: restoring the phone title preserves a partial scroll near the top",
+    folded === 0 && Math.abs(restored - 20) <= 1,
+    `folded ${folded}, restored ${restored}`,
   );
   await context.close();
 }

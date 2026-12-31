@@ -27,12 +27,16 @@ import { UsageBanner } from "./UsageBanner";
 import type { ProviderUsage } from "./providerUsage";
 import { PromptHistory } from "./PromptHistory";
 import { usePromptRecall } from "./usePromptRecall";
+import {
+  PhoneTitleToggle,
+  usePublishPhoneChatTools,
+} from "../nav/phoneChatTools";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
 import type { QueuedMessage, QueueMode } from "./Composer";
 import type { MessageListProps } from "../messages/MessageList";
 import type { BackgroundTask } from "../tasks/types";
-import { countRunningTasks, isAwaitingPermission } from "../tasks/taskStatus";
+import { countTasks, isAwaitingPermission } from "../tasks/taskStatus";
 import { finishedToolCalls } from "../changes/toolActivity";
 import { useWorkingCopy } from "../changes/workingCopy";
 import { WorkspaceBar } from "./WorkspaceBar";
@@ -315,8 +319,8 @@ export function ChatScreen(props: {
     props.onSubagentMessage !== undefined;
   const isEmpty = props.items.length === 0 && !childChat;
   // One count for the live line and the header control.
-  const runningTasks = useMemo(
-    () => countRunningTasks(props.backgroundTasks ?? []),
+  const { running: runningTasks, total: taskCount } = useMemo(
+    () => countTasks(props.backgroundTasks ?? []),
     [props.backgroundTasks],
   );
   const showSkeleton = isEmpty && !!props.sessionLoading;
@@ -350,11 +354,43 @@ export function ChatScreen(props: {
     serverSnapshotPhone,
   );
   // Telegram sets its launch marker before React mounts and keeps its own dock.
+  const phoneWorkspace =
+    phoneTier && document.documentElement.dataset.telegramMiniApp !== "true";
+  // A direct file link opens before the messages arrive. Keep its window at
+  // the same inset while the transcript loads underneath.
   const phoneChatInner =
-    phoneTier &&
-    !isEmpty &&
-    document.documentElement.dataset.telegramMiniApp !== "true";
+    phoneWorkspace && (!isEmpty || props.filesOpen === true);
   const mobileDocScroll = stackedShell && !phoneChatInner;
+  const [toolsFolded, setToolsFolded] = useState(false);
+  const folded = phoneChatInner && toolsFolded;
+  const readingAnchor = useRef<{ top: number; height?: number } | null>(null);
+  const toggleTools = useCallback(() => {
+    const port = messagesRef.current;
+    if (port && port.scrollTop > 0) {
+      readingAnchor.current = {
+        top: port.scrollTop,
+        height: port.scrollHeight,
+      };
+    }
+    setToolsFolded((v) => !v);
+  }, []);
+  usePublishPhoneChatTools(phoneChatInner && !isEmpty, {
+    restore: folded ? toggleTools : undefined,
+    canvas: childChat ? undefined : props.sessionId,
+    tasks: folded || !taskCount ? props.onOpenBackgroundTasks : undefined,
+  });
+  useLayoutEffect(() => {
+    const port = messagesRef.current;
+    const anchor = readingAnchor.current;
+    if (!port || !anchor) return;
+    const delta =
+      anchor.height === undefined ? 0 : port.scrollHeight - anchor.height;
+    const top = anchor.top + delta;
+    port.scrollTop = Math.max(0, top);
+    // At the start we cannot scroll past zero. Keep the original position
+    // for the return trip unless the reader has moved on.
+    readingAnchor.current = folded && top <= 0 ? { top: anchor.top } : null;
+  }, [folded]);
   const touchOnly = useSyncExternalStore(
     subscribeTouchOnly,
     snapshotTouchOnly,
@@ -405,8 +441,11 @@ export function ChatScreen(props: {
   // The band between the chat header and the docked block: the quote button
   // keeps in it, and the expanded composer grows up to its top.
   const headerBottom = useCallback(
-    () => titleColumnRef.current?.getBoundingClientRect().bottom ?? 0,
-    [],
+    () =>
+      folded
+        ? (messagesRef.current?.getBoundingClientRect().top ?? 0)
+        : (titleColumnRef.current?.getBoundingClientRect().bottom ?? 0),
+    [folded],
   );
   const dockTop = useCallback(
     () =>
@@ -738,6 +777,8 @@ export function ChatScreen(props: {
     openingRef.current = true;
     setShowScrollToBottom(false);
     setComposerExpanded(false);
+    readingAnchor.current = null;
+    setToolsFolded(false);
   }, [props.sessionId, cancelTranscriptJump]);
 
   useEffect(() => {
@@ -902,7 +943,11 @@ export function ChatScreen(props: {
 
   useEffect(() => {
     if (isEmpty) return;
-    const onScroll = () => syncTranscriptPosition();
+    const onScroll = () => {
+      if (readingAnchor.current && messagesRef.current?.scrollTop)
+        readingAnchor.current = null;
+      syncTranscriptPosition();
+    };
     if (mobileDocScroll) {
       window.addEventListener("scroll", onScroll, { passive: true });
       return () => window.removeEventListener("scroll", onScroll);
@@ -1066,30 +1111,45 @@ export function ChatScreen(props: {
   // composer, whose count opens the edits window. Every finished tool call may
   // have written a file.
   const workingCopy = useWorkingCopy(props.sessionId ?? "", {
-    // Outside a git repository there is no count to show, and no plate.
+    // A folder outside git has no edits count.
     enabled: !!props.onOpenEdits && props.workspaceCtx?.is_git_repo !== false,
     toolActivity: finishedToolCalls(props.items),
   });
-  // Once the chat runs, where it works is a fact rather than a choice: a plate
-  // joined to the top of the composer card names it.
-  // The plate of a running chat is git's - the repository, the branch, the
-  // count - so a folder outside any repository has none, unless the session
-  // has a goal: the plate carries the goal mark (left of the count), and then
-  // names the folder alone.
-  const hasGoal = !!props.goalActions && !!props.goal;
-  const workspaceCtx = props.workspaceCtx;
+  // The session owns its folder. A phone keeps it within reach even without
+  // git and while the server is resolving the new chat's workspace.
+  const workspaceCtx =
+    props.workspaceCtx ??
+    (phoneWorkspace && props.onWorkspacePickFolder
+      ? {
+          path: props.chatWorkspacePath ?? "",
+          name: props.chatWorkspacePath
+            ? ""
+            : t(
+                props.workspaceLocked
+                  ? "files.showTree"
+                  : "workspace.folderPicker",
+              ),
+          is_git_repo: false,
+          is_worktree: false,
+        }
+      : null);
+  const openFiles = props.sessionId
+    ? (props.onOpenFiles ?? (() => openWorkspaceFile()))
+    : undefined;
+  const lockedFolder =
+    !readOnlyNotice && props.sessionId && props.workspaceLocked && workspaceCtx;
+  const browseFolder = phoneWorkspace && lockedFolder ? openFiles : undefined;
   const workspaceBar =
-    !readOnlyNotice &&
-    props.sessionId &&
-    props.workspaceLocked &&
-    workspaceCtx &&
-    (workspaceCtx.is_git_repo ||
-      hasGoal ||
-      !!workspaceCtx.group?.folders?.length)
+    lockedFolder &&
+    (browseFolder ||
+      workspaceCtx.is_git_repo ||
+      (props.goalActions && props.goal) ||
+      workspaceCtx.group?.folders?.length)
       ? (goalMark: ReactNode) => (
           <WorkspaceBar
             context={workspaceCtx}
             workingCopy={workingCopy}
+            onBrowseFiles={browseFolder}
             onOpenEdits={props.onOpenEdits}
             goal={goalMark}
           />
@@ -1106,9 +1166,6 @@ export function ChatScreen(props: {
         : null,
     [props.sessionId, props.chatWorkspacePath],
   );
-  const openFiles = props.sessionId
-    ? (props.onOpenFiles ?? (() => openWorkspaceFile()))
-    : undefined;
 
   const messageListProps: Omit<
     MessageListProps,
@@ -1214,7 +1271,10 @@ export function ChatScreen(props: {
     .join(" ");
 
   const main = (
-    <main className={mainClassName}>
+    <main
+      className={mainClassName}
+      data-phone-workspace={phoneWorkspace || undefined}
+    >
       {props.workspaceTabs}
       {slots.region("workspace.header")}
       {showSkeleton ? (
@@ -1320,6 +1380,7 @@ export function ChatScreen(props: {
               <Composer
                 value={props.draft}
                 isEmpty={true}
+                cardTop={phoneWorkspace ? workspaceBar : undefined}
                 providerUsage={props.providerUsage ?? null}
                 attachedFiles={attachedFiles}
                 onAttachedFilesChange={setAttachedFiles}
@@ -1428,7 +1489,7 @@ export function ChatScreen(props: {
                   : {})}
                 {...(props.onWorkspacePickFolder
                   ? {
-                      workspaceCtx: props.workspaceCtx ?? null,
+                      workspaceCtx,
                       worktreePref: props.worktreePref ?? false,
                       workspaceLocked: props.workspaceLocked ?? false,
                       workspaceGroupControl: props.workspaceGroupControl,
@@ -1456,7 +1517,11 @@ export function ChatScreen(props: {
         </div>
       ) : (
         <div
-          className="chat-stack"
+          className={
+            composerExpanded && phoneChatInner
+              ? "chat-stack is-writing"
+              : "chat-stack"
+          }
           style={
             {
               "--chat-composer-reserve": `${phoneChatInner ? 0 : composerReserve}px`,
@@ -1469,9 +1534,14 @@ export function ChatScreen(props: {
             aria-live="polite"
             ref={messagesRef}
           >
-            <div className="chat-scroll-sticky-head">
+            <div
+              className="chat-scroll-sticky-head"
+              id="phone-chat-tools"
+              inert={folded}
+            >
               <div className="chat-title-column" ref={titleColumnRef}>
                 <ChatHeader
+                  hideEmptyTasks={phoneChatInner}
                   {...(childChat ? { subagentName: childChat.name } : {})}
                   title={props.title}
                   {...(props.headerTitle !== undefined
@@ -1492,11 +1562,11 @@ export function ChatScreen(props: {
                             : props.onOpenBackgroundTasks,
                         tasksOpen: props.backgroundTasksOpen === true,
 
-                        ...(openFiles
+                        ...(openFiles && !browseFolder
                           ? {
                               onOpenFiles: openFiles,
                               filesOpen: props.filesOpen === true,
-                              ...(props.onOpenTerminal
+                              ...(!phoneChatInner && props.onOpenTerminal
                                 ? {
                                     onOpenTerminal: props.onOpenTerminal,
                                     terminalOpen: props.terminalOpen === true,
@@ -1524,6 +1594,9 @@ export function ChatScreen(props: {
                     }}
                   />
                 ) : null}
+                {phoneChatInner && !folded && (
+                  <PhoneTitleToggle expanded toggle={toggleTools} />
+                )}
                 {slots.region("chat.header")}
               </div>
             </div>
@@ -1763,7 +1836,7 @@ export function ChatScreen(props: {
                     : {})}
                   {...(props.onWorkspacePickFolder
                     ? {
-                        workspaceCtx: props.workspaceCtx ?? null,
+                        workspaceCtx,
                         worktreePref: props.worktreePref ?? false,
                         workspaceLocked: props.workspaceLocked ?? false,
                         workspaceGroupControl: props.workspaceGroupControl,

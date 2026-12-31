@@ -84,17 +84,26 @@ export function useComposerFieldHeight(o: {
   // how much room an expanded composer has.
   useEffect(() => {
     const ta = taRef.current;
+    // A folded phone header changes the space above the editor without
+    // resizing the window or the editor itself.
+    const header = ta
+      ?.closest(".chat-stack")
+      ?.querySelector("#phone-chat-tools");
     let lastWidth = -1;
     const ro =
       typeof ResizeObserver !== "undefined" && ta?.parentElement
         ? new ResizeObserver((entries) => {
-            const w = entries[0]?.contentRect.width ?? -1;
-            if (w === lastWidth) return;
-            lastWidth = w;
+            // Changing the dock from a header notification would resize
+            // another observed block in the same delivery cycle in WebKit.
+            if (entries.some((entry) => entry.target === header)) fitSoon();
+            const field = entries.find((entry) => entry.target !== header);
+            if (!field || field.contentRect.width === lastWidth) return;
+            lastWidth = field.contentRect.width;
             fit();
           })
         : null;
     if (ta?.parentElement) ro?.observe(ta.parentElement);
+    if (header) ro?.observe(header);
     // The docked block's own height: a banner, an attachment or an error
     // rising into it takes room the field has to give back, or the block
     // rides over the chat header. Refitting is safe on any change of it: the

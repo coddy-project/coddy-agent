@@ -56,3 +56,30 @@ describe("splitNavItems", () => {
     expect([...bar, ...menu].sort()).toEqual([...everything].sort());
   });
 });
+
+describe("splitNavItems with a direct scheduler", () => {
+  test("a nonempty phone chat keeps the scheduler in the bar beside history", () => {
+    expect(splitNavItems(everything, { directScheduler: true }).bar).toEqual([
+      "history",
+      "scheduler",
+      "environment",
+      "swarm",
+    ]);
+  });
+
+  test("the direct scheduler leaves the menu and nothing is in both lists", () => {
+    const { bar, menu } = splitNavItems(everything, {
+      directScheduler: true,
+    });
+    expect(menu).not.toContain("scheduler");
+    expect(bar.filter((id) => menu.includes(id))).toEqual([]);
+    expect([...bar, ...menu].sort()).toEqual([...everything].sort());
+  });
+
+  test("a rail without the scheduler is unchanged by the flag", () => {
+    const noScheduler = everything.filter((id) => id !== "scheduler");
+    expect(splitNavItems(noScheduler, { directScheduler: true })).toEqual(
+      splitNavItems(noScheduler),
+    );
+  });
+});

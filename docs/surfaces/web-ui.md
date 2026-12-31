@@ -562,7 +562,11 @@ The shell has four tiers by the width of the window: a **phone** up to **599px**
 
 *A chat at 375 px: the MCP tool row wraps its label and moves its target and duration under it, and the long link in the answer breaks instead of widening the page.*
 
-- **Top bar.** The new chat button sits beside the Coddy logo. On the right are **History**, the environment switcher, **Swarm** on a relay, then **More** (three dots). Icons are **40px** with a **4px** gap. **More** lists **Dashboard**, **Scheduler**, **Docs**, **Statistics**, **Extensions**, **Settings** and, below a separator, **Sign out**. Available items depend on the server configuration. Pick an item, press **Escape** or click outside to close the menu. **More** stays highlighted while a panel from the menu is open. **`nav/navOverflow.ts`** sets the order.
+![Phone chat with its navigation and chat tools](../assets/views-toolbar-dark-390.png)
+
+*The phone chat tools below the top bar (Dark, 390 px).*
+
+- **Top bar and title.** In a phone chat with messages, tap **History** or **Scheduler** (if enabled) on the top bar. The title row has a separate **Prompt history** button. Tap the right arrow to hide this row, then the left arrow on the top bar to bring it back. Scrolling and typing leave it in place. In Telegram and on other screens with a top bar, look for **Scheduler** in **More**. The bar also has a new chat button, the environment switcher and, on a relay, **Swarm**. **More** lists the remaining panels and **Sign out**. Choose an item, press **Escape** or click outside to close the menu.
 - **Composer, plate.** The composer card has no chip row: the workspace is on the plate over it, one line whose folder and branch shrink with an ellipsis. On a phone and on any touch screen the plate's picks and the worktree checkbox are **36px** tall, and git's count keeps its slim framed look with an invisible **40px** hit area over it, so a finger can hit them; the improve-prompt wand stands in the field's top right corner.
 - **Composer, selector chips.** The attach button of a multimodal model, then mode, model, reasoning and permission (this order on every width) form one strip that scrolls sideways under a fade at its right edge; the context ring and **Send** never shrink, so no chip is ever drawn under them. A long model name ends in an ellipsis.
 - **Start screen.** The hero is one grid track that cannot grow past its container (**`grid-template-columns: minmax(0, 1fr)`**), so the page never scrolls sideways and the title stays centred.
@@ -728,7 +732,7 @@ Functional checklist for **Settings -> Logical models -> Reasoning levels**
 *The Open folder dialog on a phone with the filter collapsed and its button beside the path, opened where History opens*
 
 - Before the first message the folder, the branch and the worktree are **picks on the plate over the composer** (**`WorkspaceChips.tsx`** inside the plate's pick mode, helpers in **`chat/workspaceContext.ts`**): the **folder** (main project basename and path for a worktree, otherwise the current folder), the **branch** (current git branch) and a **worktree checkbox**, the last two only when the workspace is a git repository. The composer card itself has no chip row, so the field starts at its top. The session cwd remains inside its worktree.
-- **One line**: the picks are the plate's own items; the folder and the branch shrink with an ellipsis, a lighter ground marks a pick on hover and while its menu is open, and there is no git count before a session. On a phone and on a touch screen the picks and the checkbox are **36px** tall, and git's count keeps its slim look with an invisible **40px** hit area over it, so a finger can hit them.
+- **One line**: on a phone you can choose the folder before the first message, even while the workspace loads. Long folder and branch names end in an ellipsis. Hovering over a selector or opening its menu highlights it. The Git count appears only after a session starts. On touch screens and phones, selectors and the checkbox are **36px** tall. The Git count has a **40px** touch target.
 - Opening a chat reads its folder with **`GET /coddy/workspace/context`** and the **`X-Coddy-Session-ID`** header.
 - **New chat folder**. On first use, Coddy opens the home directory (`~`) of the user running the server. Click the folder name above the composer to pick another folder. The browser remembers the last pick for each environment (`coddy_workspace_dir`). If that folder no longer exists, Coddy opens the home directory again. Drafts and folder buttons in History use their own paths. A remembered folder or Desktop handoff in a linked worktree opens the main checkout. A worktree you pick explicitly stays selected. The browser remembers the worktree checkbox across folders (`coddy_worktree`). Coddy checks the current branch again when the tab regains focus.
 - **A new chat follows the folder it picked**: before the first message there is no session, and the pick is kept in **`App.tsx`** (**`pendingWorkspaceRef`**, mirrored in the **`pendingWorkspacePath`** state) and applied on the first send. Everything the composer lists while you type is asked for that folder: every cwd-scoped request (**`/coddy/slash-commands`**, **`/coddy/mentions`**, **`POST /coddy/mentions/check`**, **`/coddy/workspace/file`**) carries **`cwd=<folder>`** next to **`X-Coddy-Session-ID`** (helper **`chat/workspaceScope.ts`**), so the **`/`** menu lists that folder's **`.coddy/skills`**, **`@agent:`** its subagents and **`@`** its files. The known skill names that mark a **`/name`** as a skill in the composer and in the transcript follow the same folder: another pick drops them at once and asks again, and an answer for a folder left since is discarded; a slower preview of an earlier pick never paints over a later one. Settings → Skills and Subagents list the same folder.
@@ -1089,9 +1093,9 @@ Scrolling up in a long chat leaves the newest messages off screen, and dragging 
 
 *The docked composer expanded over the chat for a long prompt, its control one step under the title, dark theme at 1280 px*
 
-The composer's field follows its text (issue #342). It starts at the height it always had - five rows on the start screen, two and a 76px minimum in a chat - and grows line by line up to **eight lines**, or **40%** of the visible viewport when that is less (a phone with its keyboard open), then scrolls. Deleting text shrinks it back; a narrower window, the keyboard opening and a page zoom fit it again. The rule is **`chat/composerHeight.ts`**, applied by **`chat/useComposerFieldHeight.ts`**.
+The message field starts at five lines on the start screen. In a chat it starts at two lines (76px minimum), except in the compact phone layout outside Telegram, where it starts at one line (44px minimum). It grows as you type or wrap text, up to **eight lines** or **40%** of the visible viewport, whichever is smaller. Longer drafts scroll inside the field. The field shrinks as you delete text and resizes when you open the keyboard, zoom or change the window width (issue #342, **`chat/composerHeight.ts`** and **`chat/useComposerFieldHeight.ts`**).
 
-- **Expand** - in a chat, a round control 10px over the composer and centred on the improve-prompt wand's vertical line, the size of the scroll-to-bottom button, which stands 10px above it on the same line when it shows (`data-testid="composer-expand"`, **Expand the message field** / **Collapse the message field**, `aria-pressed`), gives the field the whole chat under its header, for writing or pasting a long prompt; its arrows spread to the corners, and come back together while expanded. Expanded, the title, the control and the card stand one step apart, the step from the window's edge to the top bar (10px on phones and tablets, 14px on a desktop), and the jump to the newest message is hidden.
+- **Expand** - tap the round button 10px above the composer to write or paste a long prompt (`data-testid="composer-expand"`, **Expand the message field** / **Collapse the message field**, `aria-pressed`). It lines up vertically with the wand and the jump to the newest message. The jump sits 10px above the expand button. When you expand the field, the jump disappears and the arrows point inward. The gaps above and below the expand button match. On a phone outside Telegram, hiding the title gives the field the space up to the top bar.
 - **Pickers in an expanded field** - the skills, mention and command pickers open inside the field, at its foot over the composer's bar, and keep to its height; on phones and tablets they dim nothing behind them, expanded or not.
 - **On-screen keyboard** - the expanded field ends above the keyboard: where the keyboard shrinks the page (Android) the window is shorter, and where it covers the page (iOS Safari) the composer is lifted above it and keeps to the visible area, under the title or under the top of what can be seen when the page was pushed up. On a phone too small for the field's minimum with the keyboard open, the field stays at its minimum.
 - **Folding back** - the same control, **Escape** in the field (before Escape leaves an edit: folding loses nothing), sending or queueing the prompt, and opening another chat. The text stays as it was.
@@ -1716,35 +1720,21 @@ A held project hooks file surfaces in the transcript as a **notice-level system 
 
 ## Views of a chat
 
-A chat has four views beside the conversation: its **files**, its **terminal**, its
-**background tasks** and its **edits**. Files, Terminal and Tasks are a row of buttons
-at the top of the chat, with Tasks at the right edge. They are icons at every
-width, as a phone always showed them: Files and Terminal are their icons alone, each in
-a square the size of the top bar's buttons. Tasks is a dot in the same square until the chat has tasks; then
-the button widens and shows how many run out of how many there are next to the dot,
-which is lit while work is in flight. Every button has
-its full name in a tooltip, the Files one with its key. A
-button opens its view, and pressed again puts it away; the button of the view on show brightens, its
-text, border and ground, the way a pointed-at one does, and the accent is kept for
-tasks that run. The background tasks open in the dock beside the chat, the files in a
-window over the chat, and the terminal in a window of its own that stands over both.
-The edits have no button in the header: git's count on [the plate over
-the composer](#the-plate-over-the-composer) opens them. Each icon beside a word (the
-Tasks dot, the repository and the branch on the plate) sits on
-the middle of its lowercase letters, not of the capitals: the words are mostly
-lowercase, and centred on the line the icon reads a pixel high.
+A chat has four views beside the conversation: **Files**, **Terminal**, **Tasks** and **Edits**. On tablets, desktops and in Telegram, the chat header has Files, Terminal and Tasks buttons. The Tasks button shows the running and total counts when tasks exist. Git's count on the [plate over the composer](#the-plate-over-the-composer) opens Edits.
+
+In the compact phone layout outside Telegram, tap the folder above the composer to browse files, even outside a Git repository. The title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. The compact layout has no terminal button.
 
 ![A running chat: the view buttons Files and Tasks at the top, and the plate over the composer naming the repository, the branch and git's count](../assets/views-toolbar-dark-1280.png)
 
 *The view buttons at the top of a chat, and the plate over its composer*
 
-On a phone: [390 px](../assets/views-toolbar-dark-390.png). `Ctrl+Shift+F`
+For the compact phone layout, see the screenshot above. `Ctrl+Shift+F`
 (`Cmd+Shift+F` on a Mac) opens and closes the Files window from anywhere in a chat,
 the composer included.
 
 ## Terminal window
 
-The **Terminal** icon in the chat header opens a shell in a window of its own, over
+On tablets, desktops and in Telegram, the **Open the terminal** button in the chat header opens a shell in a window of its own, over
 the conversation. It is not a view of the dock: opening the files or the background
 tasks does not close it, Escape does not take it away, and nothing dims the chat
 behind it, so a command can be watched while the conversation goes on.
@@ -1780,7 +1770,7 @@ chat whose terminal was opened once does not keep a process for the life of the 
 
 ## Canvas
 
-The slash menu in an existing chat offers `/canvas`. Send it on its own to open the current board in Files. With extra words or attachments, the draft goes to the agent as a message.
+On a phone outside Telegram, open the parent chat and choose **More → Open chat canvas** to see its current board without changing your draft. You can also send `/canvas` on its own in an existing chat to open the board in Files. If you add words or attachments, the agent receives a regular message.
 
 A `.canvas` file of the workspace opens in the Files window as a board, in its own
 tab: live frames, each a page of the workspace running in a sandbox, the file's cards,
@@ -1812,7 +1802,7 @@ optional line, `#/s/<id>/files?path=notes/readme.md&line=15`, so a reload opens 
 there. Escape or the close button returns to the chat and gives the focus back to
 what opened the window; whatever the dock showed stays under it, on a phone or a
 tablet too, and a click beside the window closes it the same way. Reopened, the window
-shows the files it had open, each at its line, and the address names the one on show.
+shows the files it had open, each at its line, and the address names the one on show. In a nonempty phone chat outside Telegram, the folder above the composer opens the tree regardless of remembered tabs. Opening a file or canvas directly shows that file.
 
 A path an answer names opens the same way. Written as inline code (`internal/foo.go:12`), as the target of a link or in the prose (internal/foo.go), it becomes a link once the server says it is a file of the chat's workspace (**`POST /coddy/sessions/{id}/workspace/stat`**). The link opens the file in a tab, on the line when the path names one (`:12`, `#L12`), and its address is the window's own, so a middle click opens the file in a new browser tab. A path in prose needs a folder and an extension, since prose is full of words with a slash; inline code may be a name alone (`README.md`, `Makefile`). A folder, a path outside the workspace, a name the workspace does not have and every path of an answer still arriving keep their original form. Inline code stays ordinary text. Select inline-code text and use the browser's normal copy command to copy it. Paths are asked about only in a chat; the documentation and a canvas card show them as text.
 
@@ -2725,7 +2715,7 @@ CODDY_UI_URL=http://127.0.0.1:5241 npm --prefix external/ui run check:caret
 
 ### Checking long prompts and quotes
 
-How tall the composer's field grows, where the expanded composer stops, where the Quote button stands and where a conversation opens are layout facts jsdom cannot see (issue #342; **`DESIGN.md`**, *Composer field height and expand*, *Quote from the transcript*, *Transcript scroll-to-bottom button*). **`external/ui/scripts/long-prompts-check.mjs`** measures them against a running **`coddy serve`** with a mouse at 1280 px and with a finger at 390x844, 320x568 and 844x390: the field grows with a draft and stops at its ceiling (eight lines, 40% of the visible viewport, never so tall that the docked block rides over the chat header); the expand control stands over the composer's right edge; on phones and tablets the top bar stands one step of the top rhythm under the window's edge and the title sits 16 px below the bar at rest or 10 px below it when pinned; expanded, title, control and card stand one step apart, the field keeps the focus through the press (a phone's keyboard stays open), and the skills picker opens at the field's foot and dims nothing; folded, the field is back to its text; with a keyboard that shrinks the page and with one that overlays it (a stand-in for the visual viewport), the expanded composer ends above it; a selection in the last answer offers Quote inside the band between the header and the docked block, above it with a mouse and below it with a finger, and a press appends the quote to the draft; another conversation opens on its newest message after the reader scrolled to the top of the first; the expand control stands 10px over the composer on the wand's vertical line and the jump to the newest message 10px over it; and the page never scrolls sideways.
+Run **`external/ui/scripts/long-prompts-check.mjs`** against **`coddy serve`** to check the layout in a browser (issue #342). It tests mouse input at 1280 px and touch at 390x844, 320x568 and 844x390. It measures the field as text wraps, checks the height limit and focus, and expands the field with both resizing and overlay keyboards. On phones it also folds the title and checks that the editor gains space without losing the draft. The script checks spacing around the controls, the skills picker, horizontal overflow, quoting a selection with **Quote**, and opening a second chat at its newest message after scrolling up in the first.
 
 It needs a server with two sessions, each longer than two screens and with a paragraph in an answer: the first two of **`GET /coddy/sessions`**, or the ids in **`CODDY_SESSIONS`**. A stand that cannot show what a check measures stops with exit status 2 and says why, rather than passing on nothing.
 

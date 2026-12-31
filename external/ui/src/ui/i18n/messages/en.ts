@@ -2465,6 +2465,8 @@ export const messagesEn: Record<string, string> = {
   "chat.newChat": "New chat",
   "chat.namingChat": "Naming the chat…",
   "chat.chatTitleAriaLabel": "Chat title",
+  "chat.hideTitle": "Hide chat title",
+  "chat.showTitle": "Show chat title",
   "chat.views.label": "Views of this chat",
   "chat.views.filesTitle": "Workspace files ({key})",
   "chat.archived.notice":
@@ -3047,6 +3049,8 @@ export const messagesEn: Record<string, string> = {
   "files.title": "Files",
   "terminal.title": "Terminal",
   "terminal.open": "Open the terminal",
+  "terminal.loadFailed":
+    "Could not load the terminal. Reload the page to try again.",
   "terminal.close": "Close terminal",
   "terminal.restart": "Restart",
   "terminal.starting": "starting…",

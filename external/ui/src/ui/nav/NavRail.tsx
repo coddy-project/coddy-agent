@@ -36,6 +36,8 @@ import { ExtensionMenu } from "../extensions/ExtensionMenu";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import { useExtensions } from "../extensions/ExtensionsProvider";
 import { useEscapeCloses } from "../components/useEscapeCloses";
+import { useCurrentCanvas } from "../canvas/useCurrentCanvas";
+import { PhoneTitleToggle, usePhoneChatTools } from "./phoneChatTools";
 
 function IconPlus(props: { className?: string }) {
   return (
@@ -431,9 +433,11 @@ export function NavRail(props: {
   present.push("environment");
   if (updateLabel) present.push("update");
   if (signedIn) present.push("signOut");
+  const phone = usePhoneChatTools();
+  const canvas = useCurrentCanvas(phone?.canvas);
   // The desktop rail never folds: it is a column with room for every item.
   const { bar, menu } = stacked
-    ? splitNavItems(present)
+    ? splitNavItems(present, { directScheduler: !!phone })
     : { bar: present, menu: [] as NavItemId[] };
   const inBar = (id: NavItemId) => bar.includes(id);
   const moreActive = menu.some(
@@ -880,6 +884,15 @@ export function NavRail(props: {
             </div>
           ) : null}
 
+          {phone?.restore && (
+            <PhoneTitleToggle expanded={false} toggle={phone.restore} />
+          )}
+          {canvas.notice && (
+            <div role="status" className="phone-canvas-notice">
+              {canvas.notice}
+            </div>
+          )}
+
           {menu.length > 0 ? (
             <div className="rail-tip-host rail-more-host" ref={moreHostRef}>
               <button
@@ -900,6 +913,51 @@ export function NavRail(props: {
                   role="menu"
                   aria-label={t("nav.more")}
                 >
+                  {phone?.canvas && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="rail-more-item"
+                      data-testid="nav-chat-canvas"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        void canvas.show();
+                      }}
+                    >
+                      <svg
+                        width="18"
+                        height="18"
+                        viewBox="0 0 18 18"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.4"
+                        aria-hidden
+                      >
+                        <rect x="2" y="2" width="6" height="8" rx="1.5" />
+                        <rect x="10" y="8" width="6" height="8" rx="1.5" />
+                        <path d="M5 10v2a1 1 0 0 0 1 1h4m3-5V6a1 1 0 0 0-1-1H8" />
+                      </svg>
+                      {t("canvas.openCurrent")}
+                    </button>
+                  )}
+                  {phone?.tasks && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="rail-more-item"
+                      data-testid="nav-chat-tasks"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        phone.tasks?.();
+                      }}
+                    >
+                      <span
+                        className="bgtask-dot bgtask-dot--muted"
+                        aria-hidden
+                      />
+                      {t("tasks.panelTitle")}
+                    </button>
+                  )}
                   {menu.map((id, i) => {
                     if (id === "extensions")
                       return (

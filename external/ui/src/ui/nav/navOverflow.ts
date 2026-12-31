@@ -42,12 +42,20 @@ export const NAV_MENU_ORDER: readonly NavItemId[] = [
  * Splits the items the rail has (`present`) into the bar and the menu under
  * More. An item outside both lists, such as the anchor slot, stays wherever
  * the caller renders it.
+ *
+ * In a nonempty phone chat the scheduler sits beside History.
  */
-export function splitNavItems(present: readonly NavItemId[]): {
+export function splitNavItems(
+  present: readonly NavItemId[],
+  opts?: { directScheduler?: boolean },
+): {
   bar: NavItemId[];
   menu: NavItemId[];
 } {
-  const bar = NAV_BAR.filter((id) => present.includes(id));
+  const barOrder: readonly NavItemId[] = opts?.directScheduler
+    ? ["history", "scheduler", "environment", "swarm"]
+    : NAV_BAR;
+  const bar = barOrder.filter((id) => present.includes(id));
   const menu = NAV_MENU_ORDER.filter(
     (id) => present.includes(id) && !bar.includes(id),
   );

@@ -47,6 +47,7 @@ export function WorkspaceBar(props: {
   context: WorkspaceContext;
   workingCopy?: WorkingCopy | undefined;
   onOpenEdits?: (() => void) | undefined;
+  onBrowseFiles?: (() => void) | undefined;
   pick?: WorkspacePick | undefined;
   goal?: ReactNode;
   groupControl?: ReactNode;
@@ -88,14 +89,28 @@ export function WorkspaceBar(props: {
         />
       ) : (
         <>
-          <span
-            className="workspace-bar-item workspace-bar-repo"
-            title={ctx.path}
-            data-testid="workspace-bar-repo"
-          >
-            <FolderIcon />
-            <span className="workspace-bar-text">{folderChipLabel(ctx)}</span>
-          </span>
+          {props.onBrowseFiles ? (
+            <button
+              type="button"
+              className="workspace-bar-item workspace-bar-repo workspace-bar-pick"
+              title={ctx.path}
+              aria-label={`${t("files.showTree")}: ${folderChipLabel(ctx)}`}
+              data-testid="workspace-bar-repo"
+              onClick={props.onBrowseFiles}
+            >
+              <FolderIcon />
+              <span className="workspace-bar-text">{folderChipLabel(ctx)}</span>
+            </button>
+          ) : (
+            <span
+              className="workspace-bar-item workspace-bar-repo"
+              title={ctx.path}
+              data-testid="workspace-bar-repo"
+            >
+              <FolderIcon />
+              <span className="workspace-bar-text">{folderChipLabel(ctx)}</span>
+            </span>
+          )}
           {ctx.is_git_repo ? (
             <button
               type="button"

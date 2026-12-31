@@ -65,6 +65,20 @@ test("a repository: its name, the branch, and no worktree mark", () => {
   expect(screen.queryByTestId("workspace-bar-edits")).toBeNull();
 });
 
+test("the running chat folder can open the file tree when offered", () => {
+  const onBrowseFiles = vi.fn();
+  render(<WorkspaceBar context={repo} onBrowseFiles={onBrowseFiles} />);
+  const folder = screen.getByRole("button", {
+    name: "Show the file tree: coddy-agent",
+  });
+  expect(folder).toBe(screen.getByTestId("workspace-bar-repo"));
+  expect(folder).toHaveClass("workspace-bar-pick");
+  expect(folder).toHaveAttribute("title", repo.path);
+  expect(folder.querySelector("svg")).not.toBeNull();
+  fireEvent.click(folder);
+  expect(onBrowseFiles).toHaveBeenCalledOnce();
+});
+
 test("a linked worktree: the repository's name, the branch glyph, and the worktree in the tooltip", () => {
   const { unmount } = render(
     <WorkspaceBar context={repo} workingCopy={copy(0)} />,

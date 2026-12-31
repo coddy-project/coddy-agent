@@ -161,12 +161,13 @@ export function WorkspaceChips(props: Props) {
   const currentPath =
     ctx.is_worktree && ctx.repo_root ? ctx.repo_root : ctx.path;
   const projects = projectRecents(ctx, recents);
-  const recentRows = projects.some((r) => r.path === currentPath)
-    ? projects
-    : projectRecents(ctx, [
-        { path: currentPath, name: folderChipLabel(ctx) },
-        ...projects,
-      ]);
+  const recentRows =
+    !currentPath || projects.some((r) => r.path === currentPath)
+      ? projects
+      : projectRecents(ctx, [
+          { path: currentPath, name: folderChipLabel(ctx) },
+          ...projects,
+        ]);
   const filter = menuFilter.trim().toLocaleLowerCase();
   const filteredRecents = filter
     ? recentRows.filter((row) => row.name.toLocaleLowerCase().includes(filter))

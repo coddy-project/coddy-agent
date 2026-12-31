@@ -5,6 +5,7 @@ import "./ui/browserPanel/capture";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./styles.scss";
+import { PhoneChatToolsProvider } from "./ui/nav/phoneChatTools";
 import { App } from "./ui/App";
 import { ConfirmProvider } from "./ui/components/useConfirm";
 import { ImageMenuHost } from "./ui/components/ImageMenu";
@@ -81,7 +82,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <AuthGate>
           <EnvScope>
             <ExtensionsProvider>
-              <App />
+              <PhoneChatToolsProvider>
+                <App />
+              </PhoneChatToolsProvider>
             </ExtensionsProvider>
           </EnvScope>
         </AuthGate>

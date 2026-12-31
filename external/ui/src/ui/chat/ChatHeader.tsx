@@ -24,6 +24,7 @@ export function ChatHeader(props: {
   tasksOpen?: boolean;
   /** Opens the window of the session's files. */
   onOpenFiles?: () => void;
+  hideEmptyTasks?: boolean;
   /** The files window is open. */
   filesOpen?: boolean;
   /** Opens the terminal under the chat. */
@@ -114,6 +115,7 @@ export function ChatHeader(props: {
       </div>
       {props.onOpenTasks ? (
         <HeaderViews
+          hideEmptyTasks={props.hideEmptyTasks === true}
           tasks={props.tasks ?? []}
           onOpenTasks={props.onOpenTasks}
           tasksOpen={props.tasksOpen === true}
@@ -131,25 +133,12 @@ export function ChatHeader(props: {
 
 type ViewId = "tasks" | "files" | "terminal";
 
-/**
- * The views of a chat in its header - its files, its background tasks - as a
- * row of buttons at the right of the sticky header, the way the views of a
- * session sit at the top of Claude's app. They are icons at every width, as a
- * phone always showed them: Files is its icon alone, the size of the rail's, in
- * a square of the top bar's size. Background tasks come last, at the right
- * edge: the dot and the running / total count of the control the header always
- * had, the dot in the accent while work is in flight, and the word only while
- * there are no counts yet. The edits open from git's count in the bar over the
- * composer, not from here. The full name is in the tooltip everywhere. A button opens its
- * view and, pressed again, puts it away; the button of a view on show is
- * pressed (aria-pressed: brighter text, border and ground, the way the Tasks
- * control always marked its open panel).
- */
 function HeaderViews(props: {
   tasks: BackgroundTask[];
   onOpenTasks: () => void;
   tasksOpen: boolean;
   onOpenFiles?: () => void;
+  hideEmptyTasks?: boolean;
   filesOpen: boolean;
   onOpenTerminal?: () => void;
   terminalOpen: boolean;
@@ -184,12 +173,13 @@ function HeaderViews(props: {
       run: props.onOpenTerminal,
     });
   }
-  views.push({
-    id: "tasks",
-    name: tasksName,
-    pressed: props.tasksOpen,
-    run: props.onOpenTasks,
-  });
+  if (!props.hideEmptyTasks || total)
+    views.push({
+      id: "tasks",
+      name: tasksName,
+      pressed: props.tasksOpen,
+      run: props.onOpenTasks,
+    });
 
   return (
     <div

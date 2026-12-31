@@ -186,11 +186,12 @@ func (s *dryRunState) freePort() (int, error) {
 }
 
 func (s *dryRunState) httpOnFreePort() error {
+	// Start the provider first so it cannot claim the port released by freePort.
+	srv := s.modelServer("qwen")
 	port, err := s.freePort()
 	if err != nil {
 		return err
 	}
-	srv := s.modelServer("qwen")
 	return s.write(dryRunModeline + fmt.Sprintf("providers:\n  - name: local\n    type: openai\n    api_base: %s/v1\nmodels:\n  - model: local/qwen\nagent:\n  model: local/qwen\nhttpserver:\n  host: 127.0.0.1\n  port: %d\n", srv.URL, port))
 }
 
@@ -207,20 +208,22 @@ func (s *dryRunState) httpOnHeldPort() error {
 // httpAndMetrics writes a config whose HTTP API and exporter bind the given
 // ports. The exporter's section comes first, so "port:" is its line.
 func (s *dryRunState) httpAndMetrics(metricsPort int) error {
+	srv := s.modelServer("qwen")
 	httpPort, err := s.freePort()
 	if err != nil {
 		return err
 	}
-	srv := s.modelServer("qwen")
 	return s.write(dryRunModeline + fmt.Sprintf("providers:\n  - name: local\n    type: openai\n    api_base: %s/v1\nmodels:\n  - model: local/qwen\nagent:\n  model: local/qwen\nmetrics:\n  enable: true\n  host: 127.0.0.1\n  port: %d\nhttpserver:\n  host: 127.0.0.1\n  port: %d\n", srv.URL, metricsPort, httpPort))
 }
 
 func (s *dryRunState) httpAndMetricsOnFreePorts() error {
-	port, err := s.freePort()
+	// Keep the exporter port reserved while the provider and HTTP API pick theirs.
+	metrics, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
-	return s.httpAndMetrics(port)
+	err = s.httpAndMetrics(metrics.Addr().(*net.TCPAddr).Port)
+	return errors.Join(err, metrics.Close())
 }
 
 func (s *dryRunState) metricsOnHeldPort() error {
