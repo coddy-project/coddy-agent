@@ -2395,25 +2395,24 @@ export const messagesRu: Record<string, string> = {
   "sessions.archive.excluded": "Исключено",
   "sessions.archive.dependencies": "Внешние зависимости вне архива",
   "sessions.archive.missingModel":
-    "Исходная модель недоступна на этом узле. Выберите замену, если есть настроенные модели.",
-  "sessions.archive.destination": "Место восстановления",
-  "sessions.archive.projectFolder":
-    "Папка проекта (если не определится автоматически)",
+    "Модель из архива недоступна на этом узле. Перед импортом проверьте выбранную модель.",
+  "sessions.archive.destination": "Место импорта",
+  "sessions.archive.projectFolder": "Папка проекта",
   "sessions.archive.projectFolderRequired":
-    "Укажите абсолютный путь к папке проекта и повторите попытку.",
+    "Укажите абсолютный путь к папке проекта.",
   "sessions.archive.project": "Проект",
   "sessions.archive.noProject": "Без проекта",
   "sessions.archive.folder": "Папка назначения",
   "sessions.archive.defaultFolder": "Рабочая папка сервера",
   "sessions.archive.absoluteFolder":
     "Укажите абсолютный путь на сервере назначения.",
-  "sessions.archive.model": "Модель для восстановления",
-  "sessions.archive.defaultModel": "Сохранить выбор модели из архива",
+  "sessions.archive.model": "Модель на сервере назначения",
   "sessions.archive.working": "Передача архива…",
   "sessions.archive.error": "Не удалось передать архив: {error}",
   "sessions.archive.cancelTransfer": "Отменить передачу",
-  "sessions.archive.restore": "Восстановить как новую сессию",
-  "sessions.archive.save": "Сохранить ZIP",
+  "sessions.archive.restore": "Импортировать",
+  "sessions.archive.shareUnsupported":
+    'Устройство не поддерживает отправку этого ZIP-архива. Нажмите "Экспортировать", чтобы скачать архив.',
   "sessions.archive.share": "Поделиться ZIP",
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",

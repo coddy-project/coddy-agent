@@ -503,6 +503,7 @@ function toolSseShowsTruncatedPreview(u: ToolCallStatusUpdate): boolean {
 
 type ModelInfo = {
   id: string;
+  isDefault?: boolean;
   ownedBy?: string;
   profile?: boolean;
   maxContextTokens?: number | undefined;
@@ -3982,6 +3983,7 @@ export function App() {
           id?: string;
           owned_by?: string;
           profile?: boolean;
+          default?: boolean;
           max_context_tokens?: number;
           multimodal?: boolean;
           image_generation?: boolean;
@@ -3999,6 +4001,7 @@ export function App() {
           id: (d.id || "").trim(),
           ownedBy: (d.owned_by || "").trim(),
           profile: d.profile === true,
+          isDefault: d.default === true,
           ...(d.max_context_tokens !== undefined
             ? { maxContextTokens: d.max_context_tokens }
             : {}),
@@ -4017,6 +4020,7 @@ export function App() {
           id: d.id,
           ownedBy: d.ownedBy,
           profile: d.profile,
+          isDefault: d.isDefault,
           multimodal: d.multimodal,
           imageGeneration: d.imageGeneration,
           reasoningLevels: d.reasoningLevels,
@@ -9243,6 +9247,9 @@ export function App() {
           ? archiveEnv.swarmNode || archiveEnv.name || archiveEnv.baseUrl
           : window.location.host,
       models: llmModelIds,
+      defaultModel: modelInfos.find(
+        (row) => row.isDefault && !isProfileModelRow(row),
+      )?.id,
       request: archiveFetch,
       resolveProject: async (id: string, signal: AbortSignal) =>
         (

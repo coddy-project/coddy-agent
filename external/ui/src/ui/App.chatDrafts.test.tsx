@@ -102,6 +102,8 @@ beforeEach(() => {
         const preview = url.searchParams.has("preview");
         expect(url.searchParams.get("cwd")).toBe(preview ? null : "/a/repo");
         expect(url.searchParams.has("projectId")).toBe(false);
+        if (!preview)
+          expect(url.searchParams.get("model")).toBe("server-default");
         const row = {
           id: preview ? "source" : "restored",
           title: "Imported",
@@ -153,7 +155,10 @@ beforeEach(() => {
         return Response.json({
           path: url.searchParams.get("path") || "/default",
         });
-      if (url.pathname === "/v1/models") return Response.json({ data: [] });
+      if (url.pathname === "/v1/models")
+        return Response.json({
+          data: [{ id: "first" }, { id: "server-default", default: true }],
+        });
       return Response.json({}, { status: 404 });
     },
   );
@@ -396,9 +401,11 @@ test("restoring an archive opens its new id without consuming a workspace draft"
     fireEvent.change(await screen.findByLabelText("ZIP archive"), {
       target: { files: [new File(["zip"], "story.zip")] },
     });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Restore as new session" }),
+    await screen.findByText("Imported");
+    expect(screen.getByLabelText("Destination model")).toHaveValue(
+      "server-default",
     );
+    fireEvent.click(await screen.findByRole("button", { name: "Import" }));
     await waitFor(() =>
       expect(screen.getByTestId("owner")).toHaveTextContent("restored"),
     );

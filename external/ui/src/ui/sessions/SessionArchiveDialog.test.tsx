@@ -1,5 +1,6 @@
 import { SessionsSidebar } from "./SessionsSidebar";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -31,6 +32,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
@@ -55,6 +57,7 @@ function mount(
   request: ArchiveRequest,
   intent: ArchiveIntent,
   models = ["local-model"],
+  options: Partial<Parameters<typeof SessionArchiveDialog>[0]> = {},
 ) {
   const onImported = vi.fn();
   render(
@@ -67,6 +70,7 @@ function mount(
       resolveProject={async () => "/destination"}
       onClose={vi.fn()}
       onImported={onImported}
+      {...options}
     />,
   );
   return onImported;
@@ -162,13 +166,18 @@ it("previews source metadata, accepts an explicit project, and opens the new id"
         { status: 201 },
       ),
     );
-  const onImported = mount(request, { kind: "import", cwd: "/destination" });
+  const onImported = mount(request, { kind: "import", cwd: "/other" });
   expect(screen.getByText(/relay\/node-b/)).toBeVisible();
   expect(request).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("Project"), {
     target: { value: "saved" },
   });
   expect(screen.getByLabelText("Project")).toHaveValue("saved");
+  await waitFor(() =>
+    expect(screen.getByLabelText("Destination folder")).toHaveValue(
+      "/destination",
+    ),
+  );
   const file = new File(["zip"], "story.zip");
   fireEvent.change(screen.getByLabelText("ZIP archive"), {
     target: { files: [file] },
@@ -182,12 +191,10 @@ it("previews source metadata, accepts an explicit project, and opens the new id"
   expect(screen.getByText(/\/not\/copied/)).toBeVisible();
   expect(screen.getByText(/relay\/node-b/)).toBeVisible();
   const restore = screen.getByRole("button", {
-    name: "Restore as new session",
+    name: "Import",
   });
-  expect(restore).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Destination model"), {
-    target: { value: "local-model" },
-  });
+  expect(screen.getByLabelText("Destination model")).toHaveValue("local-model");
+  expect(restore).toBeEnabled();
   fireEvent.click(restore);
   await waitFor(() =>
     expect(onImported).toHaveBeenCalledWith(
@@ -238,9 +245,7 @@ it("requires a configured chat model when the archive model is unavailable", asy
   fireEvent.change(screen.getByLabelText("ZIP archive"), {
     target: { files: [new File(["zip"], "story.zip")] },
   });
-  expect(
-    await screen.findByRole("button", { name: "Restore as new session" }),
-  ).toBeDisabled();
+  expect(await screen.findByRole("button", { name: "Import" })).toBeDisabled();
   expect(screen.getByRole("alert")).toHaveTextContent(
     /configure a chat model/i,
   );
@@ -341,9 +346,7 @@ it("imports into the folder from its menu, not the project of a chat in it", asy
   fireEvent.change(screen.getByLabelText("ZIP archive"), {
     target: { files: [new File(["zip"], "story.zip")] },
   });
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Restore as new session" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Import" }));
   await waitFor(() =>
     expect(request.mock.lastCall?.[0]).toBe(
       "/coddy/sessions/import?cwd=%2Fwork%2FProject+B",
@@ -427,26 +430,273 @@ it.each([undefined, "1"])(
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /64 MiB.*streaming/i,
     );
-    expect(
-      screen.queryByRole("link", { name: "Save ZIP" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   },
 );
 
-it("uses the session ID when the download has no filename header", async () => {
+function zipResponse() {
+  return new Response("zip", {
+    headers: { "Content-Type": "application/zip" },
+  });
+}
+
+it("downloads once and closes after the ZIP arrives, even without a file picker", async () => {
   vi.stubGlobal("showSaveFilePicker", undefined);
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi.fn(() => "blob:archive");
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
+  let finish!: (r: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
   const request = vi
     .fn<ArchiveRequest>()
     .mockResolvedValueOnce(Response.json(source))
-    .mockResolvedValueOnce(
-      new Response("zip", { headers: { "Content-Type": "application/zip" } }),
-    );
+    .mockReturnValueOnce(pending);
+  const onClose = vi.fn();
+  mount(request, { kind: "export", id: "source" }, [], { onClose });
+  const submit = await screen.findByRole("button", { name: "Export" });
+  fireEvent.click(submit);
+  expect(submit).toBeDisabled();
+  expect(submit).toHaveAttribute("aria-busy", "true");
+  fireEvent.click(submit);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(click).not.toHaveBeenCalled();
+  await act(async () => finish(zipResponse()));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(click.mock.contexts[0]).toMatchObject({
+    href: "blob:archive",
+    download: "coddy-session-source.zip",
+  });
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+});
+
+it("does not ask for a file picker before downloading a small ZIP", async () => {
+  const picker = vi.fn();
+  vi.stubGlobal("showSaveFilePicker", picker);
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValueOnce(Response.json(source))
+    .mockResolvedValueOnce(zipResponse());
   mount(request, { kind: "export", id: "source" });
   fireEvent.click(await screen.findByRole("button", { name: "Export" }));
-  expect(await screen.findByRole("link", { name: "Save ZIP" })).toHaveAttribute(
-    "download",
-    "coddy-session-source.zip",
+  await waitFor(() => expect(click).toHaveBeenCalledOnce());
+  expect(picker).not.toHaveBeenCalled();
+});
+
+it("uses native sharing only on explicit request and closes on success", async () => {
+  const share = vi.fn(async () => {});
+  vi.stubGlobal("navigator", { canShare: () => true, share });
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValueOnce(Response.json(source))
+    .mockResolvedValueOnce(zipResponse());
+  const onClose = vi.fn();
+  mount(request, { kind: "export", id: "source" }, [], { onClose });
+  fireEvent.click(await screen.findByRole("button", { name: "Share ZIP" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(click).not.toHaveBeenCalled();
+  expect(share).toHaveBeenCalledWith({
+    files: [expect.objectContaining({ name: "coddy-session-source.zip" })],
+  });
+});
+
+it("checks the actual ZIP before sharing and keeps Export available if the file is refused", async () => {
+  const share = vi.fn();
+  vi.stubGlobal("navigator", {
+    canShare: ({ files }: { files: File[] }) =>
+      files[0]?.name === "session.zip",
+    share,
+  });
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValueOnce(Response.json(source))
+    .mockResolvedValueOnce(zipResponse());
+  const onClose = vi.fn();
+  mount(request, { kind: "export", id: "source" }, [], { onClose });
+  fireEvent.click(await screen.findByRole("button", { name: "Share ZIP" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/share.*Export/);
+  expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+  expect(share).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("clears a failed project lookup when leaving that project, not when uploading a ZIP", async () => {
+  mount(
+    async () => Response.json(source),
+    { kind: "import", cwd: "/original" },
+    ["local-model"],
+    {
+      resolveProject: async () => {
+        throw new Error("lookup failed");
+      },
+    },
   );
+  const select = (value: string) =>
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value } });
+  select("saved");
+  await screen.findByText(/lookup failed/);
+  fireEvent.change(screen.getByLabelText("ZIP archive"), {
+    target: { files: [new File(["zip"], "example.zip")] },
+  });
+  await screen.findByText(source.title);
+  expect(screen.getByRole("alert")).toHaveTextContent("lookup failed");
+  select("");
+  expect(screen.queryByText(/lookup failed/)).not.toBeInTheDocument();
+});
+
+it("keeps the preview on cancellation and ignores a late ZIP", async () => {
+  const onClose = vi.fn();
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
+  let finish!: (r: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValueOnce(Response.json(source))
+    .mockReturnValueOnce(pending);
+  mount(request, { kind: "export", id: "source" }, [], { onClose });
+  const submit = await screen.findByRole("button", { name: "Export" });
+  fireEvent.click(submit);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel transfer" }));
+  await act(async () => finish(zipResponse()));
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(onClose).not.toHaveBeenCalled();
+  expect(click).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("streams large archives to the picker and closes only after the write", async () => {
+  const writes: number[] = [];
+  const onClose = vi.fn();
+  const stream = new WritableStream<Uint8Array>({
+    write(chunk) {
+      writes.push(chunk.length);
+    },
+    close() {
+      expect(onClose).not.toHaveBeenCalled();
+    },
+  });
+  const picker = vi.fn(async () => ({ createWritable: async () => stream }));
+  vi.stubGlobal("showSaveFilePicker", picker);
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValueOnce(
+      Response.json({ ...source, bytes: 90 * 1024 * 1024 }),
+    )
+    .mockResolvedValueOnce(zipResponse());
+  mount(request, { kind: "export", id: "source" }, [], { onClose });
+  fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  expect(writes).toEqual([3]);
+  expect(picker).toHaveBeenCalledOnce();
+});
+
+it("shows the saved model, resets an override for a new file, and falls back to the server default", async () => {
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValueOnce(Response.json({ ...source, modelAvailable: true }))
+    .mockResolvedValueOnce(Response.json({ ...source, model: "unavailable" }));
+  mount(
+    request,
+    { kind: "import", cwd: "/original" },
+    ["first", "source-model", "server-default"],
+    { defaultModel: "server-default" },
+  );
+  const model = screen.getByLabelText("Destination model");
+  const pick = (name: string) =>
+    fireEvent.change(screen.getByLabelText("ZIP archive"), {
+      target: { files: [new File(["zip"], name)] },
+    });
+  pick("first.zip");
+  await screen.findByText(source.title);
+  expect(model).toHaveValue("source-model");
+  fireEvent.change(model, { target: { value: "first" } });
+  expect(model).toHaveValue("first");
+  pick("second.zip");
+  await screen.findByText(source.title);
+  expect(model).toHaveValue("server-default");
+  expect(screen.queryByText(/use archived model/i)).not.toBeInTheDocument();
+});
+
+it("never applies a late project folder to a different project or the standalone folder", async () => {
+  let finish!: (p: string) => void;
+  const pending = new Promise<string>((resolve) => {
+    finish = resolve;
+  });
+  const resolveProject = vi
+    .fn()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce("/new");
+  mount(
+    async () => Response.json(source),
+    { kind: "import", cwd: "/original" },
+    ["local-model"],
+    {
+      resolveProject,
+      projects: [
+        { id: "slow", name: "Slow" },
+        { id: "fast", name: "Fast" },
+      ],
+    },
+  );
+  const folder = screen.getByLabelText("Destination folder");
+  const select = (value: string) =>
+    fireEvent.change(screen.getByLabelText("Project"), { target: { value } });
+  fireEvent.change(screen.getByLabelText("ZIP archive"), {
+    target: { files: [new File(["zip"], "example.zip")] },
+  });
+  await screen.findByText(source.title);
+  select("slow");
+  expect(folder).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
+  select("fast");
+  await waitFor(() => expect(folder).toHaveValue("/new"));
+  await act(async () => finish("/stale"));
+  expect(folder).toHaveValue("/new");
+  select("");
+  expect(folder).toHaveValue("/original");
+});
+
+it("requires a manual project path if no folder is known instead of sending the previous one", async () => {
+  mount(
+    async () => Response.json(source),
+    { kind: "import", cwd: "/original" },
+    ["local-model"],
+    { resolveProject: async () => undefined },
+  );
+  fireEvent.change(screen.getByLabelText("ZIP archive"), {
+    target: { files: [new File(["zip"], "example.zip")] },
+  });
+  await screen.findByText(source.title);
+  fireEvent.change(screen.getByLabelText("Project"), {
+    target: { value: "saved" },
+  });
+  await screen.findByText(/Enter the absolute path to the project folder/);
+  const folder = screen.getByLabelText("Destination folder");
+  expect(folder).toHaveValue("");
+  const submit = screen.getByRole("button", { name: "Import" });
+  expect(submit).toBeDisabled();
+  fireEvent.change(folder, { target: { value: "/manual" } });
+  expect(submit).toBeEnabled();
 });
 
 it.each([false, true])(
@@ -459,7 +709,9 @@ it.each([false, true])(
     );
     const request = vi
       .fn<ArchiveRequest>()
-      .mockResolvedValueOnce(Response.json(source))
+      .mockResolvedValueOnce(
+        Response.json({ ...source, bytes: 90 * 1024 * 1024 }),
+      )
       .mockResolvedValueOnce(
         new Response("<title>Sign in</title>", {
           headers: { "Content-Type": "text/html" },
@@ -471,8 +723,6 @@ it.each([false, true])(
       "Archive transfer failed",
     );
     expect(createWritable).not.toHaveBeenCalled();
-    expect(
-      screen.queryByRole("link", { name: "Save ZIP" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   },
 );

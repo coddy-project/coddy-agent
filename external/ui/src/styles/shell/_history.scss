@@ -1185,6 +1185,20 @@ dialog.session-archive-dialog {
     color: inherit;
     font: inherit;
   }
+  .confirm-dialog-btn[aria-busy="true"]::before {
+    content: "";
+    display: inline-block;
+    width: 0.8em;
+    height: 0.8em;
+    margin-inline-end: 0.5em;
+    vertical-align: -0.15em;
+    border: 2px solid currentColor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: session-spin 0.8s linear infinite;
+    }
+  }
   progress {
     display: block;
     width: 100%;

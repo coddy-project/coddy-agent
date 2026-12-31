@@ -125,7 +125,10 @@ const nodeFetch = vi.fn(
     const path = requested.startsWith(NODE_MOUNT)
       ? requested.slice(NODE_MOUNT.length)
       : requested;
-    if (path.endsWith("/coddy/sessions/import?preview=1"))
+    if (
+      path.endsWith("/coddy/sessions/import?preview=1") ||
+      path.startsWith("/swarm/nodes/nested/coddy/workspace/group?")
+    )
       return new Promise<Response>((_resolve, reject) => {
         _init?.signal?.addEventListener(
           "abort",
@@ -133,7 +136,7 @@ const nodeFetch = vi.fn(
           { once: true },
         );
       });
-    if (path === "/coddy/workspace/groups")
+    if (path.endsWith("/coddy/workspace/groups"))
       return json({ groups: [{ id: PROJECT_ID, name: "Storefront" }] });
     if (path === "/coddy/events") return heldStream();
     if (path === "/coddy/config") {
@@ -158,7 +161,12 @@ const nodeFetch = vi.fn(
     if (path.startsWith("/swarm/nodes/nested/coddy/sessions?"))
       return json({
         sessions: [
-          { id: "sess_node", title: "Node session", cwd: "/node/repo" },
+          {
+            id: "sess_node",
+            title: "Node session",
+            cwd: "/node/repo",
+            workspaceGroupId: PROJECT_ID,
+          },
         ],
       });
     if (path.startsWith("/coddy/sessions?")) return json({ sessions: [] });
@@ -686,7 +694,17 @@ test("archive import uses the authenticated two-hop mount and aborts on a node s
     expect(await screen.findByLabelText("Destination folder")).toHaveValue(
       "/node/repo",
     );
-    expect(screen.getByLabelText("Project")).toHaveValue("");
+    await screen.findByRole("option", { name: "Storefront" });
+    fireEvent.change(screen.getByLabelText("Project"), {
+      target: { value: PROJECT_ID },
+    });
+    const lookup = nodeFetch.mock.calls.find(([url]) =>
+      String(url).startsWith(nested + "/coddy/workspace/group?"),
+    )?.[1];
+    expect(lookup?.signal?.aborted).toBe(false);
+    expect(new Headers(lookup?.headers).get("Authorization")).toBe(
+      "Bearer archive-token",
+    );
     const file = new File(["zip"], "story.zip");
     fireEvent.change(await screen.findByLabelText("ZIP archive"), {
       target: { files: [file] },
@@ -708,6 +726,7 @@ test("archive import uses the authenticated two-hop mount and aborts on a node s
       setEnv({ mode: "remote", baseUrl: NODE_MOUNT, token: "other-token" }),
     );
     await waitFor(() => expect(init?.signal?.aborted).toBe(true));
+    expect(lookup?.signal?.aborted).toBe(true);
     expect(screen.queryByRole("dialog", dialog)).not.toBeInTheDocument();
     expect(calls()).toHaveLength(1);
   } finally {

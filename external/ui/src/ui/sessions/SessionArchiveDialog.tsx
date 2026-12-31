@@ -17,6 +17,27 @@ export type ArchiveIntent =
   | { kind: "import"; cwd: string };
 const MAX_BUFFERED_ARCHIVE_BYTES = 64 * 1024 * 1024;
 
+// The preview excludes the manifest and ZIP framing. Leave the same 32 MiB
+// allowance as the server's wire limit when choosing a small, automatic download.
+const AUTO_DOWNLOAD_BYTES = MAX_BUFFERED_ARCHIVE_BYTES - 32 * 1024 * 1024;
+
+function downloadArchive(blob: Blob, filename: string) {
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    // The browser may not have opened the URL yet when the dialog unmounts.
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+}
+
+type ArchiveAction = ArchiveIntent["kind"] | "preview" | "share";
+
 type DestinationFile = {
   createWritable(): Promise<WritableStream<Uint8Array>>;
 };
@@ -97,6 +118,7 @@ export function SessionArchiveDialog({
   projects,
   projectsFailed = false,
   models,
+  defaultModel,
   node,
   request,
   resolveProject,
@@ -107,6 +129,7 @@ export function SessionArchiveDialog({
   projects: HistoryProject[] | undefined;
   projectsFailed?: boolean;
   models: string[];
+  defaultModel?: string | undefined;
   node: string;
   request: ArchiveRequest;
   resolveProject: (
@@ -123,50 +146,112 @@ export function SessionArchiveDialog({
   const [file, setFile] = useState<File>();
   const [preview, setPreview] = useState<ArchiveSummary>();
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<ArchiveAction>();
+  const busy = !!action;
   const [projectId, setProjectId] = useState("");
   const [cwd, setCwd] = useState(intent.kind === "import" ? intent.cwd : "");
-  const [model, setModel] = useState("");
-  const [download, setDownload] = useState<{ file: File; url: string }>();
+  const projectLookup = useRef<AbortController | null>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const [projectFolder, setProjectFolder] = useState<string>();
+  const [projectError, setProjectError] = useState("");
+  const [manualFolder, setManualFolder] = useState("");
+  const [chosenModel, setChosenModel] = useState("");
+  const shareFile = useRef<File | null>(null);
   const [progress, setProgress] = useState<{ bytes: number; total: number }>();
   const importing = intent.kind === "import";
   const projectUnresolved =
     !!projectId && !projects?.some(({ id }) => id === projectId);
-  const modelRequired = preview?.modelAvailable === false;
-  const modelMissing = modelRequired && !models.includes(model);
-  const absolute = !cwd.trim() || /^(\/|[a-z]:[\\/]|\\\\)/i.test(cwd.trim());
+  const folder = projectId ? projectFolder || manualFolder : cwd;
+  const path = folder.trim();
+  const absolute = !path || /^(\/|[a-z]:[\\/]|\\\\)/i.test(path);
+  const model =
+    [
+      chosenModel,
+      preview?.modelAvailable !== false && preview?.model,
+      defaultModel,
+    ].find((id): id is string => !!id && models.includes(id)) ??
+    models[0] ??
+    "";
+  const modelMissing = preview?.modelAvailable === false && !model;
+  const canImport =
+    !projectUnresolved && (!projectId || !!path) && absolute && !modelMissing;
+
+  async function selectProject(id: string) {
+    projectLookup.current?.abort();
+    setProjectId(id);
+    setProjectError("");
+    if (preview) setError("");
+    setProjectFolder(undefined);
+    setManualFolder("");
+    if (!id) return;
+    const controller = new AbortController();
+    projectLookup.current = controller;
+    // A project with no known chat path still accepts an explicit folder.
+    try {
+      const resolved = await resolveProject(id, controller.signal);
+      if (!controller.signal.aborted) setProjectFolder(resolved?.trim() ?? "");
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      setProjectFolder("");
+      setProjectError(
+        reason instanceof Error ? reason.message : String(reason),
+      );
+    }
+  }
 
   useEffect(() => {
     const modal = dialog.current;
     modal?.showModal();
     return () => modal?.close();
   }, []);
-  useEffect(() => () => work.current?.abort(), []);
   useEffect(
     () => () => {
-      if (download) URL.revokeObjectURL(download.url);
+      work.current?.abort();
+      projectLookup.current?.abort();
     },
-    [download],
+    [],
   );
+  useEffect(() => {
+    const input = folderInput.current;
+    if (projectFolder && input) input.scrollLeft = input.scrollWidth;
+  }, [projectFolder]);
 
-  async function transfer(isPreview: boolean, selected = file) {
-    if (
-      importing &&
-      (!selected ||
-        (!isPreview && (projectUnresolved || modelMissing || !absolute)))
-    )
-      return;
+  async function shareArchive(archive: File, signal: AbortSignal) {
+    const data = { files: [archive] };
+    if (!navigator.canShare?.(data)) {
+      shareFile.current = null;
+      throw new Error(t("sessions.archive.shareUnsupported"));
+    }
+    await navigator.share(data);
+    signal.throwIfAborted();
+    onClose();
+  }
+
+  async function transfer(operation: ArchiveAction, selected = file) {
+    const isPreview = operation === "preview";
+    if (importing && (!selected || (!isPreview && !canImport))) return;
     const controller = new AbortController();
     work.current?.abort();
     work.current = controller;
     const { signal } = controller;
-    setBusy(true);
+    setAction(operation);
     setError("");
     setProgress(undefined);
-    if (isPreview) setPreview(undefined);
+    if (isPreview) {
+      setPreview(undefined);
+      setChosenModel("");
+    }
     try {
+      if (operation === "share" && shareFile.current) {
+        await shareArchive(shareFile.current, signal);
+        return;
+      }
       let target: DestinationFile | undefined;
-      if (!isPreview && intent.kind === "export") {
+      if (
+        operation === "export" &&
+        intent.kind === "export" &&
+        (preview?.bytes ?? 0) > AUTO_DOWNLOAD_BYTES
+      ) {
         const picker = (
           window as Window & {
             showSaveFilePicker?: (options: {
@@ -191,12 +276,6 @@ export function SessionArchiveDialog({
               throw reason;
           }
         }
-      }
-      signal.throwIfAborted();
-      let path = cwd.trim();
-      if (!isPreview && importing && projectId && !path) {
-        path = (await resolveProject(projectId, signal)) ?? "";
-        if (!path) throw new Error(t("sessions.archive.projectFolderRequired"));
       }
       signal.throwIfAborted();
       const response = await archiveRequest(
@@ -269,8 +348,17 @@ export function SessionArchiveDialog({
       }
       const blob = await new Response(body).blob();
       signal.throwIfAborted();
-      const saved = new File([blob], filename, { type: "application/zip" });
-      setDownload({ file: saved, url: URL.createObjectURL(saved) });
+      if (operation === "share") {
+        // A slow transfer may outlast user activation. A retry can open the
+        // share sheet directly from the next gesture, without another fetch.
+        shareFile.current = new File([blob], filename, {
+          type: "application/zip",
+        });
+        await shareArchive(shareFile.current, signal);
+        return;
+      }
+      downloadArchive(blob, filename);
+      onClose();
     } catch (e) {
       if (
         !signal.aborted &&
@@ -282,13 +370,13 @@ export function SessionArchiveDialog({
       controller.abort();
       if (work.current === controller) {
         work.current = null;
-        setBusy(false);
+        setAction(undefined);
       }
     }
   }
 
   useEffect(() => {
-    if (!importing) void transfer(true);
+    if (!importing) void transfer("preview");
     // The intent is fixed for this mounted dialog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -296,7 +384,17 @@ export function SessionArchiveDialog({
   const title = t(
     importing ? "sessions.archive.import" : "sessions.archive.export",
   );
-  const canShare = download && navigator.canShare?.({ files: [download.file] });
+  const canShare = React.useMemo(
+    () =>
+      !importing &&
+      preview &&
+      preview.bytes <= MAX_BUFFERED_ARCHIVE_BYTES &&
+      !!navigator.share &&
+      navigator.canShare?.({
+        files: [new File([], "session.zip", { type: "application/zip" })],
+      }),
+    [importing, preview],
+  );
   return createPortal(
     <dialog
       ref={dialog}
@@ -341,7 +439,7 @@ export function SessionArchiveDialog({
               onChange={(event) => {
                 const selected = event.currentTarget.files?.[0];
                 setFile(selected);
-                if (selected) void transfer(true, selected);
+                if (selected) void transfer("preview", selected);
                 else {
                   setPreview(undefined);
                   setError("");
@@ -364,7 +462,7 @@ export function SessionArchiveDialog({
               <select
                 className="settings-input"
                 value={projectId}
-                onChange={(event) => setProjectId(event.target.value)}
+                onChange={(event) => void selectProject(event.target.value)}
               >
                 <option value="">{t("sessions.archive.noProject")}</option>
                 {projectUnresolved && (
@@ -393,8 +491,12 @@ export function SessionArchiveDialog({
               {t("sessions.archive.folder")}
               <input
                 className="settings-input"
-                value={cwd}
-                onChange={(event) => setCwd(event.target.value)}
+                ref={folderInput}
+                value={folder}
+                readOnly={!!projectId && projectFolder !== ""}
+                onChange={(event) =>
+                  (projectId ? setManualFolder : setCwd)(event.target.value)
+                }
                 placeholder={t(
                   projectId
                     ? "sessions.archive.projectFolder"
@@ -403,10 +505,20 @@ export function SessionArchiveDialog({
                 aria-invalid={!absolute}
               />
             </label>
+            {projectError && !path && <p role="alert">{projectError}</p>}
+            {projectId && !projectUnresolved && !path && (
+              <p role="status">
+                {t(
+                  projectFolder === undefined
+                    ? "sessions.archive.projectsLoading"
+                    : "sessions.archive.projectFolderRequired",
+                )}
+              </p>
+            )}
             {!absolute && (
               <p role="alert">{t("sessions.archive.absoluteFolder")}</p>
             )}
-            {modelRequired &&
+            {preview?.modelAvailable === false &&
               (models.length ? (
                 <p role="status">{t("sessions.archive.missingModel")}</p>
               ) : (
@@ -417,9 +529,9 @@ export function SessionArchiveDialog({
               <select
                 className="settings-input"
                 value={model}
-                onChange={(event) => setModel(event.target.value)}
+                disabled={!preview || !models.length}
+                onChange={(event) => setChosenModel(event.target.value)}
               >
-                <option value="">{t("sessions.archive.defaultModel")}</option>
                 {models.map((id) => (
                   <option key={id} value={id}>
                     {id}
@@ -429,7 +541,7 @@ export function SessionArchiveDialog({
             </label>
           </fieldset>
         )}
-        {busy && (
+        {busy && (importing || !preview || progress) && (
           <div role="status">
             {t("sessions.archive.working")}
             {progress && (
@@ -459,51 +571,35 @@ export function SessionArchiveDialog({
           <button
             type="button"
             className="confirm-dialog-btn"
-            onClick={() => void transfer(true)}
+            onClick={() => void transfer("preview")}
           >
             {t("sessions.archive.preview")}
           </button>
         )}
-        {preview && !download && (
+        {canShare && (
+          <button
+            type="button"
+            className="confirm-dialog-btn"
+            disabled={busy}
+            aria-busy={action === "share"}
+            onClick={() => void transfer("share")}
+          >
+            {t("sessions.archive.share")}
+          </button>
+        )}
+        {preview && (
           <button
             type="button"
             className="confirm-dialog-btn confirm-dialog-btn--primary"
-            disabled={
-              busy ||
-              (importing && (!absolute || modelMissing || projectUnresolved))
-            }
-            onClick={() => void transfer(false)}
+            aria-busy={action === intent.kind}
+            disabled={busy || (importing && !canImport)}
+            onClick={() => void transfer(intent.kind)}
           >
             {t(
               importing
                 ? "sessions.archive.restore"
                 : "sessions.archive.exportAction",
             )}
-          </button>
-        )}
-        {download && (
-          <a
-            className="confirm-dialog-btn confirm-dialog-btn--primary"
-            href={download.url}
-            download={download.file.name}
-          >
-            {t("sessions.archive.save")}
-          </a>
-        )}
-        {download && canShare && (
-          <button
-            type="button"
-            className="confirm-dialog-btn"
-            onClick={() => {
-              void navigator
-                .share({ files: [download.file] })
-                .catch((e: unknown) => {
-                  if (!(e instanceof DOMException && e.name === "AbortError"))
-                    setError(String(e));
-                });
-            }}
-          >
-            {t("sessions.archive.share")}
           </button>
         )}
       </div>

@@ -207,6 +207,7 @@ export function SessionsSidebar(props: {
       signal: AbortSignal,
     ) => Promise<string | undefined>;
     models: string[];
+    defaultModel?: string | undefined;
     onImported: (summary: ArchiveSummary, projectId: string) => void;
   };
   onPick: (id: string) => void;

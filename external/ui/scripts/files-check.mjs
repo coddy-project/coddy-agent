@@ -3561,6 +3561,346 @@ async function scenarioFileCrud(sid) {
   }
 }
 
+// Hold the real response until the dialog has shown its pending state. Remote
+// switches saved projects; the Swarm case keeps a standalone destination.
+async function scenarioSessionArchive(throughRelay) {
+  const name = throughRelay ? "Swarm" : "Remote";
+  const origin = throughRelay ? RELAY : REMOTE_PAGE;
+  const endpoint = throughRelay ? MOUNT : NODE;
+  const token = throughRelay ? RELAY_TOKEN : NODE_TOKEN;
+  const source = path.join(scratch, `archive-${name}-source`);
+  const destination = path.join(scratch, `archive-${name}-destination`);
+  const id = `sess_archive_${name.toLowerCase()}`;
+  const sessions = path.join(nodeHome, "sessions");
+  const fixture = path.join(sessions, id);
+  const model = "stub/coddy-demo";
+  const project = "Archive destination project";
+  const attachment = `Archive attachment from ${name}\n`;
+  fs.mkdirSync(source);
+  fs.mkdirSync(destination);
+  fs.mkdirSync(path.join(fixture, "assets"), { recursive: true });
+  fs.writeFileSync(path.join(fixture, "assets", "sample.bin"), attachment);
+  const sourceMeta = {
+    version: 1,
+    id,
+    cwd: source,
+    mode: "agent",
+    title: `Archive source for ${name}`,
+    selectedModelId: model,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(
+    path.join(fixture, "session.json"),
+    JSON.stringify(sourceMeta),
+  );
+  fs.writeFileSync(
+    path.join(fixture, "messages.json"),
+    JSON.stringify({
+      version: 1,
+      messages: [{ role: "user", content: `Archive transcript for ${name}` }],
+    }),
+  );
+  if (!throughRelay) {
+    const support = `${destination}-support`;
+    fs.mkdirSync(support);
+    const workspaceGroup = {
+      name: project,
+      folders: [{ name: "support", path: support, access: "workspace" }],
+    };
+    const file = path.join(scratch, "archive-project.json");
+    fs.writeFileSync(file, JSON.stringify(workspaceGroup));
+    const result = spawnSync(
+      BIN,
+      [
+        "workspace",
+        "set",
+        "--home",
+        nodeHome,
+        "--cwd",
+        destination,
+        "--file",
+        file,
+      ],
+      {
+        cwd: destination,
+        env: {
+          PATH: process.env.PATH,
+          HOME: nodeHome,
+          TMPDIR: path.join(nodeHome, "tmp"),
+        },
+        encoding: "utf8",
+      },
+    );
+    if (result.status !== 0)
+      throw new Error(
+        `archive project setup failed: ${result.error || result.stderr}`,
+      );
+    const projectSession = "sess_archive_project";
+    const dir = path.join(sessions, projectSession);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(
+      path.join(dir, "session.json"),
+      JSON.stringify({
+        ...sourceMeta,
+        id: projectSession,
+        cwd: destination,
+        title: "Archive destination chat",
+        workspaceGroup,
+      }),
+    );
+    fs.copyFileSync(
+      path.join(fixture, "messages.json"),
+      path.join(dir, "messages.json"),
+    );
+  }
+  const { context, page } = await openPage({ throughRelay, from: origin });
+  const hostSessions = path.join(
+    throughRelay ? relayHome : remoteHome,
+    "sessions",
+  );
+  const sessionIDs = (dir) =>
+    fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+  const existingHost = sessionIDs(hostSessions);
+  const existingNode = sessionIDs(sessions);
+  const requests = [];
+  const downloads = [];
+  const releases = [];
+  const zip = path.join(scratch, `archive-${name}.zip`);
+  const dialog = page.locator("dialog.session-archive-dialog");
+  const preview = dialog.getByTestId("session-archive-preview");
+  const group = `cwd:${source}`;
+  const transferURL = (kind) =>
+    `${endpoint}/coddy/sessions/${kind === "export" ? `${id}/export` : "import"}`;
+  const assert = (ok, message) => {
+    if (!ok) throw new Error(`${name}: ${message}`);
+  };
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await context.addCookies([
+      { name: "coddy_sessions_group", value: "folder", url: origin },
+    ]);
+    // Exercise the browser download, not the optional native file picker.
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "showSaveFilePicker", {
+        value: undefined,
+        configurable: true,
+      });
+    });
+    page.on("download", (download) => downloads.push(download));
+    await page.route(
+      /\/coddy\/sessions\/(?:[^/?]+\/export|import)(?:\?|$)/,
+      async (route) => {
+        const request = route.request();
+        if (request.method() === "OPTIONS") return route.continue();
+        const url = new URL(request.url());
+        const kind = url.pathname.endsWith("/export") ? "export" : "import";
+        const entry = {
+          kind,
+          preview: url.searchParams.has("preview"),
+          expectedURL: url.origin + url.pathname === transferURL(kind),
+          authenticated:
+            (await request.headerValue("authorization")) === `Bearer ${token}`,
+          method: request.method(),
+          cwd: url.searchParams.get("cwd"),
+        };
+        requests.push(entry);
+        if (entry.preview || !entry.expectedURL) return route.continue();
+        const gate = new Promise((resolve) => releases.push(resolve));
+        const response = await route.fetch();
+        if (kind === "import" && response.ok())
+          entry.importedID = (await response.json()).id;
+        entry.status = response.status();
+        await gate;
+        await route.fulfill({ response });
+      },
+    );
+    await page.goto(`${origin}/#/s/${id}`);
+    if (!throughRelay) {
+      await page.getByTestId("nav-environment").click();
+      await page
+        .getByTestId("env-remote")
+        .filter({ hasText: REMOTE_NAME })
+        .getByRole("menuitem")
+        .first()
+        .click();
+      await page
+        .locator('[data-testid="nav-environment"][data-env="remote"]')
+        .waitFor();
+    }
+    await page.getByTestId("nav-history").click();
+    await page.getByTestId(`session-menu-${id}`).click();
+    await page.getByTestId(`session-menu-export-${id}`).click();
+    await preview.waitFor();
+    const pending = async (kind) => {
+      const button = dialog.getByRole("button", {
+        name: kind === "export" ? "Export" : "Import",
+        exact: true,
+      });
+      await button.click();
+      const entry = await until(`${name} ${kind} response held`, () =>
+        requests.find(
+          (entry) =>
+            entry.kind === kind && !entry.preview && entry.status !== undefined,
+        ),
+      );
+      assert(
+        entry.status === (kind === "export" ? 200 : 201),
+        `${kind} returned ${entry.status}`,
+      );
+      assert(await dialog.isVisible(), `${kind} dialog closed while pending`);
+      assert(
+        (await button.getAttribute("aria-busy")) === "true",
+        `${kind} button was not busy`,
+      );
+      assert(
+        (await button.evaluate(
+          (element) => getComputedStyle(element, "::before").animationName,
+        )) === "session-spin",
+        `${kind} busy button did not animate its spinner`,
+      );
+      assert(
+        await button.isDisabled(),
+        `${kind} button accepted a second submit`,
+      );
+      assert(
+        await dialog
+          .getByRole("button", { name: "Close", exact: true })
+          .isDisabled(),
+        `${kind} dialog could close while pending`,
+      );
+      assert(
+        downloads.length === (kind === "export" ? 0 : 1),
+        `${kind} produced an unexpected download while pending`,
+      );
+      return entry;
+    };
+    await pending("export");
+    const downloading = page.waitForEvent("download");
+    releases.shift()();
+    await (await downloading).saveAs(zip);
+    await dialog.waitFor({ state: "hidden" });
+    assert(
+      fs
+        .readFileSync(zip)
+        .subarray(0, 4)
+        .equals(Buffer.from([0x50, 0x4b, 3, 4])),
+      "download was not a ZIP",
+    );
+    check(
+      `${name} archive starts one download from one History Export click`,
+      downloads.length === 1,
+    );
+
+    const groupMenu = page.getByTestId(`session-group-menu-${group}`);
+    if (!(await groupMenu.isVisible()))
+      await page.getByTestId("nav-history").click();
+    await groupMenu.click();
+    await page.getByTestId(`session-group-import-${group}`).click();
+    await dialog.locator('input[type="file"]').setInputFiles(zip);
+    await preview.waitFor();
+    const folder = dialog.locator("fieldset input");
+    assert(
+      (await folder.inputValue()) === source,
+      "import did not start in the source folder",
+    );
+    if (throughRelay) {
+      await folder.fill(destination);
+    } else {
+      await dialog
+        .locator("fieldset select")
+        .first()
+        .selectOption({ label: project });
+      await until(
+        "selected project populates the destination folder without typing",
+        async () =>
+          (await folder.inputValue()) === destination &&
+          !(await folder.isEditable()),
+      );
+      check(
+        "Remote archive selects a different saved project's folder automatically",
+        true,
+      );
+    }
+    assert(
+      (await dialog.locator("fieldset select").last().inputValue()) === model,
+      "archive model was not selected",
+    );
+    const imported = await pending("import");
+    assert(imported.cwd === destination, "import targeted the wrong folder");
+    releases.shift()();
+    await dialog.waitFor({ state: "hidden" });
+    assert(
+      imported.importedID && imported.importedID !== id,
+      "import did not return a new session ID",
+    );
+    await until("the imported session ID is in the browser route", () =>
+      page.evaluate(
+        (importedID) =>
+          (location.hash.match(/#\/s\/([^/?]+)/) || [])[1] === importedID,
+        imported.importedID,
+      ),
+    );
+    await page
+      .getByText(`Archive transcript for ${name}`, { exact: true })
+      .first()
+      .waitFor();
+    const copies = sessionIDs(sessions).filter(
+      (entry) => !existingNode.includes(entry),
+    );
+    assert(
+      copies.length === 1 && copies[0] === imported.importedID,
+      "expected exactly one new session on the intended node",
+    );
+    const copy = path.join(sessions, copies[0]);
+    const metadata = JSON.parse(
+      fs.readFileSync(path.join(copy, "session.json"), "utf8"),
+    );
+    assert(
+      metadata.cwd === destination,
+      "node did not persist the destination folder",
+    );
+    assert(
+      metadata.selectedModelId === model,
+      "node did not persist the archive model",
+    );
+    assert(
+      metadata.workspaceGroup?.name === (throughRelay ? undefined : project),
+      "node did not persist the expected project association",
+    );
+    assert(
+      fs.readFileSync(path.join(copy, "assets", "sample.bin"), "utf8") ===
+        attachment,
+      "node did not restore the attachment",
+    );
+    assert(
+      JSON.stringify(sessionIDs(hostSessions)) === JSON.stringify(existingHost),
+      "import wrote to the page host",
+    );
+    assert(
+      requests.map(({ kind, preview }) => `${kind}:${preview}`).join() ===
+        "export:true,export:false,import:true,import:false",
+      "expected one authenticated preview and transfer per action, with no fallback",
+    );
+    assert(
+      requests.every(
+        ({ kind, expectedURL, authenticated, method }) =>
+          expectedURL &&
+          authenticated &&
+          method === (kind === "export" ? "GET" : "POST"),
+      ),
+      "archive request used the wrong endpoint, authentication or method",
+    );
+    check(
+      `${name} archive Import stays busy then closes and restores the session and attachment on the node`,
+      true,
+    );
+  } finally {
+    for (const release of releases) release();
+    await context.close();
+  }
+}
+
 /**
  * Tabs that do not fit a phone's strip scroll sideways with no arrows, an end
  * with more fades out, and the tab on show is in view.
@@ -4188,6 +4528,12 @@ try {
   await scenarioDiscard(sid);
   await scenarioNoEdits();
   await scenarioShots();
+  await guarded("direct Remote session archives", () =>
+    scenarioSessionArchive(false),
+  );
+  await guarded("mounted Swarm session archives", () =>
+    scenarioSessionArchive(true),
+  );
 } catch (err) {
   check(
     "the run finished",

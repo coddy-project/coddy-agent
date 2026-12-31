@@ -123,7 +123,9 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   It brightens on heading hover, keyboard focus or while the menu is open.
   Right-clicking the folder heading opens the same menu.
   **Import session…** opens **Import session** with the full folder path
-  filled in. The folder does not select a project; the dialog still offers project selection.
+  filled in and **No project** selected. Selecting a saved project fills in its primary
+  folder from the receiving server. If the folder is unknown, the dialog asks for an
+  absolute path, which the server verifies. Selecting **No project** restores the original folder.
   Project, pinned, date, tag and **No project** headings have no group menu. The History
   heading and empty view have no import action.
 - **Hover brightens text, never a plate.** Both the heading and the **`+`** transition their **colour**
@@ -237,6 +239,11 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   file count, size, exclusions, and dependencies. Include the privacy note only in export **Details**.
   Show the receiving node before file selection in **Import session**: selecting a file uploads it for preview.
   Keep destination controls and unavailable-model notices outside **Details**.
+  Select the archived chat model when available, otherwise the server default. Allow an override.
+  While **Export** or **Import** is pending, disable the action and show a busy indicator on it.
+  Respect reduced motion. On success, close the dialog after handing the ZIP to the browser or
+  finishing the file write, or open the imported chat. Do not require a separate download click.
+  On failure keep the dialog open for correction or retry.
 - **A pinned row carries no mark of its own**: it stands under the *Pinned* heading, which already says
   it, and a pushpin beside the title only took the title's room.
 - **Rename edits the row in place** (**`.session-title-input`**, the box the chat header already uses):

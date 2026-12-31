@@ -2307,11 +2307,11 @@ export const messagesEn: Record<string, string> = {
   "sessions.archive.excluded": "Excluded",
   "sessions.archive.dependencies": "External dependencies not copied",
   "sessions.archive.missingModel":
-    "The source model is unavailable on this node. Select a replacement if one is configured.",
-  "sessions.archive.destination": "Restore destination",
-  "sessions.archive.projectFolder": "Project folder (auto-detect if possible)",
+    "The archived model is unavailable on this node. Check the selected model before importing.",
+  "sessions.archive.destination": "Import destination",
+  "sessions.archive.projectFolder": "Project folder",
   "sessions.archive.projectFolderRequired":
-    "Enter the absolute folder for this project and retry.",
+    "Enter the absolute path to the project folder.",
   "sessions.archive.project": "Project",
   "sessions.archive.noProject": "No project",
   "sessions.archive.folder": "Destination folder",
@@ -2319,12 +2319,12 @@ export const messagesEn: Record<string, string> = {
   "sessions.archive.absoluteFolder":
     "Enter an absolute path on the destination server.",
   "sessions.archive.model": "Destination model",
-  "sessions.archive.defaultModel": "Use archived model preference",
   "sessions.archive.working": "Transferring archive…",
   "sessions.archive.error": "Archive transfer failed: {error}",
   "sessions.archive.cancelTransfer": "Cancel transfer",
-  "sessions.archive.restore": "Restore as new session",
-  "sessions.archive.save": "Save ZIP",
+  "sessions.archive.restore": "Import",
+  "sessions.archive.shareUnsupported":
+    "This device cannot share this ZIP. Choose Export to download it instead.",
   "sessions.archive.share": "Share ZIP",
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
