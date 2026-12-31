@@ -150,6 +150,8 @@ type App struct {
 	remoteTurnActive       bool
 	remoteActivityRevision uint64
 	switching              bool
+	archiveStop            context.CancelFunc
+	pendingResume          *resumeBuffer
 	pendingSwitch          func()
 	readyPending           string
 	lastCtrlC              time.Time
@@ -387,6 +389,7 @@ func (a *App) newCompletion() *completionProvider {
 		})
 	}
 	p := newCompletionProvider(a.slashCatalog, search, a.serviceBacked())
+	p.archives = func(c archiveCompletion) []tui.AutocompleteItem { return a.archiveSuggestions(p, c) }
 	p.watchIndex(a.postUI, func() {
 		if a.editor != nil {
 			a.editor.RefreshAutocomplete()
@@ -412,6 +415,10 @@ func (a *App) serviceBacked() bool { return a.attachedLocal || a.remoteURL != ""
 
 // Start begins a session (new or pinned) and populates the header.
 func (a *App) Start(ctx context.Context, sessionID string, resume bool) error {
+	return a.start(ctx, sessionID, resume, false)
+}
+
+func (a *App) start(ctx context.Context, sessionID string, resume, overridePinnedCWD bool) error {
 	if resume {
 		if err := a.pickSessionBlocking(ctx); err != nil {
 			return err
@@ -423,7 +430,13 @@ func (a *App) Start(ctx context.Context, sessionID string, resume bool) error {
 			}
 			a.mgr.SetPreferredSessionID(sessionID)
 		}
-		res, err := a.mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: a.config().Paths.CWD})
+		cwd := a.config().Paths.CWD
+		if sessionID != "" && !overridePinnedCWD && !a.serviceBacked() {
+			// The manager uses the saved folder for an existing id and its
+			// launch default only when it must create a new bundle.
+			cwd = ""
+		}
+		res, err := a.mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: cwd})
 		if err != nil {
 			return fmt.Errorf("session/new: %w", err)
 		}
@@ -878,6 +891,10 @@ func (a *App) handleGlobalKey(data []byte) bool {
 		if a.editor.AutocompleteOpen() {
 			return false // editor closes its own menu
 		}
+		if a.archiveStop != nil {
+			a.archiveStop()
+			return true
+		}
 		if a.shellActive {
 			a.stopLocalShell()
 			return true
@@ -1040,6 +1057,14 @@ func (a *App) onSubmit(text string) {
 	if a.feedLoginPaste(text) {
 		return
 	}
+	if a.archiveStop != nil {
+		a.appendStatus(roleWarning, "A session archive operation is in progress (escape to cancel)")
+		return
+	}
+	if a.pendingResume != nil {
+		a.appendStatus(roleWarning, "A session switch is in progress")
+		return
+	}
 	a.editor.AddToHistory(text)
 	if a.dispatchLocalShell(text) {
 		return
@@ -1052,6 +1077,14 @@ func (a *App) onSubmit(text string) {
 }
 
 func (a *App) submitPrompt(text string) {
+	if a.pendingResume != nil {
+		a.promptsAfterTurn = append(a.promptsAfterTurn, heldPrompt{sessionID: a.sessionID, text: text})
+		return
+	}
+	if a.archiveStop != nil {
+		a.appendStatus(roleWarning, "A session archive operation is in progress (escape to cancel)")
+		return
+	}
 	if a.turnActive || a.remoteTurnActive {
 		// The moment an operator knows most about what the agent should do next
 		// is while it is working, so a second prompt joins the queue the turn
@@ -1604,10 +1637,18 @@ func (a *App) onEditorChange(string) {
 func (a *App) resetTranscript() {
 	a.remoteTurnActive, a.remoteActivityRevision = false, 0
 	a.queue.Reset()
-	a.chat.Clear()
-	a.queueChoiceLine = nil
 	a.mcpReported = nil
 	a.plan.SetEntries(nil)
+	a.resetTranscriptRows()
+	a.resetGoal()
+	a.clearSuggestion()
+}
+
+func (a *App) resetTranscriptRows() {
+	a.chat.Clear()
+	a.queueChoiceLine = nil
+	clear(a.messagePatchAssistants)
+	clear(a.messagePatchRevisions)
 	a.toolBoxes = map[string]*toolBox{}
 	a.curShell, a.lastShell = nil, nil
 	a.toolFullCache = map[string]string{}
@@ -1615,15 +1656,13 @@ func (a *App) resetTranscript() {
 	a.curAssistant = nil
 	a.lastToolID = ""
 	a.foot.ResetTokens()
-	a.resetGoal()
-	a.clearSuggestion()
 }
 
 // newSession starts a fresh session (used by /new). Switches serialize: a
 // second switch while one is in flight is refused, and a switch during a
 // live turn waits for that turn to end before touching manager state.
 func (a *App) newSession() {
-	if a.switching {
+	if a.switching || a.archiveStop != nil {
 		a.appendStatus(roleWarning, "A session switch is already in progress")
 		return
 	}
@@ -1681,7 +1720,9 @@ func (a *App) slashCatalog() []tui.AutocompleteItem {
 	var items []tui.AutocompleteItem
 	items = append(items,
 		tui.AutocompleteItem{Value: "extensions", Label: "extensions", Description: "Manage extension panels"},
-		tui.AutocompleteItem{Value: "resume", Label: "resume", Description: "Resume another session"},
+		tui.AutocompleteItem{Value: "resume", Label: "resume", Description: "Resume another session; /resume <id> opens it directly"},
+		tui.AutocompleteItem{Value: "import", Label: "import", Description: "Import a session ZIP; -p <project or folder> restores it separately"},
+		tui.AutocompleteItem{Value: "export", Label: "export", Description: "Export a session ZIP or a transcript"},
 		tui.AutocompleteItem{Value: "new", Label: "new", Description: "Start a new session"},
 		tui.AutocompleteItem{Value: "login", Label: "login", Description: "Pick a model provider and set it up; /login <name> goes straight to one"},
 		tui.AutocompleteItem{Value: "theme", Label: "theme", Description: "Switch color theme"},

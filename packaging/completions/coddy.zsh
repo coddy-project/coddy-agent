@@ -74,10 +74,12 @@ _coddy() {
                             _arguments '--sessions-dir[sessions root]:directory:_files -/' '--format[output format]:format:(text json)' '--yes[confirm deletion]'
                             ;;
                         export)
-                            _arguments '--sessions-dir[sessions root]:directory:_files -/' '--format[export format]:format:(md html json jsonl)' \
+                            _arguments '--sessions-dir[sessions root]:directory:_files -/' '--format[export format]:format:(md html json jsonl zip)' \
                                 '--out[output file]:file:_files' '--no-tools[omit tool calls]' '--no-thinking[omit thinking]'
                             ;;
-                        *) _values 'subcommand' list show update delete export ;;
+                        import)
+                            _arguments '(-p --project)'{-p,--project}'[target project]:project folder:_files -/' '--sessions-dir[sessions root]:directory:_files -/' ':archive:_files' ;;
+                        *) _values 'subcommand' list show update delete export import ;;
                     esac
                     ;;
                 skills)   _values 'subcommand' list enable disable add sync remove ;;

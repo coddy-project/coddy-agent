@@ -2,6 +2,9 @@
 
 A session is one conversation: the transcript, the working directory it runs in, the mode, model and permission mode it uses, its todo checklist, the files uploaded into it and the tool activity it produced. Every surface - the console, the web UI, an ACP editor, the Telegram gateway, a scheduler run, a subagent - works on the same kind of session, stored the same way, so a conversation started in one place can be continued in another. This page covers the bundle on disk, resuming, history rewind on message edit, the todo checklist, child sessions and the `coddy sessions` command. Writing a transcript to a file is [Session export](session-export.md).
 
+
+Use `coddy sessions export` to save a portable ZIP. `coddy sessions import` restores it as a separate session. [Shell and console archives](../features/session-export.md#shell-and-console-archives).
+
 ## The bundle on disk
 
 Every session is a directory under the sessions root, `$CODDY_HOME/sessions/<id>/` (`~/.coddy/sessions/` by default). The root moves with `sessions.dir` in `config.yaml` or with `--sessions-dir` on `coddy serve`, `coddy acp`, the console and the `coddy sessions` verbs ([config.yaml reference](../reference/config.md#sessions)); the process creates it at start and fails to start when it cannot.
@@ -54,6 +57,8 @@ The interactive console also asks for a title and tags in one background request
 **The model files the session too.** A conversation that ran for hours is rarely the one its first message named, and the agent is what notices: the `session_describe` tool reads the current filing and writes the parts a call names - `title` renames the session, `tags` replaces the whole set, `add_tags` and `remove_tags` change it in place and leave the rest alone ([Tools](../reference/tools.md#the-sessions-own-filing)). It writes through the same folding as everything else, so the answer reports the stored spelling rather than the asked one, and an empty `title` drops the pin and gives the session back the phrase its first message derived. Every write is one step of the session's own, merge included, so a label filed from the web UI a moment earlier is not dropped by the tool's `add_tags`, and the `changed` field of the answer comes from those writes rather than from comparing what the session read like before and after.
 
 **Pinning** holds a conversation at the top of every listing, whatever it is sorted by: `PATCH /coddy/sessions/{id}` with `pinned` sets the flag and stamps `pinnedAt`, and a pin that only worked in one order would not be a pin. The pins are one list the operator keeps by hand - `pinnedRank` records the order they were dragged into (`POST /coddy/sessions/pins/reorder`), a new pin goes above the ones already there, and unpinning forgets the placement, so pinning again is a new pin rather than a return to an old seat.
+
+You can [export a full session archive](session-export.md#transfer-a-session-archive) and restore it as a new chat on a Coddy server.
 
 **Archiving** takes a conversation out of the working list without taking it off disk. `PATCH /coddy/sessions/{id}` with `archived` sets the flag and stamps `archivedAt`; the default listing leaves those sessions out, `archived=only` is the archive and `archived=all` is everything. Nothing else changes: an archived session resumes, exports and rewinds exactly as it did. Emptying the archive is one request, `POST /coddy/sessions/bulk-delete` with `{"scope":"archived"}`, and the `all` scope still means the whole history, archive included.
 

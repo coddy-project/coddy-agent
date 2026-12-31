@@ -2365,6 +2365,55 @@ export const messagesRu: Record<string, string> = {
   "nav.more": "Ещё",
   "nav.dashboard": "Дашборд",
 
+  "sessions.archive.importAction": "Импортировать сессию",
+  "sessions.archive.exportAction": "Экспортировать",
+  "sessions.archive.import": "Импорт сессии",
+  "sessions.archive.export": "Экспорт сессии",
+  "sessions.archive.details": "Подробности",
+  "sessions.archive.importScope":
+    "Для восстановления нужен архив сессии. Транскрипты и отчёты для поддержки не подходят.",
+  "sessions.archive.exportScope":
+    "В архив входят промпты, журналы инструментов и вложения. В них могут быть конфиденциальные данные.",
+  "sessions.archive.node": "Узел",
+  "sessions.archive.nodeChanged":
+    "Узел сменился. Откройте это действие в истории нужного узла.",
+  "sessions.archive.file": "ZIP-архив",
+  "sessions.archive.preview": "Предпросмотр архива",
+  "sessions.archive.bufferLimit":
+    "Без потоковой записи этот браузер может сохранить не больше 64 МиБ. Повторите попытку в браузере с потоковой записью в выбранный файл.",
+  "sessions.archive.noModel":
+    "Модель из архива недоступна. Настройте модель для чата на этом узле и снова откройте импорт сессии.",
+  "sessions.archive.projectUnavailable":
+    'Проект больше недоступен. Выберите другой проект или вариант "Без проекта".',
+  "sessions.archive.projectsFailed":
+    'Не удалось загрузить проекты. Откройте импорт сессии заново или выберите вариант "Без проекта".',
+  "sessions.archive.projectsLoading": "Загрузка проектов…",
+  "sessions.archive.files": "Файлы",
+  "sessions.archive.size": "Размер после распаковки",
+  "sessions.archive.source": "Исходная папка",
+  "sessions.archive.sourceModel": "Исходная модель",
+  "sessions.archive.excluded": "Исключено",
+  "sessions.archive.dependencies": "Внешние зависимости вне архива",
+  "sessions.archive.missingModel":
+    "Модель из архива недоступна на этом узле. Перед импортом проверьте выбранную модель.",
+  "sessions.archive.destination": "Место импорта",
+  "sessions.archive.projectFolder": "Папка проекта",
+  "sessions.archive.projectFolderRequired":
+    "Укажите абсолютный путь к папке проекта.",
+  "sessions.archive.project": "Проект",
+  "sessions.archive.noProject": "Без проекта",
+  "sessions.archive.folder": "Папка назначения",
+  "sessions.archive.defaultFolder": "Рабочая папка сервера",
+  "sessions.archive.absoluteFolder":
+    "Укажите абсолютный путь на сервере назначения.",
+  "sessions.archive.model": "Модель на сервере назначения",
+  "sessions.archive.working": "Передача архива…",
+  "sessions.archive.error": "Не удалось передать архив: {error}",
+  "sessions.archive.cancelTransfer": "Отменить передачу",
+  "sessions.archive.restore": "Импортировать",
+  "sessions.archive.shareUnsupported":
+    'Устройство не поддерживает отправку этого ZIP-архива. Нажмите "Экспортировать", чтобы скачать архив.',
+  "sessions.archive.share": "Поделиться ZIP",
   "sessions.history": "История",
   "sessions.closeHistory": "Закрыть историю",
   "sessions.searchPlaceholder": "Заголовки, теги, папки, текст",
@@ -2472,6 +2521,7 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.project": "Проектам",
   "sessions.group.noProject": "Без проекта",
   "sessions.group.tag": "Тегу",
+  "sessions.group.menu": "Действия с папкой {group}",
   "sessions.group.newChatHere": "Новый чат в папке {folder}",
   "sessions.group.today": "Сегодня",
   "sessions.group.yesterday": "Вчера",

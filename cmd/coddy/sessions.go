@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,11 +14,12 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/sessioncmd"
 )
 
 // sessionsExportUsage is the usage line of `coddy sessions export`.
 func sessionsExportUsage() string {
-	return fmt.Sprintf("usage: %s sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]", os.Args[0])
+	return fmt.Sprintf("usage: %s sessions export <session-id> [--format md|html|json|jsonl|zip] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]", os.Args[0])
 }
 
 // parseAroundPositional parses flags that may sit before or after the single
@@ -52,10 +54,10 @@ func sessionsExport(w io.Writer, store *session.FileStore, cfg *config.Config, c
 	fs := flag.NewFlagSet("sessions export", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
-	format := fs.String("format", "", "export format: md, html, json, jsonl (default: from the --out extension, else md)")
-	out := fs.String("out", "", "output file or directory (default: the current directory)")
-	noTools := fs.Bool("no-tools", false, "leave out tool calls and their results")
-	noThinking := fs.Bool("no-thinking", false, "leave out the model's reasoning")
+	format := fs.String("format", "", "export format: md, html, json, jsonl, zip (default: from the --out extension, else md)")
+	out := fs.String("out", "", "output file (required for ZIP) or transcript directory (default: the current directory)")
+	noTools := fs.Bool("no-tools", false, "leave out tool calls and their results (transcripts only)")
+	noThinking := fs.Bool("no-thinking", false, "leave out the model's reasoning (transcripts only)")
 	rootFlag := fs.String("sessions-dir", "", "sessions root (empty uses config sessions.dir or ~/.coddy/sessions)")
 
 	id, err := parseAroundPositional(fs, args)
@@ -79,6 +81,30 @@ func sessionsExport(w io.Writer, store *session.FileStore, cfg *config.Config, c
 	}
 	resolved, err := store.ResolveSessionID(id)
 	if err != nil {
+		return err
+	}
+	if strings.EqualFold(*format, "zip") || (*format == "" && strings.EqualFold(filepath.Ext(*out), ".zip")) {
+		if *out == "" {
+			return errors.New("ZIP export requires --out")
+		}
+		if *noTools || *noThinking {
+			return errors.New("transcript filtering options cannot be used with ZIP export")
+		}
+		path := *out
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(cwd, path)
+		}
+		manager := session.NewArchiveStore(cfg, store)
+		var info session.ArchiveInfo
+		err := sessioncmd.WriteArchive(path, func(w io.Writer) error {
+			var err error
+			info, err = manager.ExportSessionArchive(context.Background(), resolved, w)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(w, "Session exported to ZIP: %s (%d entries)\n", safeArchiveText(path), info.Entries)
 		return err
 	}
 	snap, err := store.ReadSnapshot(resolved)

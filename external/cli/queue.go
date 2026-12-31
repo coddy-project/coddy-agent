@@ -180,6 +180,10 @@ func (a *App) enqueuePromptWithMode(text string, mode session.QueueMode, savePre
 // would queue behind is already over, it is the next turn's prompt instead
 // (promptAfterTurn).
 func (a *App) submitMenuPrompt(text string) {
+	if a.pendingResume != nil {
+		a.promptAfterTurn(text)
+		return
+	}
 	if a.turnActive || a.remoteTurnActive {
 		a.enqueuePromptFor(text, session.QueueModeAfterTurn, false, true)
 		return
@@ -208,7 +212,7 @@ func (a *App) promptAfterTurn(text string) {
 // once no turn runs; the rest wait for the turn it starts. A prompt held for
 // another session is dropped: the operator left it.
 func (a *App) flushPromptsAfterTurn() {
-	if a.turnActive || a.remoteTurnActive {
+	if a.turnActive || a.remoteTurnActive || a.pendingResume != nil {
 		return
 	}
 	for len(a.promptsAfterTurn) > 0 {

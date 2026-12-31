@@ -619,9 +619,7 @@
   font-size: 12px;
 }
 
-/* A heading, the control that starts a chat in it, and the row count. The end
-   padding matches a session row's, so the count lands in the same column as the
-   rows' own ⋮ below it rather than a few pixels past it. */
+/* A folder's menu sits immediately before the new-chat button. */
 .session-group-bar {
   display: flex;
   align-items: center;
@@ -697,14 +695,11 @@
   min-height: 40px;
 }
 
-/* The heading is the folder's own name with a caret after it. All of the row up to
-   the plus is the fold target, without a band across the list. The name keeps the
-   case the folder has - upper-casing a path is a small lie. */
+/* The heading folds the group. The adjacent actions never toggle it. */
 .session-group-head {
   display: flex;
   align-items: center;
   gap: 5px;
-  /* All of the row up to the plus folds it: a finger aims at a row, not a word. */
   flex: 1 1 auto;
   min-width: 0;
   padding: 5px 7px 5px 10px;
@@ -816,6 +811,7 @@
   pointer-events: auto;
 }
 
+.session-group-bar:hover .session-row-menu-trigger,
 .session-item:hover .session-row-menu-trigger,
 .session-row-menu-trigger:focus-visible,
 .session-row-menu-trigger[aria-expanded="true"] {
@@ -1111,4 +1107,101 @@
   border: 0;
   padding: 6px 2px;
   font-size: 13px;
+}
+
+dialog.session-archive-dialog {
+  @include modal-panel;
+  width: min(460px, calc(100vw - 32px));
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  color-scheme: inherit;
+
+  &::backdrop {
+    background: var(--coddy-overlay-scrim-bg);
+  }
+
+  .confirm-dialog-content {
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .session-row-tags {
+    margin-top: 6px;
+  }
+  .session-tag {
+    font-size: 12px;
+  }
+  time {
+    display: block;
+    margin-top: 6px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .settings-fieldset {
+    margin: 0;
+  }
+  .settings-fieldset--collapsible {
+    margin-top: 14px;
+  }
+  .session-archive-facts {
+    margin: 0;
+    display: grid;
+    grid-template-columns: fit-content(40%) minmax(0, 1fr);
+    gap: 6px 12px;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin: 0;
+  }
+  .archive-paths {
+    grid-column: 1 / -1;
+    white-space: pre-line;
+  }
+  .session-archive-destination {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .settings-field {
+    gap: 4px;
+  }
+  .settings-input {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+  }
+  ::file-selector-button {
+    margin-inline-end: 8px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 5px;
+    background: mix-text(10%);
+    color: inherit;
+    font: inherit;
+  }
+  .confirm-dialog-btn[aria-busy="true"]::before {
+    content: "";
+    display: inline-block;
+    width: 0.8em;
+    height: 0.8em;
+    margin-inline-end: 0.5em;
+    vertical-align: -0.15em;
+    border: 2px solid currentColor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: session-spin 0.8s linear infinite;
+    }
+  }
+  progress {
+    display: block;
+    width: 100%;
+    accent-color: var(--accent);
+  }
 }

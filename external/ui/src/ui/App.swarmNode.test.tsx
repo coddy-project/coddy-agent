@@ -125,7 +125,18 @@ const nodeFetch = vi.fn(
     const path = requested.startsWith(NODE_MOUNT)
       ? requested.slice(NODE_MOUNT.length)
       : requested;
-    if (path === "/coddy/workspace/groups")
+    if (
+      path.endsWith("/coddy/sessions/import?preview=1") ||
+      path.startsWith("/swarm/nodes/nested/coddy/workspace/group?")
+    )
+      return new Promise<Response>((_resolve, reject) => {
+        _init?.signal?.addEventListener(
+          "abort",
+          () => reject(_init.signal?.reason),
+          { once: true },
+        );
+      });
+    if (path.endsWith("/coddy/workspace/groups"))
       return json({ groups: [{ id: PROJECT_ID, name: "Storefront" }] });
     if (path === "/coddy/events") return heldStream();
     if (path === "/coddy/config") {
@@ -147,6 +158,17 @@ const nodeFetch = vi.fn(
         jobs: [],
       });
     }
+    if (path.startsWith("/swarm/nodes/nested/coddy/sessions?"))
+      return json({
+        sessions: [
+          {
+            id: "sess_node",
+            title: "Node session",
+            cwd: "/node/repo",
+            workspaceGroupId: PROJECT_ID,
+          },
+        ],
+      });
     if (path.startsWith("/coddy/sessions?")) return json({ sessions: [] });
     // The page's own server (localFetch falls back to this fetch in a test).
     if (path === "/coddy/info") {
@@ -628,4 +650,88 @@ test("History remembers separate grouping choices for remotes and swarm nodes", 
   await checkHistory("time");
   visit(second);
   await checkHistory("project");
+});
+
+test("archive import uses the authenticated two-hop mount and aborts on a node switch", async () => {
+  const nested = NODE_MOUNT + "/swarm/nodes/nested";
+  setEnv({
+    mode: "remote",
+    baseUrl: nested,
+    token: "archive-token",
+    swarmRelay: RELAY,
+    swarmNode: "worker-a/nested",
+  });
+  history.replaceState(null, "", "/#/?history=1");
+  const proto = HTMLDialogElement.prototype;
+  Object.defineProperties(proto, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+  try {
+    render(
+      <EnvScope>
+        <ConfirmProvider>
+          <App />
+        </ConfirmProvider>
+      </EnvScope>,
+    );
+    fireEvent.click(
+      await screen.findByTestId("session-group-menu-cwd:/node/repo"),
+    );
+    fireEvent.click(
+      await screen.findByTestId("session-group-import-cwd:/node/repo"),
+    );
+    expect(await screen.findByLabelText("Destination folder")).toHaveValue(
+      "/node/repo",
+    );
+    await screen.findByRole("option", { name: "Storefront" });
+    fireEvent.change(screen.getByLabelText("Project"), {
+      target: { value: PROJECT_ID },
+    });
+    const lookup = nodeFetch.mock.calls.find(([url]) =>
+      String(url).startsWith(nested + "/coddy/workspace/group?"),
+    )?.[1];
+    expect(lookup?.signal?.aborted).toBe(false);
+    expect(new Headers(lookup?.headers).get("Authorization")).toBe(
+      "Bearer archive-token",
+    );
+    const file = new File(["zip"], "story.zip");
+    fireEvent.change(await screen.findByLabelText("ZIP archive"), {
+      target: { files: [file] },
+    });
+    const calls = () =>
+      nodeFetch.mock.calls.filter(([url]) =>
+        String(url).includes("/coddy/sessions/import"),
+      );
+    await waitFor(() => expect(calls()).toHaveLength(1));
+    const [url, init] = calls()[0]!;
+    expect(url).toBe(nested + "/coddy/sessions/import?preview=1");
+    expect(new Headers(init?.headers).get("Authorization")).toBe(
+      "Bearer archive-token",
+    );
+    expect(init?.body).toBe(file);
+    const dialog = { name: /^import session$/i };
+    expect(screen.getByRole("dialog", dialog)).toBeVisible();
+    act(() =>
+      setEnv({ mode: "remote", baseUrl: NODE_MOUNT, token: "other-token" }),
+    );
+    await waitFor(() => expect(init?.signal?.aborted).toBe(true));
+    expect(lookup?.signal?.aborted).toBe(true);
+    expect(screen.queryByRole("dialog", dialog)).not.toBeInTheDocument();
+    expect(calls()).toHaveLength(1);
+  } finally {
+    cleanup();
+    Reflect.deleteProperty(proto, "showModal");
+    Reflect.deleteProperty(proto, "close");
+  }
 });

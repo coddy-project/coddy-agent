@@ -63,7 +63,8 @@ Usage:
   coddy sessions show <id> [--sessions-dir DIR] [--format text|json]
   coddy sessions update <id> [--title TEXT] [--tags TAGS] [--archived=true|false] [--sessions-dir DIR] [--format text|json]
   coddy sessions delete <id> [--yes] [--sessions-dir DIR] [--format text|json]
-  coddy sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  coddy sessions export <id> [--format md|html|json|jsonl|zip] [--out PATH] [--no-tools] [--no-thinking] [--sessions-dir DIR]
+  coddy sessions import <archive.zip> [-p|--project NAME_OR_FOLDER] [--sessions-dir DIR]
   coddy workspace set --file FILE [--cwd DIR] [--home DIR] | show | forget
   coddy product install /absolute/path/product.json | run ID serve|desktop [options]
   coddy product rollback ID | export ID | import ID FILE
@@ -350,15 +351,15 @@ Updates and deletes require a running local coddy serve or desktop runtime using
 ### coddy sessions export
 
 ```text
-usage: coddy sessions export <session-id> [--format md|html|json|jsonl] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
+usage: coddy sessions export <session-id> [--format md|html|json|jsonl|zip] [--out <path>] [--no-tools] [--no-thinking] [--sessions-dir <path>]
   -format string
-    	export format: md, html, json, jsonl (default: from the --out extension, else md)
+    	export format: md, html, json, jsonl, zip (default: from the --out extension, else md)
   -no-thinking
-    	leave out the model's reasoning
+    	leave out the model's reasoning (transcripts only)
   -no-tools
-    	leave out tool calls and their results
+    	leave out tool calls and their results (transcripts only)
   -out string
-    	output file or directory (default: the current directory)
+    	output file (required for ZIP) or transcript directory (default: the current directory)
   -sessions-dir string
     	sessions root (empty uses config sessions.dir or ~/.coddy/sessions)
 ```

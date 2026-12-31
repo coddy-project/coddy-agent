@@ -68,7 +68,7 @@ func (a *App) runWakeTurn(ctx context.Context, wake agent.Wake) error {
 // that decides whether the turn can start now.
 func (a *App) startWakeTurn(w wakeTurn) {
 	switch {
-	case a.turnActive || a.remoteTurnActive || a.switching || a.shellActive:
+	case a.turnActive || a.remoteTurnActive || a.switching || a.shellActive || a.archiveStop != nil:
 		// Busy is not a failure: the waker keeps the batch and asks again,
 		// so the outcome arrives once the operator's own turn is over.
 		w.done <- session.ErrSessionTurnBusy

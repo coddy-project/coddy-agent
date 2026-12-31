@@ -33,8 +33,10 @@ type mentionSearchFunc func(ctx context.Context, query string, refresh bool) (se
 // it started, and completes absolute and home paths by browsing them.
 type completionProvider struct {
 	// commands returns the current slash catalog (server + client merged).
-	commands func() []tui.AutocompleteItem
-	search   mentionSearchFunc
+	commands        func() []tui.AutocompleteItem
+	archives        func(archiveCompletion) []tui.AutocompleteItem
+	archiveProjects *archiveProjectLookup
+	search          mentionSearchFunc
 	// async is set in remote mode: a search goes over the network, so it runs
 	// on a worker and its answer reaches the editor through post.
 	async bool
@@ -87,6 +89,7 @@ func (p *completionProvider) watchIndex(post func(fn func()), refresh func()) {
 
 // Close drops the index subscription.
 func (p *completionProvider) Close() {
+	p.clearArchiveProjects()
 	if p.unsubscribe != nil {
 		p.unsubscribe()
 		p.unsubscribe = nil
@@ -96,6 +99,7 @@ func (p *completionProvider) Close() {
 // Suggestions implements tui.AutocompleteProvider.
 func (p *completionProvider) Suggestions(lines []string, cursorLine, cursorCol int, force bool) []tui.AutocompleteItem {
 	if cursorLine < 0 || cursorLine >= len(lines) {
+		p.clearArchiveProjects()
 		return nil
 	}
 	line := lines[cursorLine]
@@ -103,11 +107,20 @@ func (p *completionProvider) Suggestions(lines []string, cursorLine, cursorCol i
 		cursorCol = len(line)
 	}
 	before := line[:cursorCol]
+	archive, isArchive := archiveCompletionAt(before)
+	if cursorLine != 0 || !isArchive || !archive.project {
+		p.clearArchiveProjects()
+	}
 
 	// Slash commands: only on the first line, message starting with "/".
 	if cursorLine == 0 && strings.HasPrefix(line, "/") && !strings.Contains(before, " ") {
 		p.closeToken()
 		return skills.SearchSlashCommands(p.commands(), before, func(item tui.AutocompleteItem) string { return item.Value })
+	}
+
+	if cursorLine == 0 && isArchive && p.archives != nil {
+		p.closeToken()
+		return p.archives(archive)
 	}
 
 	if at, query, ok := mentionTokenAt(before); ok {
@@ -313,6 +326,7 @@ func (p *completionProvider) SuggestionsTotal() int {
 // AutocompleteDismissed implements tui.AutocompleteDismisser: escape closed
 // the list, so an answer landing late does not reopen it.
 func (p *completionProvider) AutocompleteDismissed() {
+	p.clearArchiveProjects()
 	p.mu.Lock()
 	p.dismissed = true
 	p.mu.Unlock()
@@ -334,6 +348,12 @@ func (p *completionProvider) Apply(lines []string, cursorLine, cursorCol int, it
 		newBefore := "/" + item.Value + " "
 		lines[0] = newBefore + after
 		return lines, 0, len(newBefore)
+	}
+
+	if c, ok := archiveCompletionAt(before); cursorLine == 0 && ok && p.archives != nil {
+		var col int
+		lines[cursorLine], col = applyArchiveCompletion(c, before, after, item)
+		return lines, cursorLine, col
 	}
 
 	tokenStart := strings.LastIndexAny(before, " \t") + 1

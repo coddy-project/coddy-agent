@@ -117,6 +117,9 @@ type sessionState struct {
 	// historyLoaded whether it loaded one (follow.go).
 	historyRev    uint64
 	historyLoaded bool
+	// Only session/new can mark a chat client-only. A missing or deleted ID
+	// must never implicitly turn an append into a create.
+	clientOnly bool
 
 	// reasoningChoices are the levels the last snapshot offered for
 	// choicesModel: the model's own plus off where its provider can turn
@@ -335,13 +338,14 @@ func (h *Handler) HandleSessionNew(ctx context.Context, params acp.SessionNewPar
 		}
 	}
 
+	h.mu.Lock()
+	st.clientOnly = fresh
 	if fresh && origin != "" {
 		// The server creates the bundle on the first prompt, and records the
 		// origin only then: the header is harmless on any later one.
-		h.mu.Lock()
 		st.createOrigin = origin
-		h.mu.Unlock()
 	}
+	h.mu.Unlock()
 
 	h.log.Info("remote session created", "id", id, "remote", h.opts.BaseURL)
 	// A session a close put away comes back when the operator opens it again
@@ -487,6 +491,7 @@ func (h *Handler) openRemoteSession(ctx context.Context, sessionID string) (*mes
 		}
 	}
 	st.historyRev, st.historyLoaded = msgs.MessagesRev, true
+	st.clientOnly = false
 	h.mu.Unlock()
 	if msgs.Settings != nil {
 		h.mirrorSettings(id, *msgs.Settings)
