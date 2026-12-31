@@ -263,7 +263,8 @@ func printUsage(w io.Writer) {
   %[1]s sessions show <id> [--sessions-dir DIR] [--format text|json]
   %[1]s sessions update <id> [--title TEXT] [--tags TAGS] [--archived=true|false] [--sessions-dir DIR] [--format text|json]
   %[1]s sessions delete <id> [--yes] [--sessions-dir DIR] [--format text|json]
-  %[1]s sessions export <id> [--format md|html|json|jsonl] [--out PATH] [--no-tools] [--no-thinking]
+  %[1]s sessions export <id> [--format md|html|json|jsonl|zip] [--out PATH] [--no-tools] [--no-thinking] [--sessions-dir DIR]
+  %[1]s sessions import <archive.zip> [-p|--project NAME_OR_FOLDER] [--sessions-dir DIR]
   %[1]s workspace set --file FILE [--cwd DIR] [--home DIR] | show | forget
   %[1]s product install /absolute/path/product.json | run ID serve|desktop [options]
   %[1]s product rollback ID | export ID | import ID FILE
@@ -531,6 +532,9 @@ func openSessionStore(flagValue string, cfg *config.Config) (*session.FileStore,
 }
 
 func runSessions(args []string) error {
+	if len(args) > 0 && args[0] == "import" {
+		return sessionsImport(os.Stdout, args[1:])
+	}
 	if len(args) > 0 && strings.TrimSpace(args[0]) == "export" {
 		if len(args) < 2 {
 			return errors.New(sessionsExportUsage())

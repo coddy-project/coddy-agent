@@ -270,6 +270,55 @@ func readArchive(ctx context.Context, src io.Reader, stage string) (archiveManif
 	if err != nil {
 		return manifest, 0, err
 	}
+	files := make(map[string]*zip.File)
+	manifest, size, err := readArchiveIndex(ctx, f, n, files)
+	if err != nil {
+		return manifest, 0, err
+	}
+	if free, _, err := platform.DiskFree(stage); err == nil && size > 0 && free < uint64(size) {
+		return manifest, 0, syscall.ENOSPC
+	}
+	root, err := os.OpenRoot(stage)
+	if err != nil {
+		return manifest, 0, err
+	}
+	defer func() { _ = root.Close() }()
+	for _, e := range manifest.Files {
+		if err := extractArchiveEntry(ctx, root, files[e.Path], e); err != nil {
+			return manifest, 0, err
+		}
+	}
+	return manifest, size, nil
+}
+
+// ReceiveSessionArchive checks a remote export before its caller publishes
+// the file. The console already owns a private temporary file, so validation
+// needs neither an in-memory copy nor a second pass over attachment data.
+func ReceiveSessionArchive(ctx context.Context, dst io.Writer, src io.Reader) error {
+	f, direct := dst.(*os.File)
+	if !direct {
+		var err error
+		f, err = os.CreateTemp("", "coddy-receive-*.zip")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	}
+	n, err := io.Copy(f, io.LimitReader(searchContextReader{ctx, src}, archiveWireBytes+1))
+	if err != nil {
+		return err
+	}
+	if _, _, err = readArchiveIndex(ctx, f, n, make(map[string]*zip.File)); err != nil {
+		return err
+	}
+	if !direct {
+		_, err = io.Copy(dst, searchContextReader{ctx, io.NewSectionReader(f, 0, n)})
+	}
+	return err
+}
+
+func readArchiveIndex(ctx context.Context, f *os.File, n int64, files map[string]*zip.File) (archiveManifest, int64, error) {
+	var manifest archiveManifest
 	if n > archiveWireBytes {
 		return manifest, 0, ErrArchiveLimit
 	}
@@ -277,7 +326,6 @@ func readArchive(ctx context.Context, src io.Reader, stage string) (archiveManif
 	if err != nil {
 		return manifest, 0, err
 	}
-	files := make(map[string]*zip.File, len(z.File))
 	for _, entry := range z.File {
 		if !entry.Mode().IsRegular() || entry.Flags&1 != 0 || entry.NonUTF8 || files[entry.Name] != nil || !archiveName(entry.Name) {
 			return manifest, 0, ErrArchiveInvalid
@@ -320,18 +368,8 @@ func readArchive(ctx context.Context, src io.Reader, stage string) (archiveManif
 			return manifest, 0, ErrArchiveInvalid
 		}
 	}
-	if free, _, err := platform.DiskFree(stage); err == nil && budget.bytes > 0 && free < uint64(budget.bytes) {
-		return manifest, 0, syscall.ENOSPC
-	}
-	root, err := os.OpenRoot(stage)
-	if err != nil {
-		return manifest, 0, err
-	}
-	defer func() { _ = root.Close() }()
-	for _, e := range manifest.Files {
-		if err := extractArchiveEntry(ctx, root, files[e.Path], e); err != nil {
-			return manifest, 0, err
-		}
+	if files["session/session.json"] == nil || files["session/messages.json"] == nil {
+		return manifest, 0, ErrArchiveInvalid
 	}
 	return manifest, budget.bytes, nil
 }

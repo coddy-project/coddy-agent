@@ -25,6 +25,8 @@ func archiveError(w http.ResponseWriter, err error) {
 		status, message = http.StatusInsufficientStorage, "insufficient storage for archive"
 	case errors.Is(err, session.ErrArchiveInvalid):
 		status, message = http.StatusBadRequest, "invalid session archive"
+	case errors.Is(err, session.ErrArchiveDestination):
+		status, message = http.StatusBadRequest, "invalid archive destination"
 	case errors.Is(err, os.ErrNotExist):
 		status, message = http.StatusNotFound, "session not found"
 	case errors.Is(err, session.ErrSessionTurnBusy):
@@ -111,9 +113,7 @@ func (s *Server) coddySessionArchiveImport(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/zip" {
-		http.Error(w, errorJSON("expected application/zip"), http.StatusUnsupportedMediaType)
+	if !archiveZipContentType(w, r) {
 		return
 	}
 	q := r.URL.Query()
@@ -157,7 +157,152 @@ func (s *Server) coddySessionArchiveImport(w http.ResponseWriter, r *http.Reques
 	if dest.Preview {
 		status = http.StatusOK
 	}
+	writeArchiveInfo(w, status, info)
+}
+
+// coddySessionArchiveAction is the console transport for the two
+// explicit archive actions. It is deliberately separate from POST
+// /coddy/sessions/import: that endpoint only creates a new chat, while this
+// one either appends to the root chat named in the path or uses that chat as
+// the scope for a separately restored copy.
+func (s *Server) coddySessionArchiveAction(w http.ResponseWriter, r *http.Request) {
+	id, action, project, fresh, ok := parseSessionArchiveAction(w, r)
+	if !ok {
+		return
+	}
+	var info session.ArchiveInfo
+	var err error
+	if fresh {
+		if s.archiveSessionExists(id) {
+			http.Error(w, errorJSON("session already exists"), http.StatusConflict)
+			return
+		}
+		cwd := s.defaultCWD
+		if local, _ := r.Context().Value(localConsoleCWDKey{}).(string); local != "" {
+			// Only the process-private IPC listener installs this value, after
+			// authenticating its per-home owner. It is the console's launch cwd.
+			cwd = local
+		}
+		switch action {
+		case "merge":
+			info, err = s.mgr.MergeNewSessionArchive(r.Context(), id, cwd, r.URL.Query().Get("mode"), r.URL.Query().Get("model"), r.Body)
+		case "restore":
+			var dest session.ArchiveDestination
+			dest, err = s.mgr.ArchiveImportDestination(r.Context(), cwd, project)
+			if err == nil {
+				info, err = s.mgr.ImportSessionArchive(r.Context(), r.Body, dest)
+			}
+		}
+	} else if action == "restore" {
+		info, err = s.mgr.RestoreSessionArchive(r.Context(), id, project, r.Body)
+	} else {
+		info, err = s.mgr.MergeSessionArchive(r.Context(), id, r.Body)
+	}
+	if err != nil {
+		archiveError(w, err)
+		return
+	}
+	status := http.StatusOK
+	if action == "restore" {
+		status = http.StatusCreated
+	}
+	writeArchiveInfo(w, status, info)
+}
+
+func parseSessionArchiveAction(w http.ResponseWriter, r *http.Request) (id, action, project string, fresh, ok bool) {
+	reject := func(message string) {
+		http.Error(w, errorJSON(message), http.StatusBadRequest)
+	}
+	id = r.PathValue("id")
+	if err := session.ValidateFolderSessionID(id); err != nil {
+		reject("invalid archive target session")
+		return "", "", "", false, false
+	}
+	if !archiveZipContentType(w, r) {
+		return "", "", "", false, false
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		reject("invalid archive import query")
+		return "", "", "", false, false
+	}
+	for key, values := range query {
+		if len(values) != 1 {
+			reject("invalid archive import query")
+			return "", "", "", false, false
+		}
+		switch key {
+		case "action", "project", "fresh", "mode", "model":
+		default:
+			reject("invalid archive import query")
+			return "", "", "", false, false
+		}
+	}
+	actions := query["action"]
+	if len(actions) != 1 || (actions[0] != "merge" && actions[0] != "restore") {
+		reject("explicit archive action required")
+		return "", "", "", false, false
+	}
+	action = actions[0]
+	project = query.Get("project")
+	if action == "merge" && query.Has("project") || action == "restore" && strings.TrimSpace(project) == "" {
+		reject("invalid archive action query")
+		return "", "", "", false, false
+	}
+	if values, present := query["fresh"]; present {
+		if len(values) != 1 || values[0] != "1" {
+			reject("invalid archive fresh marker")
+			return "", "", "", false, false
+		}
+		fresh = true
+	}
+	for _, key := range []string{"mode", "model"} {
+		if query.Has(key) && (action != "merge" || !fresh || strings.TrimSpace(query.Get(key)) == "") {
+			reject("invalid archive action query")
+			return "", "", "", false, false
+		}
+	}
+	return id, action, project, fresh, true
+}
+
+func archiveZipContentType(w http.ResponseWriter, r *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/zip" {
+		http.Error(w, errorJSON("expected application/zip"), http.StatusUnsupportedMediaType)
+		return false
+	}
+	return true
+}
+
+func (s *Server) archiveSessionExists(id string) bool {
+	if s == nil || s.mgr == nil {
+		return false
+	}
+	if s.mgr.SessionByID(id) != nil {
+		return true
+	}
+	store := s.mgr.FileStore()
+	if store == nil || store.Root == "" {
+		return false
+	}
+	if store.HasPersistedSnapshot(id) {
+		return true
+	}
+	// A damaged or partially written bundle still owns its id: fresh=1 must
+	// never overwrite it just because session.json cannot be read. os.Root
+	// keeps the lookup inside the store even though id was already validated.
+	root, err := os.OpenRoot(store.Root)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	_, err = root.Lstat(id)
+	return err == nil
+}
+
+func writeArchiveInfo(w http.ResponseWriter, status int, info session.ArchiveInfo) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(info)
 }

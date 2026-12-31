@@ -29,6 +29,7 @@ func sessionsUsage() string {
        %[1]s sessions update <id> [--title TEXT] [--tags TAGS] [--archived=true|false] [--sessions-dir DIR] [--format text|json]
        %[1]s sessions delete <id> [--yes] [--sessions-dir DIR] [--format text|json]
        %[1]s sessions export <id> [flags]
+       %[1]s sessions import <archive.zip> [-p|--project NAME_OR_FOLDER] [--sessions-dir DIR]
 
 Show, update and delete accept an exact ID or a unique prefix, including archived sessions.
 %[2]s

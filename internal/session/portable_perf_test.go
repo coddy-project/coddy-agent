@@ -27,12 +27,27 @@ func BenchmarkPortableSession(b *testing.B) {
 				b.Fatal(err)
 			}
 			dest := ArchiveDestination{CWD: b.TempDir()}
-			for _, op := range []string{"preview", "export", "import"} {
+			for _, op := range []string{"preview", "export", "import", "merge"} {
 				b.Run(op, func(b *testing.B) {
 					b.SetBytes(mb << 20)
 					b.ReportAllocs()
 					for b.Loop() {
 						switch op {
+						case "merge":
+							b.StopTimer()
+							target, targetDir := archiveSeed(b, dst)
+							if _, err := out.Seek(0, 0); err != nil {
+								b.Fatal(err)
+							}
+							b.StartTimer()
+							if _, err := dst.MergeSessionArchive(b.Context(), target, out); err != nil {
+								b.Fatal(err)
+							}
+							b.StopTimer()
+							if err := os.RemoveAll(targetDir); err != nil {
+								b.Fatal(err)
+							}
+							b.StartTimer()
 						case "import":
 							if _, err := out.Seek(0, 0); err != nil {
 								b.Fatal(err)

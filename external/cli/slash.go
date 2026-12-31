@@ -28,8 +28,18 @@ func (a *App) dispatchSlash(text string) bool {
 		return true
 	}
 	switch cmd {
+	case "export", "import":
+		return a.dispatchArchive(cmd, trimmed[len(fields[0]):])
 	case "resume":
-		a.openResumeSelector()
+		if len(fields) == 2 {
+			if err := session.ValidateFolderSessionID(fields[1]); err != nil {
+				a.appendStatus(roleError, "resume: "+err.Error())
+				return true
+			}
+			a.resumeIntoWithBinding(fields[1], true)
+		} else {
+			a.openResumeSelector()
+		}
 		return true
 	case "new":
 		a.newSession()
@@ -449,7 +459,11 @@ func (a *App) openResumePicker(res *acp.SessionListResult) {
 // same way as /new: never while another switch runs, and only after a live
 // turn has ended.
 func (a *App) resumeInto(id string) {
-	if a.switching {
+	a.resumeIntoWithBinding(id, false)
+}
+
+func (a *App) resumeIntoWithBinding(id string, savedBinding bool) {
+	if a.switching || a.archiveStop != nil {
 		a.appendStatus(roleWarning, "A session switch is already in progress")
 		return
 	}
@@ -457,21 +471,53 @@ func (a *App) resumeInto(id string) {
 		a.appendStatus(roleWarning, "A local command is running (escape to stop it)")
 		return
 	}
+	if savedBinding {
+		if id == a.sessionID {
+			return
+		}
+		a.pendingResume = &resumeBuffer{id: id}
+	}
 	a.switching = true
-	a.deferUntilTurnEnd(func() { a.startResumeWorker(a.sessionID, id) })
+	a.deferUntilTurnEnd(func() { a.startResumeWorker(a.sessionID, id, savedBinding) })
 }
 
-func (a *App) startResumeWorker(old, id string) {
-	a.resetTranscript()
-	a.panels.reset()
-	a.sessionID = id
+type resumeBuffer struct {
+	id      string
+	updates []updateMsg
+}
+
+func (a *App) startResumeWorker(old, id string, savedBinding bool) {
+	if !savedBinding {
+		a.resetTranscript()
+		a.panels.reset()
+		a.sessionID = id
+	}
 	a.workers.Add(1)
 	go func() {
 		defer a.workers.Done()
-		cwd := a.config().Paths.CWD
-		res, err := a.mgr.HandleSessionLoad(a.workCtx, acp.SessionLoadParams{SessionID: id, CWD: cwd})
+		params := acp.SessionLoadParams{SessionID: id, CWD: a.config().Paths.CWD}
+		if savedBinding && !a.serviceBacked() {
+			params.CWD = ""
+			if st := a.mgr.SessionByID(id); st != nil {
+				params.AdditionalDirectories = st.AdditionalDirectoriesForPersist()
+			} else if store := a.mgr.FileStore(); store != nil {
+				if meta, err := store.ReadMeta(id); err == nil {
+					params.AdditionalDirectories = meta.AdditionalDirectories
+				}
+			}
+		}
+		res, err := a.mgr.HandleSessionLoad(a.workCtx, params)
 		if err != nil {
-			_ = a.Sender().SendSessionUpdate(id, statusErr{msg: "resume: " + err.Error(), always: true})
+			a.postUI(func() {
+				if savedBinding {
+					a.pendingResume = nil
+				}
+				a.switching = false
+				a.appendStatus(roleError, "resume: "+err.Error())
+				if savedBinding {
+					a.flushPromptsAfterTurn()
+				}
+			})
 			return
 		}
 		var modes *acp.ModeState
@@ -493,10 +539,20 @@ func (a *App) startResumeWorker(old, id string) {
 				resumed.goal = &goal
 			}
 		}
-		select {
-		case a.updatesCh <- updateMsg{sessionID: id, update: resumed}:
-		case <-a.closed:
-		}
+		a.postUI(func() {
+			if savedBinding {
+				pending := a.pendingResume
+				a.pendingResume = nil
+				a.promptsAfterTurn = slices.DeleteFunc(a.promptsAfterTurn, func(p heldPrompt) bool { return p.sessionID == old })
+				a.resetTranscript()
+				a.panels.reset()
+				a.sessionID = id
+				for _, msg := range pending.updates {
+					a.applyLoopMessage(msg)
+				}
+			}
+			a.applyLoopMessage(updateMsg{sessionID: id, update: resumed})
+		})
 		if old != "" && old != id {
 			a.mgr.ForgetLiveSession(old)
 		}

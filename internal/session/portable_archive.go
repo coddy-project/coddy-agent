@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -14,12 +15,27 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/gitws"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
 
 const importedMarker = ".imported"
+
+// ArchiveStore is the offline surface. It cannot load a live session, merge
+// into a running conversation, or start a provider or tool runtime.
+type ArchiveStore interface {
+	ExportSessionArchive(context.Context, string, io.Writer) (ArchiveInfo, error)
+	ArchiveImportDestination(context.Context, string, string) (ArchiveDestination, error)
+	ImportSessionArchive(context.Context, io.Reader, ArchiveDestination) (ArchiveInfo, error)
+}
+
+func NewArchiveStore(cfg *config.Config, store *FileStore) ArchiveStore {
+	m := &Manager{store: store, log: slog.Default()}
+	m.cfgAt.Store(cfg)
+	return m
+}
 
 // ArchiveInfo describes the portable payload, excluding the ZIP envelope.
 type ArchiveInfo struct {
@@ -31,6 +47,7 @@ type ArchiveInfo struct {
 	CreatedAt      string   `json:"createdAt"`
 	UpdatedAt      string   `json:"updatedAt"`
 	Files          int      `json:"files"`
+	Entries        int      `json:"entries"`
 	Bytes          int64    `json:"bytes"`
 	Excluded       []string `json:"excluded,omitempty"`
 	Dependencies   []string `json:"dependencies,omitempty"`
@@ -39,11 +56,13 @@ type ArchiveInfo struct {
 
 // ArchiveDestination is resolved by the receiving host, not the manifest.
 type ArchiveDestination struct {
-	Preview bool
-	CWD     string
-	Group   *workspace.Group
-	Model   string
-	Models  []string
+	FreshMode    string
+	Preview      bool
+	CWD          string
+	Group        *workspace.Group
+	Model        string
+	DefaultModel string
+	Models       []string
 }
 
 // ExportSessionArchive snapshots a cold or open root. A nil writer requests
@@ -315,6 +334,10 @@ func copyArchiveFile(ctx context.Context, root *os.Root, name, stage string, fi 
 // ImportSessionArchive verifies the complete input even for previews. No
 // manager state, workspace, hook, pool or provider is opened for the new id.
 func (m *Manager) ImportSessionArchive(ctx context.Context, src io.Reader, dest ArchiveDestination) (ArchiveInfo, error) {
+	return m.importArchive(ctx, src, dest, "")
+}
+
+func (m *Manager) importArchive(ctx context.Context, src io.Reader, dest ArchiveDestination, mergeID string) (ArchiveInfo, error) {
 	var info ArchiveInfo
 	if m.store == nil || m.store.Root == "" {
 		return info, os.ErrNotExist
@@ -337,8 +360,14 @@ func (m *Manager) ImportSessionArchive(ctx context.Context, src io.Reader, dest 
 		return info, err
 	}
 	info = tree.info(manifest, size)
+	if mergeID != "" {
+		return m.mergeArchiveTree(ctx, mergeID, dest.CWD, dest.FreshMode, dest.Model, tree, manifest.Files, info)
+	}
 	if dest.Model == "" {
 		dest.Model = info.Model
+		if dest.DefaultModel != "" && (dest.Model == "" || !slices.Contains(dest.Models, dest.Model)) {
+			dest.Model = dest.DefaultModel
+		}
 	}
 	info.ModelAvailable = dest.Model == "" || slices.Contains(dest.Models, dest.Model)
 	if !dest.Preview && !info.ModelAvailable {
@@ -358,6 +387,7 @@ func (m *Manager) ImportSessionArchive(ctx context.Context, src io.Reader, dest 
 	if err := tree.prepare(ctx, &dest, m.store, manifest.Files); err != nil {
 		return info, err
 	}
+	info.Entries = tree[0].entries
 	if dest.Preview {
 		return info, nil
 	}
@@ -375,7 +405,9 @@ func (m *Manager) ImportSessionArchive(ctx context.Context, src io.Reader, dest 
 }
 
 type archiveNode struct {
+	merge          *mergeNames
 	dir, final, id string
+	entries        int
 	parent, depth  int
 	children       map[string]string
 	meta           SessionMeta
@@ -441,7 +473,7 @@ func (tree archiveTree) info(manifest archiveManifest, size int64) ArchiveInfo {
 	}
 	return ArchiveInfo{
 		ID: m.ID, Title: title, Tags: NormalizeTags(m.Tags), CWD: m.CWD, Model: m.SelectedModelID,
-		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, Files: len(manifest.Files), Bytes: size,
+		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, Files: len(manifest.Files), Entries: tree[0].entries, Bytes: size,
 		Excluded: manifest.Excluded, Dependencies: manifest.Dependencies, ModelAvailable: true,
 	}
 }
@@ -472,11 +504,13 @@ func (tree archiveTree) prepare(ctx context.Context, dest *ArchiveDestination, s
 		}
 		n := tree[i]
 		b := portableBinding{
-			ID: n.id, IDs: ids, Children: n.children, Depth: n.depth,
+			merge: n.merge,
+			ID:    n.id, IDs: ids, Children: n.children, Depth: n.depth, entries: &tree[i].entries,
 			Export: dest == nil, CWD: n.meta.CWD, FinalDir: n.final, remaining: &remaining,
 		}
 		if n.parent >= 0 {
 			b.ParentID = tree[n.parent].id
+			b.parentMerge = tree[n.parent].merge
 		}
 		if dest != nil {
 			b.CWD, b.Group, b.Model = dest.CWD, dest.Group, dest.Model

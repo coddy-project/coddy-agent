@@ -3,7 +3,7 @@
 # Keep the command list in sync with printUsage() in cmd/coddy/main.go.
 
 _coddy() {
-    local cur prev commands
+    local cur prev commands candidate
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
@@ -18,13 +18,20 @@ _coddy() {
             COMPREPLY=($(compgen -f -- "${cur}"))
             return
             ;;
+        -p|--project)
+            if [ "${COMP_WORDS[1]}" = sessions ] && [ "${COMP_WORDS[2]}" = import ]; then
+                COMPREPLY=()
+                while IFS= read -r candidate; do COMPREPLY+=("${candidate}"); done < <(compgen -d -- "${cur}")
+                return
+            fi
+            ;;
         --add-extension)
             COMPREPLY=($(compgen -f -- "${cur}"))
             return
             ;;
         --format)
             if [ "${COMP_WORDS[1]}" = sessions ] && [ "${COMP_WORDS[2]}" = export ]; then
-                COMPREPLY=($(compgen -W "md html json jsonl" -- "${cur}"))
+                COMPREPLY=($(compgen -W "md html json jsonl zip" -- "${cur}"))
             else
                 COMPREPLY=($(compgen -W "text json" -- "${cur}"))
             fi
@@ -47,8 +54,16 @@ _coddy() {
             [ "${COMP_CWORD}" -gt 2 ] && COMPREPLY=($(compgen -W "--cwd --home --file" -- "${cur}"))
             ;;
         sessions)
-            [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "list show update delete export" -- "${cur}"))
+            [ "${COMP_CWORD}" -eq 2 ] && COMPREPLY=($(compgen -W "list show update delete export import" -- "${cur}"))
             [ "${COMP_CWORD}" -gt 2 ] && [ "${COMP_WORDS[2]}" = list ] && COMPREPLY=($(compgen -W "--cwd --origin --sessions-dir --format" -- "${cur}"))
+            if [ "${COMP_CWORD}" -gt 2 ] && [ "${COMP_WORDS[2]}" = import ]; then
+                if [[ "${cur}" = -* ]]; then
+                    COMPREPLY=($(compgen -W "-p --project --sessions-dir" -- "${cur}"))
+                else
+                    COMPREPLY=()
+                    while IFS= read -r candidate; do COMPREPLY+=("${candidate}"); done < <(compgen -f -- "${cur}")
+                fi
+            fi
             [ "${COMP_CWORD}" -gt 2 ] && [ "${COMP_WORDS[2]}" = export ] && COMPREPLY=($(compgen -W "--format --out --no-tools --no-thinking --sessions-dir" -- "${cur}"))
             [ "${COMP_CWORD}" -gt 2 ] && [ "${COMP_WORDS[2]}" = show ] && COMPREPLY=($(compgen -W "--sessions-dir --format" -- "${cur}"))
             [ "${COMP_CWORD}" -gt 2 ] && [ "${COMP_WORDS[2]}" = update ] && COMPREPLY=($(compgen -W "--sessions-dir --format --title --tags --archived" -- "${cur}"))

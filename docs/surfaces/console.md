@@ -68,6 +68,9 @@ is nothing to continue. The settings changed before that first prompt (the
 model, the mode, the permission mode) are kept in memory and written with it.
 
 
+
+In the interactive console, `/export zip` saves a portable ZIP. `/import` without a project adds its contents to the current chat. [Shell and console archives](../features/session-export.md#shell-and-console-archives).
+
 ## Signing in to a provider (`/login`)
 
 A fresh install has no model provider Coddy can talk to: there is no

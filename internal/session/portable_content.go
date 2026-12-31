@@ -21,12 +21,14 @@ import (
 )
 
 type portableBinding struct {
+	merge, parentMerge                 *mergeNames
 	Export                             bool
 	ID, ParentID, FinalDir, CWD, Model string
 	Group                              *workspace.Group
 	IDs, Children                      map[string]string
 	Depth                              int
 	remaining                          *int64
+	entries                            *int
 }
 
 // portableContent operates on one private, size-checked staging directory. Never
@@ -64,16 +66,22 @@ func portableContent(ctx context.Context, dir string, b portableBinding) error {
 	if transcript.Version != messagesLayout {
 		return errors.New("messages.json: unsupported version")
 	}
+	if b.entries != nil {
+		*b.entries = len(transcript.Messages)
+	}
 	if err := b.messages(ctx, root, transcript.Messages, artifacts); err != nil {
 		return fmt.Errorf("messages.json: %w", err)
+	}
+	if err := b.undo(ctx, root, transcript.Messages, artifacts); err != nil {
+		return err
+	}
+	if b.merge != nil {
+		b.merge.rebind(transcript.Messages)
 	}
 	// Replay fields are deliberately absent. Avoid the bundle marshaler's
 	// second copy of the complete transcript and its HTML escaping.
 	type portableMessages messagesFileData
 	if err := b.writeJSON(root, messagesFile, portableMessages(transcript)); err != nil {
-		return err
-	}
-	if err := b.undo(ctx, root, transcript.Messages, artifacts); err != nil {
 		return err
 	}
 	var stats SessionStats
@@ -123,6 +131,9 @@ func (b portableBinding) metadata(m SessionMeta) SessionMeta {
 		out.ParentSessionID = b.ParentID
 		out.SubagentName = m.SubagentName
 		out.SubagentTaskID = m.SubagentTaskID
+		if b.parentMerge != nil {
+			out.SubagentTaskID = b.parentMerge.tasks[m.SubagentTaskID]
+		}
 		out.SubagentDepth = b.Depth
 	}
 	return out
@@ -240,6 +251,8 @@ func (b portableBinding) messages(ctx context.Context, root *os.Root, rows []llm
 		}
 		m.ResponsesReplay = nil
 		m.ReasoningSignature = ""
+		// Host rule attachments and tool output handles are not conversation text.
+		m.Rules, m.CommandPreviewID, m.RestoredCommandID = "", "", ""
 		m.RiskAcknowledged = false
 		m.FileMutationPaths, m.FileObservationPaths = nil, nil
 		if p := m.PlanDocument; p != nil {
@@ -277,6 +290,9 @@ func (b portableBinding) messages(ctx context.Context, root *os.Root, rows []llm
 func (b portableBinding) path(rel string) string {
 	if b.Export {
 		return rel
+	}
+	if b.merge != nil {
+		rel = b.merge.path(rel)
 	}
 	return filepath.Join(b.FinalDir, filepath.FromSlash(rel))
 }
@@ -348,25 +364,32 @@ func (b portableBinding) artifacts(ctx context.Context, root *os.Root) (map[stri
 		if err != nil || len(digest) != sha256.Size || a.ID != a.SHA256[:24] || index[a.ID].ID != "" {
 			return nil, errors.New("invalid or duplicate artifact id")
 		}
-		file := "artifacts/" + a.SHA256
-		if err := portableRegular(root, file); err != nil {
+		if err := verifyArchiveArtifact(ctx, root, *a); err != nil {
 			return nil, err
-		}
-		f, err := root.Open(file)
-		if err != nil {
-			return nil, err
-		}
-		hash := sha256.New()
-		size, err := io.Copy(hash, searchContextReader{ctx, f})
-		closeErr := f.Close()
-		if err != nil || closeErr != nil {
-			return nil, errors.Join(err, closeErr)
-		}
-		if size != a.Size || a.SHA256 != hex.EncodeToString(hash.Sum(nil)) {
-			return nil, fmt.Errorf("invalid artifact content for %s", a.ID)
 		}
 		a.SourcePath, a.SourceRelativePath = "", ""
 		index[a.ID] = *a
 	}
 	return index, b.writeJSON(root, name, manifest)
+}
+
+func verifyArchiveArtifact(ctx context.Context, root *os.Root, a Artifact) error {
+	file := "artifacts/" + a.SHA256
+	if err := portableRegular(root, file); err != nil {
+		return err
+	}
+	f, err := root.Open(file)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	size, err := io.Copy(hash, searchContextReader{ctx, f})
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		return errors.Join(err, closeErr)
+	}
+	if size != a.Size || a.SHA256 != hex.EncodeToString(hash.Sum(nil)) {
+		return fmt.Errorf("invalid artifact content for %s", a.ID)
+	}
+	return nil
 }

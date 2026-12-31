@@ -314,7 +314,7 @@ def seed_session(home: Path, sid: str, title: str, cwd: str, first_message: str)
         "title": title, "updatedAt": "2026-09-08T12:00:00Z", "activitySeq": 1,
     }), encoding="utf-8")
     (d / "messages.json").write_text(json.dumps({
-        "messages": [
+        "version": 1, "messages": [
             {"role": "user", "content": first_message},
             {"role": "assistant", "content": "Done."},
         ]
@@ -448,6 +448,61 @@ def portable_round_trip(source_base: str, dest_base: str, source_token: str, des
     imported = import_portable(dest_base, archive, dest_token, dest_cwd, sid, where)
     verify_imported(dest_base, imported, dest_token, stub, where)
     return archive
+
+
+def portable_actions(base: str, token: str, home: Path, cwd: Path, archive: bytes, name: str) -> None:
+    target = f"sess_action_{name}"
+    original = f"existing target {name}"
+    seed_session(home, target, "Existing target", str(cwd), original)
+    headers = {"Content-Type": "application/zip", "Accept": "application/json"}
+
+    def post(sid: str, query: dict[str, str], status: int) -> dict[str, Any]:
+        url = f"{base}/coddy/sessions/{sid}/import?{urllib.parse.urlencode(query)}"
+        code, _, raw = call_raw("POST", url, token, archive, headers)
+        if code != status:
+            fail(f"{name}: {query} returned {code}, expected {status}: {raw[:300]!r}")
+        return json.loads(raw) if status in (200, 201) else {}
+
+    def stored(sid: str) -> list[dict[str, Any]]:
+        path = home / "sessions" / sid / "messages.json"
+        if not path.is_file():
+            fail(f"{name}: no persisted transcript for {sid}")
+        return json.loads(path.read_text(encoding="utf-8"))["messages"]
+
+    missing = f"sess_missing_{name}"
+    post(missing, {"action": "merge"}, 404)
+    if (home / "sessions" / missing).exists():
+        fail(f"{name}: missing target was created without the fresh marker")
+    merged = post(target, {"action": "merge"}, 200)
+    entries = merged.get("entries")
+    messages = stored(target)
+    if merged.get("id") != target or not isinstance(entries, int) or entries <= 0 or len(messages) != 2 + entries:
+        fail(f"{name}: merge did not append the reported entries: {merged}, {len(messages)} messages")
+    if original not in json.dumps(messages[:2]) or TRANSFER_FACT not in json.dumps(messages[2:]):
+        fail(f"{name}: merged transcript lost existing or imported context")
+
+    restored = post(target, {"action": "restore", "project": str(cwd)}, 201)
+    restored_id = restored.get("id")
+    if not restored_id or restored_id == target or restored.get("entries") != entries:
+        fail(f"{name}: restore did not create a separate session: {restored}")
+    if stored(target) != messages or len(stored(restored_id)) != entries or TRANSFER_FACT not in json.dumps(stored(restored_id)):
+        fail(f"{name}: restore changed the target or lost the imported context")
+    meta = json.loads((home / "sessions" / restored_id / "session.json").read_text(encoding="utf-8"))
+    if meta.get("cwd") != str(cwd):
+        fail(f"{name}: restore selected the wrong destination: {meta.get('cwd')!r}")
+
+    fresh = post(missing, {"action": "merge", "fresh": "1"}, 200)
+    if fresh.get("id") != missing or fresh.get("entries") != entries or TRANSFER_FACT not in json.dumps(stored(missing)):
+        fail(f"{name}: fresh merge did not persist the archive: {fresh}")
+    scope = f"sess_scope_{name}"
+    fresh_restore = post(scope, {"action": "restore", "project": str(cwd), "fresh": "1"}, 201)
+    fresh_id = fresh_restore.get("id")
+    if (not fresh_id or fresh_id == scope or fresh_restore.get("entries") != entries
+            or (home / "sessions" / scope).exists() or TRANSFER_FACT not in json.dumps(stored(fresh_id))):
+        fail(f"{name}: fresh restore created its scope or lost the archive: {fresh_restore}")
+    post(target, {"action": "merge", "fresh": "1"}, 409)
+    if stored(target) != messages:
+        fail(f"{name}: fresh marker overwrote an existing target")
 
 
 def read_long_session_in_pages(base: str, token: str, total: int, where: str) -> None:
@@ -749,18 +804,25 @@ swarm:
     direct_archive = portable_round_trip(agent8_base, agent9_base, AGENT8_TOKEN, AGENT9_TOKEN,
                                          home8, "sess_portable_direct", work9, llm_stub,
                                          "direct authenticated transfer")
+    portable_actions(agent9_base, AGENT9_TOKEN, home9, work9, direct_archive, "direct")
     ok("a portable session moved directly between authenticated agents, attachment and follow-up included")
 
     one_relay_source = f"{r2}/swarm/nodes/agent8"
     one_relay_dest = f"{r2}/swarm/nodes/agent9"
-    portable_round_trip(one_relay_source, one_relay_dest, R2_CLIENT, R2_CLIENT,
-                        home8, "sess_portable_relay", work9, llm_stub, "single relay transfer")
+    relay_archive = portable_round_trip(
+        one_relay_source, one_relay_dest, R2_CLIENT, R2_CLIENT,
+        home8, "sess_portable_relay", work9, llm_stub, "single relay transfer",
+    )
+    portable_actions(one_relay_dest, R2_CLIENT, home9, work9, relay_archive, "relay")
     ok("a portable session moved between two nodes of one relay, attachment and follow-up included")
 
     multi_hop_source = f"{r1}/swarm/nodes/shortcut/swarm/nodes/agent7"
     multi_hop_dest = f"{r1}/swarm/nodes/middle/swarm/nodes/agent9"
-    portable_round_trip(multi_hop_source, multi_hop_dest, R1_CLIENT, R1_CLIENT,
-                        home7, "sess_portable_multihop", work9, llm_stub, "multi-hop transfer")
+    multihop_archive = portable_round_trip(
+        multi_hop_source, multi_hop_dest, R1_CLIENT, R1_CLIENT,
+        home7, "sess_portable_multihop", work9, llm_stub, "multi-hop transfer",
+    )
+    portable_actions(multi_hop_dest, R1_CLIENT, home9, work9, multihop_archive, "multihop")
     ok("a portable session crossed the multi-hop route, including the tunnel, attachment and follow-up included")
 
     # 14. a node that goes away is a warning, not a failure
@@ -789,6 +851,10 @@ swarm:
                             direct_archive, {"Content-Type": "application/zip", "Accept": "application/json"})
     if code != 502:
         fail(f"an offline mount imported a session instead of failing: {code} {raw[:200]}")
+    code, _, raw = call_raw("POST", f"{offline_mount}/coddy/sessions/sess_action_offline/import?action=merge&fresh=1",
+                            R2_CLIENT, direct_archive, {"Content-Type": "application/zip"})
+    if code != 502 or any((home / "sessions" / "sess_action_offline").exists() for home in tmpdirs):
+        fail(f"an offline action reached another node or did not fail: {code} {raw[:200]!r}")
     ok("an offline node failed as that node rather than falling back to local storage")
 
     print("\nswarm e2e: all checks passed")

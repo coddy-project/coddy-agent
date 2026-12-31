@@ -193,6 +193,9 @@ func (h *Handler) HandleSessionPromptWithSender(ctx context.Context, params acp.
 		return nil, h.remoteError(res, payload)
 	}
 
+	h.mu.Lock()
+	st.clientOnly = false
+	h.mu.Unlock()
 	turn := &turnStream{h: h, ctx: turnCtx, sessionID: sid, sender: sender}
 	streamErr := readSSE(res.Body, turn.onFrame)
 	cancelled := h.endTurn(st, owned)

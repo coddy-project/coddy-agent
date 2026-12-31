@@ -215,6 +215,7 @@ func TestSessionArchiveRequiresAuthentication(t *testing.T) {
 		{http.MethodGet, "/coddy/sessions/sess_example/export"},
 		{http.MethodPost, "/coddy/sessions/import?preview=1"},
 		{http.MethodPost, "/coddy/sessions/import"},
+		{http.MethodPost, "/coddy/sessions/sess_example/import?action=merge"},
 	} {
 		req, err := http.NewRequest(tc.method, ts.URL+tc.path, nil)
 		if err != nil {
@@ -237,7 +238,7 @@ func TestSessionArchiveOpenAPI(t *testing.T) {
 		t.Fatal("global authentication is missing")
 	}
 	paths := doc["paths"].(map[string]interface{})
-	for _, entry := range []struct{ path, method string }{{"/coddy/sessions/{id}/export", "get"}, {"/coddy/sessions/import", "post"}} {
+	for _, entry := range []struct{ path, method string }{{"/coddy/sessions/{id}/export", "get"}, {"/coddy/sessions/import", "post"}, {"/coddy/sessions/{id}/import", "post"}} {
 		operation := paths[entry.path].(map[string]interface{})[entry.method].(map[string]interface{})
 		responses := operation["responses"].(map[string]interface{})
 		for _, code := range []string{"200", "400", "401", "413", "500", "507"} {
@@ -256,6 +257,17 @@ func TestSessionArchiveOpenAPI(t *testing.T) {
 			if required == "tags" {
 				t.Errorf("%s: tags must be optional", entry.path)
 			}
+		}
+		entries, ok := schema["properties"].(map[string]interface{})["entries"].(map[string]interface{})
+		if !ok || entries["type"] != "integer" {
+			t.Errorf("%s: entries must be an integer", entry.path)
+		}
+		requiredEntries := false
+		for _, required := range schema["required"].([]string) {
+			requiredEntries = requiredEntries || required == "entries"
+		}
+		if !requiredEntries {
+			t.Errorf("%s: entries must be required so zero is documented", entry.path)
 		}
 		if _, overridden := operation["security"]; overridden {
 			t.Errorf("%s overrides authentication", entry.path)

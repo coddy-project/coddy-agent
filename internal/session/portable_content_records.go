@@ -94,6 +94,9 @@ func (b portableBinding) background(ctx context.Context, root *os.Root, path, id
 		return errors.New("invalid background task status")
 	}
 	task.SessionID = b.ID
+	if b.merge != nil {
+		task.ID = b.merge.tasks[id]
+	}
 	task.PID = 0
 	task.CWD, task.URL = "", ""
 	task.NotifyOnFinish, task.WokeAgent = false, false
@@ -121,6 +124,9 @@ func (b portableBinding) toolRecord(ctx context.Context, root *os.Root, path, id
 	}
 	if call.Version != toolCallMetaVersion || call.ToolCallID == "" || ToolCallDirName(call.ToolCallID) != id {
 		return errors.New("invalid tool call identity")
+	}
+	if b.merge != nil {
+		call.ToolCallID = b.merge.callID(call.ToolCallID)
 	}
 	for _, raw := range []*json.RawMessage{&call.Display, &call.Data} {
 		if len(*raw) == 0 {
@@ -161,6 +167,14 @@ func (b portableBinding) toolReferences(root *os.Root, artifacts map[string]Arti
 		for key, child := range v {
 			if s, ok := child.(string); ok {
 				switch key {
+				case "task_id", "taskId", "background_task_id":
+					if b.merge != nil {
+						v[key] = b.merge.tasks[s]
+					}
+				case "tool_call_id", "toolCallId":
+					if b.merge != nil {
+						v[key] = b.merge.callID(s)
+					}
 				case "session_id", "sessionId", "parent_session_id", "parentSessionId", "child_session_id", "childSessionId":
 					v[key] = b.IDs[s]
 				case "url", "href", "preview_url", "previewUrl", "download_url", "downloadUrl", "reveal_url", "revealUrl":
@@ -200,6 +214,12 @@ func (b portableBinding) sessionLink(root *os.Root, artifacts map[string]Artifac
 			}
 			if err := portableRegular(root, "assets/"+name); err != nil {
 				return "", err
+			}
+			if b.merge != nil {
+				route = b.merge.path("assets/" + name)
+				if preview {
+					route += "/thumbnail"
+				}
 			}
 			if preview {
 				if err := portableRegular(root, "assets/thumbnails/"+name+".png"); err != nil {
