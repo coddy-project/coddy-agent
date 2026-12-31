@@ -783,6 +783,8 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 
 ## Session list
 
+In **History**, choose **Export** from the saved chat row's **⋮** menu to open **Export session**. To import, select **Group by → Folder** and choose **Import session** from **⋮** immediately to the left of **+** in the folder heading. The **Import session** dialog fills in the full folder path and defaults to **No project** in the **Project** field. Selecting a saved project fills in its primary folder from the server. Selecting **No project** restores the original folder. See [Session export](../features/session-export.md#transfer-a-session-archive) for exporting and importing archives, including what to do when History is empty.
+
 ![History grouped by folder, with a plus on the heading](../assets/sessions-history-grouping-dark-1280.png)
 
 *Grouped by folder: the heading is the folder name, and the plus beside it starts a new chat in that workspace. The pinned row sits on top under Pinned*
@@ -2830,6 +2832,10 @@ own client token, and drives a browser through the relay's mount only. It checks
   `GET /coddy/status`, and of a node that stopped: offline with its last-seen time, the
   tab that was open greyed and stale. Every stand runs with its own `HOME` and `TMPDIR`,
   no inherited `CODDY_*` variable and an explicit `--cwd`;
+- **session archives**: through a direct Remote connection and through a Swarm relay, one click
+  downloads the ZIP. Both dialogs show progress until the server responds. Import opens the new
+  session on the intended node with its attachment and model. The Remote scenario also checks
+  that selecting a different saved project updates the destination folder;
 - **at every tier of the grid** (600 to 1920 px), in English and in Russian, the
   window fits the viewport with the tree beside the file, and the view buttons sit
   beside the title in one row, two squares the height of the top bar's buttons.

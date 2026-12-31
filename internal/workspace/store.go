@@ -74,46 +74,61 @@ func ProjectID(cwd string, g Group) string {
 
 // ListGroups reads only managed definitions, without inspecting their folders.
 func ListGroups(home string) ([]GroupIdentity, error) {
+	groups, _, err := listGroups(home, "")
+	return groups, err
+}
+
+// FindGroupsByName returns matching identities and a trust-key-verified private path hint.
+// The caller must validate the hint against LoadForEdit and the selected ID.
+func FindGroupsByName(home, name string) ([]GroupIdentity, string, error) {
+	if name == "" {
+		return nil, "", fmt.Errorf("project name is required")
+	}
+	return listGroups(home, name)
+}
+
+func listGroups(home, selected string) ([]GroupIdentity, string, error) {
+	var hint, hintKey string
 	groups := []GroupIdentity{}
 	dir := filepath.Join(home, "workspace-groups")
 	info, err := os.Lstat(dir)
 	if os.IsNotExist(err) {
-		return groups, nil
+		return groups, hint, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("workspace group store is not a directory")
+		return nil, "", fmt.Errorf("workspace group store is not a directory")
 	}
 	root, err := os.OpenRoot(dir)
 	if os.IsNotExist(err) {
-		return groups, nil
+		return groups, hint, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer func() { _ = root.Close() }()
 	d, err := root.Open(".")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	opened, err := d.Stat()
 	if err != nil {
 		_ = d.Close()
-		return nil, err
+		return nil, "", err
 	}
 	if !os.SameFile(info, opened) {
 		_ = d.Close()
-		return nil, fmt.Errorf("workspace group store changed during lookup")
+		return nil, "", fmt.Errorf("workspace group store changed during lookup")
 	}
 	entries, err := d.ReadDir(-1)
 	closeErr := d.Close()
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if closeErr != nil {
-		return nil, closeErr
+		return nil, "", closeErr
 	}
 	for _, entry := range entries {
 		name := entry.Name()
@@ -129,24 +144,32 @@ func ListGroups(home string) ([]GroupIdentity, error) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("workspace group %s: %w", name, err)
+			return nil, "", fmt.Errorf("workspace group %s: %w", name, err)
 		}
 		data, err := io.ReadAll(io.LimitReader(f, maxDefinitionBytes+1))
 		closeErr := f.Close()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if closeErr != nil {
-			return nil, closeErr
+			return nil, "", closeErr
 		}
 		if len(data) > maxDefinitionBytes {
-			return nil, fmt.Errorf("workspace group %s exceeds size limit", name)
+			return nil, "", fmt.Errorf("workspace group %s exceeds size limit", name)
 		}
 		var group Group
 		if err := json.Unmarshal(data, &group); err != nil {
-			return nil, fmt.Errorf("workspace group %s: %w", name, err)
+			return nil, "", fmt.Errorf("workspace group %s: %w", name, err)
 		}
-		if group.Name != "" {
+		if group.Name != "" && (selected == "" || group.Name == selected) {
+			if selected != "" {
+				var record struct {
+					PrimaryPath string `json:"_primaryPath"`
+				}
+				if json.Unmarshal(data, &record) == nil {
+					hint, hintKey = record.PrimaryPath, name
+				}
+			}
 			id := identityFromKey(key, group.Name)
 			if group.Revision != "" && group.ID != "" {
 				id = group.ID
@@ -160,7 +183,14 @@ func ListGroups(home string) ([]GroupIdentity, error) {
 		}
 		return groups[i].ID < groups[j].ID
 	})
-	return groups, nil
+	if selected != "" {
+		if len(groups) != 1 || !filepath.IsAbs(hint) {
+			hint = ""
+		} else if path, err := groupPath(home, hint); err != nil || filepath.Base(path) != hintKey {
+			hint = ""
+		}
+	}
+	return groups, hint, nil
 }
 
 func groupPath(home, cwd string) (string, error) {
@@ -183,7 +213,7 @@ func Save(home, cwd string, g Group) error {
 	if err != nil {
 		return err
 	}
-	return withGroupWriteLock(path, func() error { return writeGroup(path, g) })
+	return withGroupWriteLock(path, func() error { return writeGroup(path, cwd, g) })
 }
 
 // SaveGuarded compares the revision and writes under the same project lock.
@@ -226,7 +256,7 @@ func SaveGuarded(home, cwd string, g Group, expectedRevision string, replace boo
 			}
 		}
 		g.Revision = rand.Text()
-		if err := writeGroup(path, g); err != nil {
+		if err := writeGroup(path, cwd, g); err != nil {
 			return err
 		}
 		saved = g
@@ -259,8 +289,11 @@ func withGroupWriteLock(path string, write func() error) error {
 	return write()
 }
 
-func writeGroup(path string, g Group) error {
-	data, err := json.MarshalIndent(g, "", "  ")
+func writeGroup(path, cwd string, g Group) error {
+	data, err := json.MarshalIndent(struct {
+		Group
+		PrimaryPath string `json:"_primaryPath,omitempty"`
+	}{g, mcp.TrustWorkspace(cwd)}, "", "  ")
 	if err != nil {
 		return err
 	}

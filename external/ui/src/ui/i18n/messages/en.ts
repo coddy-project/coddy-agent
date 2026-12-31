@@ -2277,6 +2277,55 @@ export const messagesEn: Record<string, string> = {
   "nav.more": "More",
   "nav.dashboard": "Dashboard",
 
+  "sessions.archive.importAction": "Import session",
+  "sessions.archive.exportAction": "Export",
+  "sessions.archive.import": "Import session",
+  "sessions.archive.export": "Export session",
+  "sessions.archive.details": "Details",
+  "sessions.archive.importScope":
+    "Only session archives can be restored, not transcripts or support reports.",
+  "sessions.archive.exportScope":
+    "The archive includes prompts, tool logs and attachments. They may contain sensitive data.",
+  "sessions.archive.node": "Node",
+  "sessions.archive.nodeChanged":
+    "The owning node changed. Reopen this action from History on the intended node.",
+  "sessions.archive.file": "ZIP archive",
+  "sessions.archive.preview": "Preview archive",
+  "sessions.archive.bufferLimit":
+    "This browser can save at most 64 MiB without streaming. Use a browser with a streaming file picker and try again.",
+  "sessions.archive.noModel":
+    "The archive model is unavailable. Configure a chat model on this node in Settings, then reopen Import session.",
+  "sessions.archive.projectUnavailable":
+    "This project is no longer available. Select another project or explicitly choose No project.",
+  "sessions.archive.projectsFailed":
+    "Could not load projects. Reopen Import session to retry or explicitly choose No project.",
+  "sessions.archive.projectsLoading": "Loading projects…",
+  "sessions.archive.files": "Files",
+  "sessions.archive.size": "Unpacked size",
+  "sessions.archive.source": "Source folder",
+  "sessions.archive.sourceModel": "Source model",
+  "sessions.archive.excluded": "Excluded",
+  "sessions.archive.dependencies": "External dependencies not copied",
+  "sessions.archive.missingModel":
+    "The archived model is unavailable on this node. Check the selected model before importing.",
+  "sessions.archive.destination": "Import destination",
+  "sessions.archive.projectFolder": "Project folder",
+  "sessions.archive.projectFolderRequired":
+    "Enter the absolute path to the project folder.",
+  "sessions.archive.project": "Project",
+  "sessions.archive.noProject": "No project",
+  "sessions.archive.folder": "Destination folder",
+  "sessions.archive.defaultFolder": "Server working directory",
+  "sessions.archive.absoluteFolder":
+    "Enter an absolute path on the destination server.",
+  "sessions.archive.model": "Destination model",
+  "sessions.archive.working": "Transferring archive…",
+  "sessions.archive.error": "Archive transfer failed: {error}",
+  "sessions.archive.cancelTransfer": "Cancel transfer",
+  "sessions.archive.restore": "Import",
+  "sessions.archive.shareUnsupported":
+    "This device cannot share this ZIP. Choose Export to download it instead.",
+  "sessions.archive.share": "Share ZIP",
   "sessions.history": "History",
   "sessions.closeHistory": "Close history",
   "sessions.searchPlaceholder": "Titles, tags, folders, messages",
@@ -2380,6 +2429,7 @@ export const messagesEn: Record<string, string> = {
   "sessions.group.project": "Projects",
   "sessions.group.noProject": "No project",
   "sessions.group.tag": "Tag",
+  "sessions.group.menu": "Actions for {group}",
   "sessions.group.newChatHere": "New chat in {folder}",
   "sessions.group.today": "Today",
   "sessions.group.yesterday": "Yesterday",

@@ -15,6 +15,12 @@ import (
 // applyLoopMessage applies one queued update to the UI tree. Runs on the UI
 // goroutine only.
 func (a *App) applyLoopMessage(msg updateMsg) {
+	if pending := a.pendingResume; pending != nil && msg.sessionID == pending.id {
+		// An explicit ID is speculative until the backend confirms it exists.
+		// Keep the old transcript intact while a successful load streams replay.
+		pending.updates = append(pending.updates, msg)
+		return
+	}
 	// Internal messages first: they carry their own session semantics.
 	switch u := msg.update.(type) {
 	case uiCall:

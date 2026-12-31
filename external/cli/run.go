@@ -348,7 +348,8 @@ func Run(args []string, deps CommandDeps) error {
 		if contFlag {
 			startErr = app.StartContinue(ctx)
 		} else {
-			startErr = app.Start(ctx, strings.TrimSpace(*sessionID), false)
+			overridePinnedCWD := cli.CWD != "" || strings.TrimSpace(os.Getenv(config.EnvCODDYCWD)) != "" || *workspaceGroup
+			startErr = app.start(ctx, strings.TrimSpace(*sessionID), false, overridePinnedCWD)
 		}
 		if startErr != nil {
 			return startErr

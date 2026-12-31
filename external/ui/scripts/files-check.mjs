@@ -1935,7 +1935,7 @@ async function scenarioTouch(sid) {
   // from the foot. It used to stop 30% of the screen above the foot, to leave
   // backdrop for a tap back to the conversation, and read as a panel that did
   // not open all the way beside the Scheduler's. A folder's whole row folds
-  // it, up to the plus, and its head's close control is the way back.
+  // it up to the folder actions, and its head's close control is the way back.
   await page.getByTestId("nav-history").tap();
   const drawer = page.locator(".sessions.drawer");
   await drawer.waitFor();
@@ -1948,40 +1948,64 @@ async function scenarioTouch(sid) {
       Math.abs(390 - (box.x + box.width) - 10) <= 1,
     JSON.stringify(box),
   );
-  const bar = page.locator(".session-group-bar").first();
-  if (await bar.count()) {
-    const row = await bar.boundingBox();
-    const head = await bar.locator(".session-group-head").boundingBox();
-    const plus = bar.locator(".session-group-new");
-    const plusBox = (await plus.count()) ? await plus.boundingBox() : null;
-    check(
-      "the heading of a group is a fold target across its row",
-      head.width >= row.width - (plusBox ? plusBox.width : 0) - 8,
-      JSON.stringify({ row, head, plusBox }),
-    );
-    if (plusBox) {
-      check(
-        "the plus of a group is a box a finger can hit",
-        plusBox.width >= 34 && plusBox.height >= 32,
-        JSON.stringify(plusBox),
-      );
-    }
-    const toggle = bar.locator(".session-group-head");
-    const before = await toggle.getAttribute("aria-expanded");
-    await page.touchscreen.tap(
-      head.x + head.width - 6,
-      head.y + head.height / 2,
-    );
-    await page.waitForTimeout(200);
-    check(
-      "a tap at the far end of the heading folds the group",
-      (await toggle.getAttribute("aria-expanded")) !== before,
-    );
-    await page.touchscreen.tap(
-      head.x + head.width - 6,
-      head.y + head.height / 2,
-    );
-  }
+  const folderMenuId = /^session-group-menu-cwd:/;
+  const bar = drawer
+    .locator(".session-group-bar")
+    .filter({ has: page.getByTestId(folderMenuId) })
+    .first();
+  const toggle = bar.locator(".session-group-head");
+  const menu = bar.getByTestId(folderMenuId);
+  const plus = bar.getByTestId(/^session-group-new-cwd:/);
+  const row = await bar.boundingBox();
+  const head = await toggle.boundingBox();
+  const menuBox = await menu.boundingBox();
+  const plusBox = await plus.boundingBox();
+  const geometry = JSON.stringify({ row, head, menuBox, plusBox });
+  check(
+    "the folder heading is a fold target across the space left by both actions",
+    head.width >= row.width - menuBox.width - plusBox.width - 8,
+    geometry,
+  );
+  check(
+    "the folder menu sits between the heading and plus without overlap",
+    head.x + head.width < menuBox.x &&
+      menuBox.x + menuBox.width < plusBox.x &&
+      plusBox.x + plusBox.width <= row.x + row.width,
+    geometry,
+  );
+  const sessionMenu = bar
+    .locator("..")
+    .getByTestId(/^session-menu-/)
+    .first();
+  const sessionMenuBox = await sessionMenu.boundingBox();
+  const menuStyle = (trigger) =>
+    trigger.evaluate((el) => {
+      const { opacity, color } = getComputedStyle(el);
+      return { opacity, color };
+    });
+  const folderStyle = await menuStyle(menu);
+  const sessionStyle = await menuStyle(sessionMenu);
+  check(
+    "the folder and session menu triggers share their default size and appearance",
+    menuBox.width === sessionMenuBox.width &&
+      menuBox.height === sessionMenuBox.height &&
+      folderStyle.opacity === sessionStyle.opacity &&
+      folderStyle.color === sessionStyle.color,
+    JSON.stringify({ menuBox, sessionMenuBox, folderStyle, sessionStyle }),
+  );
+  check(
+    "the plus of a group is a box a finger can hit",
+    plusBox.width >= 34 && plusBox.height >= 32,
+    JSON.stringify(plusBox),
+  );
+  const before = await toggle.getAttribute("aria-expanded");
+  await page.touchscreen.tap(head.x + head.width - 6, head.y + head.height / 2);
+  await page.waitForTimeout(200);
+  check(
+    "a tap at the far end of the heading folds the group",
+    (await toggle.getAttribute("aria-expanded")) !== before,
+  );
+  await page.touchscreen.tap(head.x + head.width - 6, head.y + head.height / 2);
   await page.getByTestId("sessions-close").tap();
   await until(
     "History put away by the close control in its head",
@@ -3537,6 +3561,366 @@ async function scenarioFileCrud(sid) {
   }
 }
 
+// Hold the real response until the dialog has shown its pending state. Remote
+// switches saved projects; the Swarm case keeps a standalone destination.
+async function scenarioSessionArchive(throughRelay) {
+  const name = throughRelay ? "Swarm" : "Remote";
+  const origin = throughRelay ? RELAY : REMOTE_PAGE;
+  const endpoint = throughRelay ? MOUNT : NODE;
+  const token = throughRelay ? RELAY_TOKEN : NODE_TOKEN;
+  const source = path.join(scratch, `archive-${name}-source`);
+  const destination = path.join(scratch, `archive-${name}-destination`);
+  const id = `sess_archive_${name.toLowerCase()}`;
+  const sessions = path.join(nodeHome, "sessions");
+  const fixture = path.join(sessions, id);
+  const model = "stub/coddy-demo";
+  const project = "Archive destination project";
+  const attachment = `Archive attachment from ${name}\n`;
+  fs.mkdirSync(source);
+  fs.mkdirSync(destination);
+  fs.mkdirSync(path.join(fixture, "assets"), { recursive: true });
+  fs.writeFileSync(path.join(fixture, "assets", "sample.bin"), attachment);
+  const sourceMeta = {
+    version: 1,
+    id,
+    cwd: source,
+    mode: "agent",
+    title: `Archive source for ${name}`,
+    selectedModelId: model,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  fs.writeFileSync(
+    path.join(fixture, "session.json"),
+    JSON.stringify(sourceMeta),
+  );
+  fs.writeFileSync(
+    path.join(fixture, "messages.json"),
+    JSON.stringify({
+      version: 1,
+      messages: [{ role: "user", content: `Archive transcript for ${name}` }],
+    }),
+  );
+  if (!throughRelay) {
+    const support = `${destination}-support`;
+    fs.mkdirSync(support);
+    const workspaceGroup = {
+      name: project,
+      folders: [{ name: "support", path: support, access: "workspace" }],
+    };
+    const file = path.join(scratch, "archive-project.json");
+    fs.writeFileSync(file, JSON.stringify(workspaceGroup));
+    const result = spawnSync(
+      BIN,
+      [
+        "workspace",
+        "set",
+        "--home",
+        nodeHome,
+        "--cwd",
+        destination,
+        "--file",
+        file,
+      ],
+      {
+        cwd: destination,
+        env: {
+          PATH: process.env.PATH,
+          HOME: nodeHome,
+          TMPDIR: path.join(nodeHome, "tmp"),
+        },
+        encoding: "utf8",
+      },
+    );
+    if (result.status !== 0)
+      throw new Error(
+        `archive project setup failed: ${result.error || result.stderr}`,
+      );
+    const projectSession = "sess_archive_project";
+    const dir = path.join(sessions, projectSession);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(
+      path.join(dir, "session.json"),
+      JSON.stringify({
+        ...sourceMeta,
+        id: projectSession,
+        cwd: destination,
+        title: "Archive destination chat",
+        workspaceGroup,
+      }),
+    );
+    fs.copyFileSync(
+      path.join(fixture, "messages.json"),
+      path.join(dir, "messages.json"),
+    );
+  }
+  const { context, page } = await openPage({ throughRelay, from: origin });
+  const hostSessions = path.join(
+    throughRelay ? relayHome : remoteHome,
+    "sessions",
+  );
+  const sessionIDs = (dir) =>
+    fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+  const existingHost = sessionIDs(hostSessions);
+  const existingNode = sessionIDs(sessions);
+  const requests = [];
+  const downloads = [];
+  const releases = [];
+  const zip = path.join(scratch, `archive-${name}.zip`);
+  const dialog = page.locator("dialog.session-archive-dialog");
+  const preview = dialog.getByTestId("session-archive-preview");
+  const group = `cwd:${source}`;
+  const transferURL = (kind) =>
+    `${endpoint}/coddy/sessions/${kind === "export" ? `${id}/export` : "import"}`;
+  const assert = (ok, message) => {
+    if (!ok) throw new Error(`${name}: ${message}`);
+  };
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await context.addCookies([
+      { name: "coddy_sessions_group", value: "folder", url: origin },
+    ]);
+    // Exercise the browser download, not the optional native file picker.
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "showSaveFilePicker", {
+        value: undefined,
+        configurable: true,
+      });
+    });
+    page.on("download", (download) => downloads.push(download));
+    await page.route(
+      /\/coddy\/sessions\/(?:[^/?]+\/export|import)(?:\?|$)/,
+      async (route) => {
+        const request = route.request();
+        if (request.method() === "OPTIONS") return route.continue();
+        const url = new URL(request.url());
+        const kind = url.pathname.endsWith("/export") ? "export" : "import";
+        const entry = {
+          kind,
+          preview: url.searchParams.has("preview"),
+          expectedURL: url.origin + url.pathname === transferURL(kind),
+          authenticated:
+            (await request.headerValue("authorization")) === `Bearer ${token}`,
+          method: request.method(),
+          cwd: url.searchParams.get("cwd"),
+        };
+        requests.push(entry);
+        if (entry.preview || !entry.expectedURL) return route.continue();
+        const gate = new Promise((resolve) => releases.push(resolve));
+        const response = await route.fetch();
+        if (kind === "import" && response.ok())
+          entry.importedID = (await response.json()).id;
+        entry.status = response.status();
+        await gate;
+        await route.fulfill({ response });
+      },
+    );
+    await page.goto(`${origin}/#/s/${id}${throughRelay ? "/tasks" : ""}`);
+    const tasks = page.getByTestId("bgtasks-panel");
+    if (throughRelay) await tasks.waitFor();
+    if (!throughRelay) {
+      await page.getByTestId("nav-environment").click();
+      await page
+        .getByTestId("env-remote")
+        .filter({ hasText: REMOTE_NAME })
+        .getByRole("menuitem")
+        .first()
+        .click();
+      await page
+        .locator('[data-testid="nav-environment"][data-env="remote"]')
+        .waitFor();
+    }
+    await page.getByTestId("nav-history").click();
+    await page.getByTestId(`session-menu-${id}`).click();
+    await page.getByTestId(`session-menu-export-${id}`).click();
+    await preview.waitFor();
+    const pending = async (kind) => {
+      const button = dialog.getByRole("button", {
+        name: kind === "export" ? "Export" : "Import",
+        exact: true,
+      });
+      await button.click();
+      const entry = await until(`${name} ${kind} response held`, () =>
+        requests.find(
+          (entry) =>
+            entry.kind === kind && !entry.preview && entry.status !== undefined,
+        ),
+      );
+      assert(
+        entry.status === (kind === "export" ? 200 : 201),
+        `${kind} returned ${entry.status}`,
+      );
+      assert(await dialog.isVisible(), `${kind} dialog closed while pending`);
+      assert(
+        (await button.getAttribute("aria-busy")) === "true",
+        `${kind} button was not busy`,
+      );
+      assert(
+        (await button.evaluate(
+          (element) => getComputedStyle(element, "::before").animationName,
+        )) === "session-spin",
+        `${kind} busy button did not animate its spinner`,
+      );
+      assert(
+        await button.isDisabled(),
+        `${kind} button accepted a second submit`,
+      );
+      assert(
+        await dialog
+          .getByRole("button", { name: "Close", exact: true })
+          .isDisabled(),
+        `${kind} dialog could close while pending`,
+      );
+      assert(
+        downloads.length === (kind === "export" ? 0 : 1),
+        `${kind} produced an unexpected download while pending`,
+      );
+      return entry;
+    };
+    await pending("export");
+    const downloading = page.waitForEvent("download");
+    releases.shift()();
+    await (await downloading).saveAs(zip);
+    await dialog.waitFor({ state: "hidden" });
+    assert(
+      fs
+        .readFileSync(zip)
+        .subarray(0, 4)
+        .equals(Buffer.from([0x50, 0x4b, 3, 4])),
+      "download was not a ZIP",
+    );
+    check(
+      `${name} archive starts one download from one History Export click`,
+      downloads.length === 1,
+    );
+
+    const groupMenu = page.getByTestId(`session-group-menu-${group}`);
+    if (!(await groupMenu.isVisible()))
+      await page.getByTestId("nav-history").click();
+    const historyPanel = page.getByTestId("sessions");
+    await historyPanel.waitFor();
+    await groupMenu.click();
+    await page.getByTestId(`session-group-import-${group}`).click();
+    await dialog.locator('input[type="file"]').setInputFiles(zip);
+    await preview.waitFor();
+    const folder = dialog.locator("fieldset input");
+    assert(
+      (await folder.inputValue()) === source,
+      "import did not start in the source folder",
+    );
+    if (throughRelay) {
+      await folder.fill(destination);
+    } else {
+      await dialog
+        .locator("fieldset select")
+        .first()
+        .selectOption({ label: project });
+      await until(
+        "selected project populates the destination folder without typing",
+        async () =>
+          (await folder.inputValue()) === destination &&
+          !(await folder.isEditable()),
+      );
+      check(
+        "Remote archive selects a different saved project's folder automatically",
+        true,
+      );
+    }
+    assert(
+      (await dialog.locator("fieldset select").last().inputValue()) === model,
+      "archive model was not selected",
+    );
+    if (throughRelay)
+      assert(
+        await tasks.isVisible(),
+        "the Tasks panel must be open before import",
+      );
+    const imported = await pending("import");
+    assert(imported.cwd === destination, "import targeted the wrong folder");
+    releases.shift()();
+    await dialog.waitFor({ state: "hidden" });
+    assert(
+      !(await historyPanel.isVisible()),
+      "import left History visible over the new chat",
+    );
+    assert(
+      imported.importedID && imported.importedID !== id,
+      "import did not return a new session ID",
+    );
+    await until("the imported session ID is in the browser route", () =>
+      page.evaluate(
+        (importedID) =>
+          (location.hash.match(/#\/s\/([^/?]+)/) || [])[1] === importedID,
+        imported.importedID,
+      ),
+    );
+    await page
+      .getByText(`Archive transcript for ${name}`, { exact: true })
+      .first()
+      .waitFor();
+    assert(!(await historyPanel.isVisible()), "History reopened after import");
+    if (throughRelay)
+      assert(
+        (await tasks.isVisible()) &&
+          new URL(page.url()).hash === `#/s/${imported.importedID}/tasks`,
+        "Tasks did not follow the imported chat",
+      );
+    const copies = sessionIDs(sessions).filter(
+      (entry) => !existingNode.includes(entry),
+    );
+    assert(
+      copies.length === 1 && copies[0] === imported.importedID,
+      "expected exactly one new session on the intended node",
+    );
+    const copy = path.join(sessions, copies[0]);
+    const metadata = JSON.parse(
+      fs.readFileSync(path.join(copy, "session.json"), "utf8"),
+    );
+    assert(
+      metadata.cwd === destination,
+      "node did not persist the destination folder",
+    );
+    assert(
+      metadata.selectedModelId === model,
+      "node did not persist the archive model",
+    );
+    assert(
+      metadata.workspaceGroup?.name === (throughRelay ? undefined : project),
+      "node did not persist the expected project association",
+    );
+    assert(
+      fs.readFileSync(path.join(copy, "assets", "sample.bin"), "utf8") ===
+        attachment,
+      "node did not restore the attachment",
+    );
+    assert(
+      JSON.stringify(sessionIDs(hostSessions)) === JSON.stringify(existingHost),
+      "import wrote to the page host",
+    );
+    assert(
+      requests.map(({ kind, preview }) => `${kind}:${preview}`).join() ===
+        "export:true,export:false,import:true,import:false",
+      "expected one authenticated preview and transfer per action, with no fallback",
+    );
+    assert(
+      requests.every(
+        ({ kind, expectedURL, authenticated, method }) =>
+          expectedURL &&
+          authenticated &&
+          method === (kind === "export" ? "GET" : "POST"),
+      ),
+      "archive request used the wrong endpoint, authentication or method",
+    );
+    check(
+      `${name} archive Import stays busy then closes and restores the session and attachment on the node`,
+      true,
+    );
+  } finally {
+    for (const release of releases) release();
+    await context.close();
+  }
+}
+
 /**
  * Tabs that do not fit a phone's strip scroll sideways with no arrows, an end
  * with more fades out, and the tab on show is in view.
@@ -4164,6 +4548,12 @@ try {
   await scenarioDiscard(sid);
   await scenarioNoEdits();
   await scenarioShots();
+  await guarded("direct Remote session archives", () =>
+    scenarioSessionArchive(false),
+  );
+  await guarded("mounted Swarm session archives", () =>
+    scenarioSessionArchive(true),
+  );
 } catch (err) {
   check(
     "the run finished",

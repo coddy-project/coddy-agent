@@ -1,9 +1,13 @@
 import { SchedulerIconPlus } from "../scheduler/schedulerToolbarIcons";
 import {
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
+  type ComponentType,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -25,6 +29,7 @@ import {
 } from "./projectFilter";
 import { appNavHrefDraft, appNavHrefSession } from "../scheduler/hashRoute";
 import { isClientDraftSessionId } from "./draftSessions";
+import { useRailEscapeStep } from "../nav/railEscape";
 import { sameTabInAppNavClick } from "../nav/sameTabInAppNav";
 import {
   groupSessions,
@@ -41,7 +46,11 @@ import {
 } from "./SessionsFilterMenu";
 import type { SessionArchiveFilter, SessionSortKey } from "./sessionQuery";
 import { pinDropIndex, reorderPins } from "./reorderPins";
-import { SessionRowMenu, type SessionRowMenuItem } from "./SessionRowMenu";
+import {
+  SessionRowMenu,
+  type SessionRowMenuItem,
+  type SessionRowMenuPoint,
+} from "./SessionRowMenu";
 import { SessionTagEditor } from "./SessionTagEditor";
 import { Chevron } from "../components/Chevron";
 import { tagVocabulary } from "./tagEditing";
@@ -52,7 +61,29 @@ import {
   sessionRowShowsErrorUnseen,
   sessionRowShowsUnreadDot,
 } from "./sessionRowActivity";
+import type { ArchiveIntent } from "./SessionArchiveDialog";
+import type { ArchiveRequest, ArchiveSummary } from "./sessionArchive";
 import type { SessionRow } from "./types";
+
+function ArchiveDialogLoadError() {
+  const { t } = useT();
+  return (
+    <p className="sessions-empty" role="alert">
+      {t("sessions.archive.error", { error: t("changes.invalidResponse") })}
+    </p>
+  );
+}
+
+type ArchiveDialogProps = ComponentProps<
+  typeof import("./SessionArchiveDialog").SessionArchiveDialog
+>;
+
+const SessionArchiveDialog = lazy<ComponentType<ArchiveDialogProps>>(() =>
+  import("./SessionArchiveDialog").then(
+    ({ SessionArchiveDialog }) => ({ default: SessionArchiveDialog }),
+    () => ({ default: ArchiveDialogLoadError }),
+  ),
+);
 
 /** How far a mouse press travels before it is a drag of a pinned row, not a click. */
 const PIN_DRAG_SLOP_PX = 4;
@@ -97,7 +128,6 @@ function IconFilters() {
   );
 }
 
-/** The row's own menu: everything that can be done to one conversation. */
 function IconKebab() {
   return (
     <svg
@@ -113,6 +143,10 @@ function IconKebab() {
     </svg>
   );
 }
+
+type MenuTarget =
+  | { id: string }
+  | { path: string; point?: SessionRowMenuPoint };
 
 /** The archive tray: puts a conversation aside, or takes it back out. */
 function IconArchiveRow(props: { out?: boolean }) {
@@ -164,6 +198,18 @@ export function SessionsSidebar(props: {
   /** Extra classes on the root aside (e.g. offset when Scheduler is docked). */
   className?: string;
   onClose?: () => void;
+  archive?: {
+    node: string;
+    scope: string;
+    request: ArchiveRequest;
+    resolveProject: (
+      id: string,
+      signal: AbortSignal,
+    ) => Promise<string | undefined>;
+    models: string[];
+    defaultModel?: string | undefined;
+    onImported: (summary: ArchiveSummary, projectId: string) => void;
+  };
   onPick: (id: string) => void;
   onTitleSave?: (id: string, title: string) => void;
   onDelete: (id: string) => void;
@@ -216,12 +262,18 @@ export function SessionsSidebar(props: {
   const questionPending = props.questionPendingSessionIds ?? new Set<string>();
   const groupMode: SessionGroupMode = props.groupMode ?? "none";
   const { onArchive, onPin, onTagsSave, onNewChatInWorkspace } = props;
-  // Which row has its menu open, and where that row's control is. One at a
-  // time: a second menu open behind the first would be two answers to one
-  // question.
-  const [rowMenu, setRowMenu] = useState<{ id: string; at: DOMRect } | null>(
-    null,
-  );
+  const [actions, setActions] = useState<
+    (MenuTarget & { trigger: HTMLButtonElement; at: DOMRect }) | null
+  >(null);
+  const rowMenu = actions && "id" in actions ? actions : null;
+  const folderMenu = actions && "path" in actions ? actions : null;
+  function showActions(trigger: HTMLButtonElement, target: MenuTarget) {
+    setActions({ ...target, trigger, at: trigger.getBoundingClientRect() });
+  }
+  // A refresh can remove the heading while its menu is portaled to the body.
+  useEffect(() => {
+    if (actions && !actions.trigger.isConnected) setActions(null);
+  });
   // The row being renamed in place, and the row whose labels are open, with the
   // control the editor hangs under. Both are one at a time, like the menu they
   // are opened from.
@@ -250,7 +302,7 @@ export function SessionsSidebar(props: {
   const pinnedListRef = useRef<HTMLDivElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   useEffect(() => {
-    if (!isOpen || filtersOpen || rowMenu || tagEditor || renaming) return;
+    if (!isOpen || filtersOpen || actions || tagEditor || renaming) return;
     const onKey = (event: KeyboardEvent) => {
       if (
         event.key !== "/" ||
@@ -282,7 +334,7 @@ export function SessionsSidebar(props: {
     // Let controls and document-level shortcuts claim the key first.
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, filtersOpen, rowMenu, tagEditor, renaming]);
+  }, [isOpen, filtersOpen, actions, tagEditor, renaming]);
   // The menu is portaled out of the drawer (which clips what overflows it), so
   // it is placed from the trigger's rectangle rather than by being inside it.
   const [filtersAnchor, setFiltersAnchor] = useState<DOMRect | null>(null);
@@ -291,10 +343,34 @@ export function SessionsSidebar(props: {
   const sortKey: SessionSortKey = props.sortKey ?? "updated";
   const projectFilter: SessionProjectFilter =
     props.projectFilter ?? DEFAULT_PROJECT_FILTER;
+  const [archiveSelection, setArchiveSelection] = useState<{
+    intent: ArchiveIntent;
+    scope: string;
+  }>();
+  const archiveScope = props.archive?.scope;
+  const archiveIntent =
+    archiveSelection?.scope === archiveScope
+      ? archiveSelection?.intent
+      : undefined;
+  useRailEscapeStep(
+    "history",
+    isOpen && archiveIntent ? () => setArchiveSelection(undefined) : null,
+  );
+  const selectArchive = (intent: ArchiveIntent) => {
+    if (archiveScope !== undefined)
+      setArchiveSelection({ intent, scope: archiveScope });
+  };
   const [savedProjects, setSavedProjects] = useState<HistoryProject[]>();
+  useEffect(() => {
+    setActions(null);
+    setArchiveSelection(undefined);
+    setSavedProjects(undefined);
+  }, [archiveScope]);
   const [projectsFailed, setProjectsFailed] = useState(false);
   const needsProjects =
-    groupMode === "project" || (filtersOpen && !!props.onProjectFilterChange);
+    groupMode === "project" ||
+    archiveIntent?.kind === "import" ||
+    (filtersOpen && !!props.onProjectFilterChange);
   useEffect(() => {
     if (!isOpen || !needsProjects) return;
     let pending: AbortController | undefined;
@@ -323,7 +399,7 @@ export function SessionsSidebar(props: {
       pending?.abort();
       window.removeEventListener(savedProjectsChanged, readProjects);
     };
-  }, [isOpen, needsProjects]);
+  }, [isOpen, needsProjects, archiveScope]);
   const extensionFilters = useExtensionSessionFilters();
   // An extension predicate needs the actual row, not just its grouping fields.
   const hints = extensionFilters.some((f) => f.filter)
@@ -920,6 +996,15 @@ export function SessionsSidebar(props: {
               },
             });
           }
+          if (props.archive && !isClientDraftSessionId(s.id)) {
+            items.push({
+              key: "export",
+              label: t("sessions.archive.exportAction"),
+              testId: `session-menu-export-${s.id}`,
+              startsGroup: items.length > 0,
+              onPick: () => selectArchive({ kind: "export", id: s.id }),
+            });
+          }
           // Archiving and deleting both take the conversation out of the list,
           // so they stand together below the rule; pinning only moves it.
           if (onArchive) {
@@ -954,17 +1039,15 @@ export function SessionsSidebar(props: {
                 onClick={(ev) => {
                   ev.preventDefault();
                   ev.stopPropagation();
-                  const at = ev.currentTarget.getBoundingClientRect();
-                  setRowMenu((prev) =>
-                    prev?.id === s.id ? null : { id: s.id, at },
-                  );
+                  if (rowMenu?.id === s.id) setActions(null);
+                  else showActions(ev.currentTarget, { id: s.id });
                 }}
               >
                 <IconKebab />
               </button>
               <SessionRowMenu
                 open={rowMenu?.id === s.id}
-                onClose={() => setRowMenu(null)}
+                onClose={() => setActions(null)}
                 anchor={rowMenu?.id === s.id ? rowMenu.at : null}
                 items={items}
                 ariaLabel={s.title || t("sessions.newChatFallback")}
@@ -1018,6 +1101,22 @@ export function SessionsSidebar(props: {
       data-testid="sessions"
       data-variant="drawer"
     >
+      {archiveIntent && props.archive && (
+        <Suspense fallback={null}>
+          <SessionArchiveDialog
+            key={props.archive.scope}
+            intent={archiveIntent}
+            {...props.archive}
+            projects={savedProjects}
+            projectsFailed={projectsFailed}
+            onClose={() => setArchiveSelection(undefined)}
+            onImported={(summary, projectId) => {
+              props.archive?.onImported(summary, projectId);
+              setArchiveSelection(undefined);
+            }}
+          />
+        </Suspense>
+      )}
       <div className="sessions-head">
         <div className="panel-title-row">
           <span>{t("sessions.history")}</span>
@@ -1148,6 +1247,9 @@ export function SessionsSidebar(props: {
                 !pending && (!group.rows.length || collapsed.has(group.key));
               const label = groupLabel(group);
               const newChat = newChatAction(group, label);
+              const folder = props.archive && group.workspacePath;
+              const menu = folderMenu?.path === folder ? folderMenu : null;
+              const menuLabel = t("sessions.group.menu", { group: label });
               return (
                 <div
                   className={`session-group${group.key === "pinned" ? " is-pinned" : ""}`}
@@ -1161,6 +1263,17 @@ export function SessionsSidebar(props: {
                       className="session-group-head"
                       data-testid={`session-group-toggle-${group.key}`}
                       aria-expanded={!isCollapsed}
+                      onContextMenu={
+                        folder
+                          ? (event) => {
+                              event.preventDefault();
+                              showActions(event.currentTarget, {
+                                path: folder,
+                                point: { x: event.clientX, y: event.clientY },
+                              });
+                            }
+                          : undefined
+                      }
                       title={
                         isCollapsed
                           ? t("sessions.group.expand", { group: label })
@@ -1197,6 +1310,46 @@ export function SessionsSidebar(props: {
                         className="session-group-caret"
                       />
                     </button>
+                    {folder && (
+                      <button
+                        type="button"
+                        className="session-row-menu-trigger"
+                        data-testid={`session-group-menu-${group.key}`}
+                        onClick={(event) => {
+                          if (menu) setActions(null);
+                          else
+                            showActions(event.currentTarget, { path: folder });
+                        }}
+                        title={menuLabel}
+                        aria-label={menuLabel}
+                        aria-haspopup="menu"
+                        aria-expanded={!!menu}
+                      >
+                        <IconKebab />
+                      </button>
+                    )}
+                    {menu && (
+                      <SessionRowMenu
+                        open
+                        focusFirst
+                        ariaLabel={menuLabel}
+                        anchor={menu.at}
+                        point={menu.point ?? null}
+                        onClose={() => {
+                          setActions(null);
+                          menu.trigger.focus({ preventScroll: true });
+                        }}
+                        items={[
+                          {
+                            key: "import",
+                            label: t("sessions.archive.importAction"),
+                            testId: `session-group-import-${group.key}`,
+                            onPick: () =>
+                              selectArchive({ kind: "import", cwd: menu.path }),
+                          },
+                        ]}
+                      />
+                    )}
                     {newChat ? (
                       <button
                         type="button"

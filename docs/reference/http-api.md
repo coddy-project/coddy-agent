@@ -500,6 +500,42 @@ Cursor's model routes run `agent models`, preserving any bracketed IDs the CLI l
 
 After **`PUT`** **`/coddy/config`**, the next **`agent`**, **`plan`**, or **`ask`** turn uses the updated **`models`**, **`tools`**, and other fields from the swapped in-memory config. A changed **`mcp.project_trust`** is applied to idle active sessions before the save response completes and to future sessions; a session running a turn is reconnected when that turn ends. A reconnect that runs past the save's deadline leaves that session on the servers it already has and retries on its next turn, so one hanging server cannot strip the others.
 
+### Portable session archives
+
+`GET /coddy/sessions/{id}/export` returns a ZIP (`200`, `application/zip`) for a root chat if neither it nor its child sessions have an active turn or running background tasks. `POST /coddy/sessions/import` takes the raw ZIP body (`Content-Type: application/zip`, not a multipart form) and returns `201` with the restored session's new `id` and archive details. Both routes use the `/coddy` authentication gate and send `Cache-Control: no-store`.
+
+Use `?preview=1` on either route for `200` with JSON archive details instead of downloading or restoring. Omit `preview` to download or restore; no other preview value is supported. Archive details include `id`, `title`, `cwd`, `model`, `files`, root transcript `entries` and uncompressed `bytes`, with `excluded` and `dependencies` when present. Import preview also reports `modelAvailable`. Export preview, import preview, and successful import responses include an optional `tags` array of strings. Older archives may omit tags. The ZIP format version remains `1`.
+
+For import, `cwd` is an existing absolute folder on the destination server and defaults to the server's working folder. `projectId` optionally selects a project available from that folder; `model` optionally selects an available destination model. Preview does not create a session. The source `cwd` in the archive does not select the destination.
+
+`POST /coddy/sessions/{id}/import` is the console transport for explicit archive actions. Send the ZIP bytes with `Content-Type: application/zip`. `action=merge` appends the contents to the root chat identified by `id` and returns `200`. Omit `project` for a merge. `action=restore` requires `project` and returns `201` with a separate session ID. `project` accepts a saved project name or an existing folder; relative destinations use the root chat's working folder. The route does not accept `cwd`, `preview` or a path to the ZIP. Archive details include `entries`, the count of root transcript entries.
+
+Without `fresh`, the route requires an existing root session. The console sends `fresh=1` for a chat the server does not know yet. The ID must be unused. Merge initializes a chat with that ID; restore uses it only to scope the request and creates a separate chat. Fresh requests use the server working folder as their base, or the launch folder for an authenticated local IPC console. Invalid IDs, actions, query parameters or destinations return `400`; missing sessions return `404`. A busy session or an ID already in use with `fresh=1` returns `409`. A non-ZIP media type returns `415`. Archive limits and restore model errors use the statuses below.
+
+Only `action=merge&fresh=1` accepts the optional `mode` and `model` parameters. The server validates the console selection before it creates the chat. The archive cannot grant permissions.
+
+Error statuses:
+
+- `400` for invalid input;
+- `404` for a missing source session;
+- `409` for a busy session;
+- `413` when the archive exceeds limits;
+- `415` for a non-ZIP media type;
+- `422` when restore requires an available model;
+- `507` when disk space runs out.
+
+Set `id` to the source session ID and `base` to the server URL for each request. Supply authentication headers if required. The examples below use the destination server's working folder as the restored session's workspace.
+
+```sh
+base=http://localhost:8080
+curl -fS "$base/coddy/sessions/$id/export?preview=1"
+curl -fS "$base/coddy/sessions/$id/export" -o session.zip
+curl -fS -H 'Content-Type: application/zip' --data-binary @session.zip \
+  "$base/coddy/sessions/import?preview=1"
+curl -fS -H 'Content-Type: application/zip' --data-binary @session.zip \
+  "$base/coddy/sessions/import"
+```
+
 ### Child session attachments
 
 `POST /coddy/sessions/{id}/subagent-message` accepts up to four attachments, 4 MiB each and 8 MiB total after decoding. Set `data` to nonempty standard base64 with padding where required, without line breaks or a `data:` prefix. Set `mimeType` to a media type without parameters, such as `text/plain`. Use a basename of up to 128 UTF-8 bytes. Unicode letters, combining marks and numbers are allowed, as are ASCII spaces, dots, underscores, hyphens and parentheses. For example, `отчёт.pdf` and `report (final).pdf` keep their names. Leading or trailing dots or spaces, paths, control characters and Windows device names are forbidden.

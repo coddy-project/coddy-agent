@@ -120,7 +120,7 @@ func TestPanelResumeInvalidatesFrames(t *testing.T) {
 	a.sessionID = "sampleA"
 	a.panels.jobs = make(chan panelJob, 2)
 	a.panels.frames = []views.Frame{{Key: "tasks/main", Title: "Task from A", Placement: "right", Command: "my-tasks", Revision: 1, View: &views.Node{Type: "input", Action: "reply", Label: "Reply to A"}}}
-	a.startResumeWorker("sampleA", "sampleB")
+	a.startResumeWorker("sampleA", "sampleB", false)
 	a.workers.Wait()
 	a.adoptSession("sampleB", nil, nil)
 	if len(a.panels.frames) != 0 || a.panels.focus || a.panelCommand([]string{"/my-tasks"}) {

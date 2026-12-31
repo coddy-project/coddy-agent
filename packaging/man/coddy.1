@@ -1,6 +1,6 @@
 .\" Manual page for coddy.
 .\" Keep the command list in sync with printUsage() in cmd/coddy/main.go.
-.TH CODDY 1 "2026-10-22" "Coddy" "User Commands"
+.TH CODDY 1 "2026-12-31" "Coddy" "User Commands"
 .SH NAME
 coddy \- coding agent with a console, an editor protocol, an HTTP gateway and a messenger gateway
 .SH SYNOPSIS
@@ -320,12 +320,28 @@ The current session and its ancestors are protected when
 is set. Direct verbs accept archived and print sessions, but not scheduler
 sessions or children.
 .TP
+.BI "sessions import " archive.zip
+Import a portable session into the current directory, or into the project selected by
+.BI \-p " NAME_OR_FOLDER"
+or
+.BI \-\-project " NAME_OR_FOLDER" .
+Use
+.BI \-\-sessions\-dir " DIR"
+to select the sessions root. Place the project option before or after the ZIP
+path. A saved project name takes precedence over a same-named directory; use
+.B ./name
+to select the directory. Import prints a command to resume the new session
+without launching the console or starting a model turn.
+.TP
 .BI "sessions export " id
 Write a stored session to a file:
-.BI \-\-format " md|html|json|jsonl" ,
+.BI \-\-format " md|html|json|jsonl|zip" ,
 .BI \-\-out " PATH" ,
 .BR \-\-no\-tools ,
-.BR \-\-no\-thinking .
+.BR \-\-no\-thinking ,
+.BI \-\-sessions\-dir " DIR" .
+ZIP export requires a new output file. A .zip suffix selects ZIP when the
+format is omitted. ZIP does not support either transcript filter.
 .TP
 .B "skills list | enable | disable | add | sync | remove"
 Manage skills: slash commands and
@@ -743,6 +759,58 @@ Project rules, discovered under the session working directory.
 Project\-local MCP servers, subagents and hooks. Each needs a one\-time approval
 before Coddy reads or runs it.
 .SH EXAMPLES
+.SS Session archives from the shell
+Export a stored session, then import the archive as a new session. The project
+option can precede or follow the archive path; paths may be relative or absolute:
+.PP
+.RS 4
+.nf
+coddy sessions export sess_example \-\-format zip \-\-out team.zip
+coddy sessions import \-\-project "My Project" team.zip
+coddy sessions import /tmp/team.zip \-p ./project
+.fi
+.RE
+.PP
+Import prints a continuation command such as the following; it does not launch
+it. Include the same
+.B \-\-sessions\-dir
+when a custom sessions root was used for the import.
+.PP
+.RS 4
+.nf
+coddy cli \-\-session\-id sess_restored
+.fi
+.RE
+.PP
+In these import commands,
+.B \-p
+selects a project. It is not the global
+.BI \-p " PROMPT"
+option for a one\-shot question.
+.SS Session archives in the interactive console
+Enter these commands in the console, not at a shell prompt. Run the first in
+the source chat. Run the second in the chat to which you want to append the
+archive, using the path to the exported file:
+.PP
+.RS 4
+.nf
+/export team.zip
+/import team.zip
+.fi
+.RE
+.PP
+To import into a separate session in a named project without switching the
+active chat, use:
+.PP
+.RS 4
+.nf
+/import \-p "My Project" team.zip
+.fi
+.RE
+.PP
+The console reports the new session ID. To switch to it later, enter
+.BR "/resume <id>" .
+.SS Other examples
 Start the console in the current repository:
 .PP
 .RS 4

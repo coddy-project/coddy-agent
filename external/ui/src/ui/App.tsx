@@ -503,6 +503,7 @@ function toolSseShowsTruncatedPreview(u: ToolCallStatusUpdate): boolean {
 
 type ModelInfo = {
   id: string;
+  isDefault?: boolean;
   ownedBy?: string;
   profile?: boolean;
   maxContextTokens?: number | undefined;
@@ -3982,6 +3983,7 @@ export function App() {
           id?: string;
           owned_by?: string;
           profile?: boolean;
+          default?: boolean;
           max_context_tokens?: number;
           multimodal?: boolean;
           image_generation?: boolean;
@@ -3999,6 +4001,7 @@ export function App() {
           id: (d.id || "").trim(),
           ownedBy: (d.owned_by || "").trim(),
           profile: d.profile === true,
+          isDefault: d.default === true,
           ...(d.max_context_tokens !== undefined
             ? { maxContextTokens: d.max_context_tokens }
             : {}),
@@ -4017,6 +4020,7 @@ export function App() {
           id: d.id,
           ownedBy: d.ownedBy,
           profile: d.profile,
+          isDefault: d.isDefault,
           multimodal: d.multimodal,
           imageGeneration: d.imageGeneration,
           reasoningLevels: d.reasoningLevels,
@@ -5558,7 +5562,7 @@ export function App() {
     afterFilesDraw(() => finishPickSession(id));
   }
 
-  function finishPickSession(id: string) {
+  function finishPickSession(id: string, historySidebar = sessionsOpen) {
     if (isRedundantSessionPick(id, sessionId)) {
       // The board is a screen of its own: the chat it was opened from is not
       // on screen. A card for that chat is how you get back to it. Treating
@@ -5583,7 +5587,7 @@ export function App() {
       setActiveDraftId(id);
       setSessionId("");
       viewedSessionIdRef.current = "";
-      setDraftHashInLocation(id, { historySidebar: sessionsOpen });
+      setDraftHashInLocation(id, { historySidebar });
       evictStaleSessionCaches("");
       return;
     }
@@ -5594,7 +5598,7 @@ export function App() {
       sessionsOpen &&
       !window.matchMedia(shellStackMaxWidthMediaQuery).matches;
     openSessionFromRoute(id, {
-      historySidebar: sessionsOpen,
+      historySidebar,
       tasksOpen: keepTasksOpen,
     });
     setFade(items.length ? { to: id, rows: items } : null);
@@ -5714,18 +5718,7 @@ export function App() {
     }
   });
 
-  async function newChatInProject(id: string) {
-    projectReadRef.current?.abort();
-    const request = new AbortController();
-    projectReadRef.current = request;
-    const route = window.location.href;
-    const environment = switchGeneration();
-    const stillCurrent = () =>
-      !request.signal.aborted &&
-      route === window.location.href &&
-      environment === switchGeneration() &&
-      isAppEnvironment();
-    setProjectStartError(null);
+  function projectLookupPaths(id: string) {
     const paths = new Set<string>();
     for (const row of [...sessions, ...groupHints]) {
       if (row.workspaceGroupId !== id) continue;
@@ -5738,8 +5731,27 @@ export function App() {
         if (main) paths.add(main);
       }
     }
+    return paths;
+  }
+
+  async function newChatInProject(id: string) {
+    projectReadRef.current?.abort();
+    const request = new AbortController();
+    projectReadRef.current = request;
+    const route = window.location.href;
+    const environment = switchGeneration();
+    const stillCurrent = () =>
+      !request.signal.aborted &&
+      route === window.location.href &&
+      environment === switchGeneration() &&
+      isAppEnvironment();
+    setProjectStartError(null);
     try {
-      const project = await resolveSavedProject(id, paths, request.signal);
+      const project = await resolveSavedProject(
+        id,
+        projectLookupPaths(id),
+        request.signal,
+      );
       if (!stillCurrent()) return;
       if (project) startSavedProject(project);
       else
@@ -9215,7 +9227,48 @@ export function App() {
     return rows;
   }, [activeEnv, configuredRemotes, sessionsOrigin, t]);
 
+  const archiveScope = switchGeneration();
+  const archiveEnv = getEnv();
+  const archiveOwner = environmentKey(archiveEnv);
+  const archiveScopeMatches = () =>
+    archiveScope === switchGeneration() &&
+    archiveOwner === environmentKey(getEnv());
+  const archiveFetch: typeof fetch = (path, init) => {
+    if (!archiveScopeMatches())
+      return Promise.reject(new Error(t("sessions.archive.nodeChanged")));
+    // The fetch shim supplies the owning environment's full API prefix and authentication.
+    return fetch(path, init);
+  };
   const sessionPanelShared = {
+    archive: {
+      scope: `${archiveScope}:${archiveOwner}`,
+      node:
+        archiveEnv.mode === "remote"
+          ? archiveEnv.swarmNode || archiveEnv.name || archiveEnv.baseUrl
+          : window.location.host,
+      models: llmModelIds,
+      defaultModel: modelInfos.find(
+        (row) => row.isDefault && !isProfileModelRow(row),
+      )?.id,
+      request: archiveFetch,
+      resolveProject: async (id: string, signal: AbortSignal) =>
+        (
+          await resolveSavedProject(
+            id,
+            projectLookupPaths(id),
+            signal,
+            archiveFetch,
+          )
+        )?.path,
+      onImported: ({ id }: { id: string }) => {
+        if (!archiveScopeMatches()) return;
+        afterFilesDraw(() => {
+          if (!archiveScopeMatches()) return;
+          setSessionsOpen(false);
+          finishPickSession(id, false);
+        });
+      },
+    },
     sessionId: sidebarActiveId,
     namingSessionIds,
     permissionPendingSessionIds: permissionPendingSids,
