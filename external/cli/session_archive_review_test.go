@@ -43,10 +43,12 @@ func TestCLIDirectResumeSuspendsMenuPrompts(t *testing.T) {
 		{name: "direct menu suspended", loadErr: errors.New("no such session")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := startReasoningApp(t, nil, nil)
+			b := gatedResumeBackend{release: make(chan struct{}), loadErr: tc.loadErr, prompts: make(chan acp.SessionPromptParams, 1)}
+			a := newReasoningAppOver(t, func(inner backend) backend {
+				b.backend = inner
+				return b
+			})
 			outgoing := a.sessionID
-			b := gatedResumeBackend{backend: a.mgr, release: make(chan struct{}), loadErr: tc.loadErr, prompts: make(chan acp.SessionPromptParams, 1)}
-			a.mgr = b
 			released := false
 			defer func() {
 				if !released {
@@ -124,10 +126,12 @@ func (b gatedArchiveReplay) ReplaySessionArchiveHistory(ctx context.Context, _ s
 }
 
 func TestCLIArchiveEscapeCancelsCommittedImportReplay(t *testing.T) {
-	a := startReasoningApp(t, nil, nil)
-	b := gatedArchiveReplay{backend: a.mgr, started: make(chan struct{}), release: make(chan struct{})}
+	b := gatedArchiveReplay{started: make(chan struct{}), release: make(chan struct{})}
 	defer close(b.release)
-	a.mgr = b
+	a := newReasoningAppOver(t, func(inner backend) backend {
+		b.backend = inner
+		return b
+	})
 	path := filepath.Join(t.TempDir(), "team.zip")
 	if err := os.WriteFile(path, []byte("archive"), 0600); err != nil {
 		t.Fatal(err)

@@ -61,13 +61,14 @@ func TestArchiveFileSafety(t *testing.T) {
 func TestWriteArchiveReportsCleanupFailure(t *testing.T) {
 	dir := t.TempDir()
 	failure := errors.New("writer failure")
-	err := WriteArchive(filepath.Join(dir, "out.zip"), func(io.Writer) error {
-		entries, err := filepath.Glob(filepath.Join(dir, ".coddy-archive-*"))
-		if err != nil || len(entries) != 1 {
-			t.Fatalf("temporary file: %v %v", entries, err)
+	err := WriteArchive(filepath.Join(dir, "out.zip"), func(w io.Writer) error {
+		// Windows does not allow unlinking the temporary file while it is open.
+		f := w.(*os.File)
+		if err := f.Close(); err != nil {
+			return err
 		}
-		if err := os.Remove(entries[0]); err != nil {
-			t.Skipf("cannot remove an open file: %v", err)
+		if err := os.Remove(f.Name()); err != nil {
+			return err
 		}
 		return failure
 	})

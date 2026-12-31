@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 )
 
 func TestSavedPrimaryPathsRejectsForgedHint(t *testing.T) {
@@ -19,7 +21,7 @@ func TestSavedPrimaryPathsRejectsForgedHint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(groups) != 1 || groups[0].ID != group.ID || hint != cwd {
+	if len(groups) != 1 || groups[0].ID != group.ID || hint != mcp.TrustWorkspace(cwd) {
 		t.Fatalf("groups = %#v, hint = %q", groups, hint)
 	}
 	path, err := groupPath(home, cwd)

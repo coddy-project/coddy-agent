@@ -31,7 +31,7 @@ func TestArchiveDestinationSavedNameBeforeFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.CWD != project || got.Group == nil {
+	if !SameWorkspacePath(got.CWD, project) || got.Group == nil {
 		t.Fatalf("saved project: %+v", got)
 	}
 	got, err = m.ArchiveImportDestination(context.Background(), base, "./Orbit")

@@ -46,7 +46,7 @@ func TestCLIArchivePreservesTranscriptExport(t *testing.T) {
 }
 
 func TestCLISessionArchiveFeature(t *testing.T) {
-	s := &cliGoalState{cliTUIState: &cliTUIState{}}
+	s := &cliTUIState{}
 	var active, restored string
 	suite := godog.TestSuite{Name: "cli-session-archive", ScenarioInitializer: func(sc *godog.ScenarioContext) {
 		sc.Before(func(ctx context.Context, _ *godog.Scenario) (context.Context, error) { s.reset(); return ctx, nil })
@@ -64,7 +64,7 @@ func TestCLISessionArchiveFeature(t *testing.T) {
 			return s.theConsoleAppStarts()
 		})
 		sc.Step(`^I enter "([^"]*)"$`, s.operatorSubmitsCommand)
-		sc.Step(`^the agent finishes its turn$`, s.agentFinishesTurn)
+		sc.Step(`^the agent finishes its turn$`, s.stubTurnEnds)
 		sc.Step(`^the console displays "([^"]*)"$`, func(text string) error { return s.waitScreen(text, 3*time.Second) })
 		sc.Step(`^I remember the active chat$`, func() error {
 			return s.onLoop(time.Second, func() { active = s.app.sessionID })
@@ -104,7 +104,7 @@ func TestCLISessionArchiveFeature(t *testing.T) {
 			if err := s.operatorSubmitsCommand("/resume " + restored); err != nil {
 				return err
 			}
-			deadline := time.Now().Add(3 * time.Second)
+			deadline := time.Now().Add(within(3 * time.Second))
 			for time.Now().Before(deadline) {
 				var ready bool
 				if err := s.onLoop(time.Second, func() { ready = s.app.sessionID == restored && !s.app.switching }); err != nil {
