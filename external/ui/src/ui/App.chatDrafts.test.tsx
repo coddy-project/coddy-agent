@@ -409,6 +409,8 @@ test("restoring an archive opens its new id without consuming a workspace draft"
     await waitFor(() =>
       expect(screen.getByTestId("owner")).toHaveTextContent("restored"),
     );
+    expect(screen.queryByTestId("sessions")).not.toBeInTheDocument();
+    expect(window.location.hash).toBe("#/s/restored");
     expect(field().value).toBe("");
     await plus("/a/repo");
     expect(field().value).toBe("draft still here");

@@ -122,7 +122,7 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   under **Group by → Folder**. The button matches a session row's **⋮** in size and opacity.
   It brightens on heading hover, keyboard focus or while the menu is open.
   Right-clicking the folder heading opens the same menu.
-  **Import session…** opens **Import session** with the full folder path
+  **Import session** opens the dialog with the full folder path
   filled in and **No project** selected. Selecting a saved project fills in its primary
   folder from the receiving server. If the folder is unknown, the dialog asks for an
   absolute path, which the server verifies. Selecting **No project** restores the original folder.
@@ -228,12 +228,12 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   chat started with a command it is a **`/rpa-init`** token, and for a long prompt a sentence that is
   replaced a second later. The name and the tags of the same answer replace the bars in one frame.
 - **One control per saved session row** (**`.session-row-menu-trigger`**, a 26px **⋮**, 0.38 opacity until the row is
-  hovered) opens **`.session-row-menu`**: **pin**, **rename** and **tags** - the three that change where
-  the row sits or what it says about itself - then a hairline (**`.starts-group`**), then
-  **archive** and **delete** together - both take the conversation out of the list, while pinning only
-  moves it - with delete in the destructive colour. An icon per action cost the title a button's width each and made a
-  mis-click a delete; inside the menu the actions have room for their words. **Export** opens **Export session**. A saved session row has no separate export button or import action. The menu is portaled and
-  placed from the trigger, and flips above the row near the foot of the window.
+  hovered) opens **`.session-row-menu`**. **Pin**, **Rename** and **Tags** come first. **Export**
+  sits between two hairlines (**`.starts-group`**) and opens **Export session**. Omit the upper
+  hairline when **Export** is the first available action. **Archive** and
+  **Delete** stay together below it, with **Delete** in the destructive colour. A saved session row
+  has no separate export button or import action. The portaled menu opens below its trigger when
+  it fits. Otherwise it uses the side with more room and scrolls if necessary.
 - **Session archive previews** show the chat title, tags when present, and the date and time of the last update.
   Use the provider-style **Details** disclosure, collapsed by default, for the node, original folder, model,
   file count, size, exclusions, and dependencies. Include the privacy note only in export **Details**.
@@ -242,7 +242,8 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
   Select the archived chat model when available, otherwise the server default. Allow an override.
   While **Export** or **Import** is pending, disable the action and show a busy indicator on it.
   Respect reduced motion. On success, close the dialog after handing the ZIP to the browser or
-  finishing the file write, or open the imported chat. Do not require a separate download click.
+  finishing the file write. After import, close the dialog and History together and open the new chat.
+  Do not require a separate download click.
   On failure keep the dialog open for correction or retry.
 - **A pinned row carries no mark of its own**: it stands under the *Pinned* heading, which already says
   it, and a pushpin beside the title only took the title's room.

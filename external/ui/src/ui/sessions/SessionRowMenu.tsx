@@ -30,10 +30,9 @@ export type SessionRowMenuPoint = { x: number; y: number };
 /** Keeps a menu of about this size inside the window. */
 function styleAtPoint(
   point: SessionRowMenuPoint,
-  itemCount: number,
+  menuH: number,
 ): CSSProperties {
   const menuW = 200;
-  const menuH = 20 + Math.max(itemCount, 1) * 36;
   const margin = 8;
   let left = point.x;
   let top = point.y;
@@ -46,6 +45,22 @@ function styleAtPoint(
     }
   }
   return { left, top };
+}
+
+function styleAtAnchor(anchor: DOMRect, menuH: number): CSSProperties {
+  const gap = 6;
+  const margin = 8;
+  const below = window.innerHeight - anchor.bottom - gap - margin;
+  const above = anchor.top - gap - margin;
+  const opensUp = below < menuH && above > below;
+  return {
+    right: Math.max(margin, window.innerWidth - anchor.right),
+    ...(opensUp
+      ? { bottom: window.innerHeight - anchor.top + gap }
+      : { top: anchor.bottom + gap }),
+    maxHeight: Math.max(0, opensUp ? above : below),
+    overflowY: "auto",
+  };
 }
 
 export function SessionRowMenu(props: {
@@ -81,13 +96,7 @@ export function SessionRowMenu(props: {
 
   const anchor = props.anchor;
   const point = props.point;
-  // Below the button by default; above it when the row sits near the foot of
-  // the window and the menu would be cut off there.
-  const opensUp =
-    !point &&
-    !!anchor &&
-    typeof window !== "undefined" &&
-    anchor.bottom + 160 > window.innerHeight;
+  const menuH = 20 + Math.max(props.items.length, 1) * 36;
 
   const menu = (
     <>
@@ -107,14 +116,9 @@ export function SessionRowMenu(props: {
         aria-label={props.ariaLabel}
         style={
           point
-            ? styleAtPoint(point, props.items.length)
+            ? styleAtPoint(point, menuH)
             : anchor
-              ? {
-                  right: Math.max(8, window.innerWidth - anchor.right),
-                  ...(opensUp
-                    ? { bottom: window.innerHeight - anchor.top + 6 }
-                    : { top: anchor.bottom + 6 }),
-                }
+              ? styleAtAnchor(anchor, menuH)
               : undefined
         }
       >

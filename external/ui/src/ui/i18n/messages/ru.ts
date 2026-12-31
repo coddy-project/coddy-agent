@@ -2365,7 +2365,7 @@ export const messagesRu: Record<string, string> = {
   "nav.more": "Ещё",
   "nav.dashboard": "Дашборд",
 
-  "sessions.archive.importAction": "Импортировать сессию…",
+  "sessions.archive.importAction": "Импортировать сессию",
   "sessions.archive.exportAction": "Экспортировать",
   "sessions.archive.import": "Импорт сессии",
   "sessions.archive.export": "Экспорт сессии",

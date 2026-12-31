@@ -3715,7 +3715,9 @@ async function scenarioSessionArchive(throughRelay) {
         await route.fulfill({ response });
       },
     );
-    await page.goto(`${origin}/#/s/${id}`);
+    await page.goto(`${origin}/#/s/${id}${throughRelay ? "/tasks" : ""}`);
+    const tasks = page.getByTestId("bgtasks-panel");
+    if (throughRelay) await tasks.waitFor();
     if (!throughRelay) {
       await page.getByTestId("nav-environment").click();
       await page
@@ -3795,6 +3797,8 @@ async function scenarioSessionArchive(throughRelay) {
     const groupMenu = page.getByTestId(`session-group-menu-${group}`);
     if (!(await groupMenu.isVisible()))
       await page.getByTestId("nav-history").click();
+    const historyPanel = page.getByTestId("sessions");
+    await historyPanel.waitFor();
     await groupMenu.click();
     await page.getByTestId(`session-group-import-${group}`).click();
     await dialog.locator('input[type="file"]').setInputFiles(zip);
@@ -3826,10 +3830,19 @@ async function scenarioSessionArchive(throughRelay) {
       (await dialog.locator("fieldset select").last().inputValue()) === model,
       "archive model was not selected",
     );
+    if (throughRelay)
+      assert(
+        await tasks.isVisible(),
+        "the Tasks panel must be open before import",
+      );
     const imported = await pending("import");
     assert(imported.cwd === destination, "import targeted the wrong folder");
     releases.shift()();
     await dialog.waitFor({ state: "hidden" });
+    assert(
+      !(await historyPanel.isVisible()),
+      "import left History visible over the new chat",
+    );
     assert(
       imported.importedID && imported.importedID !== id,
       "import did not return a new session ID",
@@ -3845,6 +3858,13 @@ async function scenarioSessionArchive(throughRelay) {
       .getByText(`Archive transcript for ${name}`, { exact: true })
       .first()
       .waitFor();
+    assert(!(await historyPanel.isVisible()), "History reopened after import");
+    if (throughRelay)
+      assert(
+        (await tasks.isVisible()) &&
+          new URL(page.url()).hash === `#/s/${imported.importedID}/tasks`,
+        "Tasks did not follow the imported chat",
+      );
     const copies = sessionIDs(sessions).filter(
       (entry) => !existingNode.includes(entry),
     );

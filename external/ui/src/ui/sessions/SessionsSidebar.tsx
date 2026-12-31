@@ -963,14 +963,6 @@ export function SessionsSidebar(props: {
         )}
         {(() => {
           const items: SessionRowMenuItem[] = [];
-          if (props.archive && !isClientDraftSessionId(s.id)) {
-            items.push({
-              key: "export",
-              label: t("sessions.archive.exportAction"),
-              testId: `session-menu-export-${s.id}`,
-              onPick: () => selectArchive({ kind: "export", id: s.id }),
-            });
-          }
           if (onPin) {
             items.push({
               key: "pin",
@@ -1002,6 +994,15 @@ export function SessionsSidebar(props: {
                   setTagEditor({ id: s.id, at });
                 }
               },
+            });
+          }
+          if (props.archive && !isClientDraftSessionId(s.id)) {
+            items.push({
+              key: "export",
+              label: t("sessions.archive.exportAction"),
+              testId: `session-menu-export-${s.id}`,
+              startsGroup: items.length > 0,
+              onPick: () => selectArchive({ kind: "export", id: s.id }),
             });
           }
           // Archiving and deleting both take the conversation out of the list,

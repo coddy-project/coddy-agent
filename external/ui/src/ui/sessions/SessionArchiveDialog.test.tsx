@@ -253,7 +253,7 @@ it("requires a configured chat model when the archive model is unavailable", asy
 
 function renderHistory(
   groupMode: "project" | "workspace" | "tag",
-  empty = false,
+  { empty = false, withEdits = false } = {},
 ) {
   const request = vi
     .fn<ArchiveRequest>()
@@ -287,6 +287,12 @@ function renderHistory(
       onLoadMore={vi.fn()}
       onPick={vi.fn()}
       onDelete={vi.fn()}
+      {...(withEdits && {
+        onPin: vi.fn(),
+        onTitleSave: vi.fn(),
+        onTagsSave: vi.fn(),
+      })}
+      onArchive={vi.fn()}
       archive={{
         node: "local",
         scope: "local",
@@ -301,17 +307,70 @@ function renderHistory(
   return { request, refresh: (empty: boolean) => rerender(history(empty)) };
 }
 
-it("offers export but never import in the session menu", async () => {
-  const { request } = renderHistory("tag");
+it("groups export separately between tags and archive, without import", async () => {
+  const { request } = renderHistory("tag", { withEdits: true });
   expect(screen.queryByTestId(/^session-group-menu-/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByTestId("session-menu-row"));
   expect(
     screen.queryByRole("menuitem", { name: /Import session/ }),
   ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("menuitem", { name: "Export" }));
+  const action = screen.getByRole("menuitem", { name: "Export" });
+  const archive = screen.getByRole("menuitem", { name: "Archive" });
+  expect(action.previousElementSibling).toBe(
+    screen.getByRole("menuitem", { name: "Tags" }),
+  );
+  expect(action.nextElementSibling).toBe(archive);
+  expect(action).toHaveClass("starts-group");
+  expect(archive).toHaveClass("starts-group");
+  fireEvent.click(action);
   await screen.findByText("Archived chat");
   expect(request.mock.lastCall?.[0]).toBe(
     "/coddy/sessions/row/export?preview=1",
+  );
+});
+
+it("opens the full session menu above the trigger when 180px below cannot fit it", () => {
+  renderHistory("tag", { withEdits: true });
+  const trigger = screen.getByTestId("session-menu-row");
+  const rect = new DOMRect(30, window.innerHeight - 206, 26, 26);
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(rect);
+  fireEvent.click(trigger);
+  const menu = screen.getByRole("menu");
+  expect(menu.style.top).toBe("");
+  expect(parseFloat(menu.style.bottom)).toBeGreaterThanOrEqual(
+    window.innerHeight - rect.top,
+  );
+});
+
+it.each([
+  { y: 140, edge: "top", offset: 172, maxHeight: 170 },
+  { y: 200, edge: "bottom", offset: 156, maxHeight: 186 },
+])(
+  "scrolls the menu on the roomier side (trigger at $y)",
+  ({ y, edge, offset, maxHeight }) => {
+    vi.stubGlobal("innerHeight", 350);
+    renderHistory("tag", { withEdits: true });
+    const trigger = screen.getByTestId("session-menu-row");
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(30, y, 26, 26),
+    );
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu")).toHaveStyle({
+      [edge]: `${offset}px`,
+      maxHeight: `${maxHeight}px`,
+      overflowY: "auto",
+    });
+  },
+);
+
+it("omits the leading separator when Export is the first action", () => {
+  renderHistory("tag");
+  fireEvent.click(screen.getByTestId("session-menu-row"));
+  const action = screen.getByRole("menuitem", { name: "Export" });
+  expect(action.previousElementSibling).toBeNull();
+  expect(action).not.toHaveClass("starts-group");
+  expect(screen.getByRole("menuitem", { name: "Archive" })).toHaveClass(
+    "starts-group",
   );
 });
 
@@ -338,7 +397,7 @@ it("imports into the folder from its menu, not the project of a chat in it", asy
   expect(
     screen.queryByRole("menuitem", { name: "Export" }),
   ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("menuitem", { name: /Import session/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Import session" }));
   expect(await screen.findByLabelText("Destination folder")).toHaveValue(
     "/work/Project B",
   );
@@ -393,7 +452,7 @@ it.each([false, true])(
   "has no import in the History header, project heading or empty state (empty: %s)",
   (empty) => {
     vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
-    renderHistory("project", empty);
+    renderHistory("project", { empty });
     expect(
       screen.queryByRole("button", { name: /Import session/ }),
     ).not.toBeInTheDocument();

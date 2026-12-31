@@ -5562,7 +5562,7 @@ export function App() {
     afterFilesDraw(() => finishPickSession(id));
   }
 
-  function finishPickSession(id: string) {
+  function finishPickSession(id: string, historySidebar = sessionsOpen) {
     if (isRedundantSessionPick(id, sessionId)) {
       // The board is a screen of its own: the chat it was opened from is not
       // on screen. A card for that chat is how you get back to it. Treating
@@ -5587,7 +5587,7 @@ export function App() {
       setActiveDraftId(id);
       setSessionId("");
       viewedSessionIdRef.current = "";
-      setDraftHashInLocation(id, { historySidebar: sessionsOpen });
+      setDraftHashInLocation(id, { historySidebar });
       evictStaleSessionCaches("");
       return;
     }
@@ -5598,7 +5598,7 @@ export function App() {
       sessionsOpen &&
       !window.matchMedia(shellStackMaxWidthMediaQuery).matches;
     openSessionFromRoute(id, {
-      historySidebar: sessionsOpen,
+      historySidebar,
       tasksOpen: keepTasksOpen,
     });
     setFade(items.length ? { to: id, rows: items } : null);
@@ -9262,8 +9262,11 @@ export function App() {
         )?.path,
       onImported: ({ id }: { id: string }) => {
         if (!archiveScopeMatches()) return;
-        pickSession(id);
-        void loadSessionsList(true);
+        afterFilesDraw(() => {
+          if (!archiveScopeMatches()) return;
+          setSessionsOpen(false);
+          finishPickSession(id, false);
+        });
       },
     },
     sessionId: sidebarActiveId,

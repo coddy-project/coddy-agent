@@ -2277,7 +2277,7 @@ export const messagesEn: Record<string, string> = {
   "nav.more": "More",
   "nav.dashboard": "Dashboard",
 
-  "sessions.archive.importAction": "Import session…",
+  "sessions.archive.importAction": "Import session",
   "sessions.archive.exportAction": "Export",
   "sessions.archive.import": "Import session",
   "sessions.archive.export": "Export session",
