@@ -889,6 +889,14 @@ func (m *Manager) newSession(ctx context.Context, params acp.SessionNewParams, p
 	if err != nil {
 		return nil, fmt.Errorf("session/new: %w", err)
 	}
+	if requested, ok := ctx.Value(handoffLoadKey{}).(string); ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !handoffScope(requested, cwd, params.AdditionalDirectories, group) {
+			return nil, errors.New("handoff workspace group spans other folders")
+		}
+	}
 	// A console's session is written with its first prompt (issue #357): one
 	// started and closed without a prompt leaves nothing on disk. Until then
 	// it runs as a session without a store, which every path already knows.
@@ -1101,6 +1109,15 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		return nil, err
 	}
 
+	if cwd, ok := ctx.Value(handoffLoadKey{}).(string); ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if snap.Dir != filepath.Join(m.store.Root, params.SessionID) || !handoffMetaEligible(cwd, params.SessionID, snap.Meta) || m.isDeleting(params.SessionID) {
+			return nil, fmt.Errorf("ineligible handoff target: %s", params.SessionID)
+		}
+	}
+
 	fallback := snap.Meta.CWD
 	if strings.TrimSpace(fallback) == "" {
 		fallback = m.defaultCWD
@@ -1115,6 +1132,9 @@ func (m *Manager) loadSessionFromDisk(ctx context.Context, params acp.SessionLoa
 		if recovered, ok := RecoverManagedWorktreeCWD(cwd); ok {
 			persistedCWD, cwd = cwd, recovered
 		}
+	}
+	if requested, ok := ctx.Value(handoffLoadKey{}).(string); ok && !SameWorkspacePath(requested, cwd) {
+		return nil, errors.New("handoff target resolves to a different workspace")
 	}
 
 	st := &State{
@@ -1422,9 +1442,10 @@ func (m *Manager) LoadHTTPSession(ctx context.Context, sessionID string) (*State
 		// none. The extra workspace roots stay what the bundle recorded for
 		// the same reason: this caller is reading the session, not restating
 		// how it is scoped.
+		_, handoffLoad := ctx.Value(handoffLoadKey{}).(string)
 		if _, err := m.loadSessionFromDisk(ctx, acp.SessionLoadParams{
 			SessionID: sessionID,
-		}, openOptions{replay: true}); err != nil {
+		}, openOptions{replay: !handoffLoad}); err != nil {
 			if isSessionLoadNotFound(err) {
 				return nil, nil
 			}
@@ -1743,6 +1764,9 @@ type PromptRunOpts struct {
 	TurnSettings   []SettingsChange
 	settingsNotice *string
 
+	// handoffAdmit validates and acknowledges a literal, autonomous chat prompt.
+	handoffAdmit func(context.Context, *State) error
+
 	// subagentTurn marks the one prompt a child session may run: its own task
 	// turn, started by the subagent runtime. Every other prompt against a child
 	// is refused with ErrSubagentReadOnly (see RunSubagentTurn).
@@ -1785,6 +1809,9 @@ type turnAdmission struct {
 	// queue stays shut, so a follow-up written meanwhile is refused as busy
 	// instead of being accepted by a turn that never reads it.
 	noQueue bool
+	// handoff opens its queue only once the autonomous caller's acceptance
+	// gate has passed, so another delivery cannot steer a refused turn.
+	handoff bool
 }
 
 // admissionFor derives the admission of a prompt from its options: a
@@ -1794,6 +1821,7 @@ func admissionFor(opts *PromptRunOpts) turnAdmission {
 	if opts != nil {
 		adm.skipLock = opts.SkipTurnLock
 		adm.publishUsage = !opts.SkipUsagePublish && !opts.subagentTurn
+		adm.handoff = opts.handoffAdmit != nil
 	}
 	return adm
 }
@@ -1881,7 +1909,9 @@ func (m *Manager) beginTurn(ctx context.Context, sessionID string, state *State,
 	if !adm.noQueue {
 		state.SetTurnSender(adm.sender)
 		state.SetQueueNotifier(func() { m.PublishMessageQueue(sessionID, state) })
-		state.OpenMessageQueue()
+		if !adm.handoff {
+			state.OpenMessageQueue()
+		}
 		// The turn is taken: the surface hears so now, before the MCP servers
 		// and the context window below, which can take seconds, and the loop's
 		// own progress takes over from the same clock (issue #357).
@@ -2093,7 +2123,8 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// A turn an operator started: not a child's task, not a wake's report,
 	// not a chain's kickoff. Only such a turn reads settings commands and
 	// consumes the settings armed for the next turns (settings.go).
-	operatorTurn := opts == nil || (!opts.subagentTurn && opts.BackgroundWake == nil && !chainKickoff)
+	handoff := opts != nil && opts.handoffAdmit != nil
+	operatorTurn := opts == nil || (!opts.subagentTurn && opts.BackgroundWake == nil && !chainKickoff && !handoff)
 	var turnSettings []SettingsChange
 	if operatorTurn {
 		if opts != nil && opts.SettingsTaken {
@@ -2137,6 +2168,12 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	}
 	defer finish()
 	defer m.recordInterruptedTurn(state)
+	if handoff {
+		if err := opts.handoffAdmit(turnCtx, state); err != nil {
+			return nil, err
+		}
+		state.notifyQueue()
+	}
 
 	if operatorTurn {
 		if opts != nil && opts.ImageGeneration {
@@ -2253,7 +2290,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// run a plan: running one switches the session's mode, which is the
 	// admins' to change. Its text goes to the model as an ordinary prompt.
 	restricted := opts != nil && opts.Restriction != nil
-	if slug := RunPlanSlugFromPromptMeta(params.Meta); slug != "" && !subagentTurn && !restricted {
+	if slug := RunPlanSlugFromPromptMeta(params.Meta); slug != "" && !subagentTurn && !restricted && !handoff {
 		if err := refuseAskModePlanRun(state, slug); err != nil {
 			return nil, err
 		}
@@ -2282,7 +2319,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	if err != nil {
 		return nil, err
 	}
-	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !chainKickoff && planMentionRuns && !restricted {
+	if sd := strings.TrimSpace(state.GetPersistedSessionDir()); sd != "" && !subagentTurn && !chainKickoff && planMentionRuns && !restricted && !handoff {
 		if mentionSlug := ExtractRunPlanSlugFromPromptText(contentBlocksToPlainText(hydrated)); mentionSlug != "" {
 			return m.runPlanAdmitted(turnCtx, params.SessionID, mentionSlug, state, sender, opts.httpProfile())
 		}
@@ -2292,7 +2329,7 @@ func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.
 	// Coddy's own report of finished tasks, and a chain's kickoff the
 	// supervisor's text: neither is text anybody typed.
 	modelAuthored, _ := turnCtx.Value(modelAuthoredSubagentPromptKey{}).(bool)
-	if (!subagentTurn || !modelAuthored) && (opts == nil || (opts.BackgroundWake == nil && !chainKickoff)) {
+	if !handoff && (!subagentTurn || !modelAuthored) && (opts == nil || (opts.BackgroundWake == nil && !chainKickoff)) {
 		hydrated = m.ResolvePromptMentions(turnCtx, state, hydrated, m.mentionScope(state, subagentTurn, askMode))
 	}
 

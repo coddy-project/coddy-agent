@@ -42,6 +42,7 @@ type runScript struct {
 }
 
 type scriptedRunProvider struct {
+	respond func(context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error)
 	mu      sync.Mutex
 	script  runScript
 	offered [][]string
@@ -75,6 +76,9 @@ func (p *scriptedRunProvider) Stream(ctx context.Context, messages []llm.Message
 	}
 	script := p.script
 	p.mu.Unlock()
+	if p.respond != nil {
+		return p.respond(ctx, messages, defs)
+	}
 	if script.release != nil {
 		select {
 		case <-script.release:
@@ -116,9 +120,10 @@ type schedulerRunsState struct {
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 
-	mu        sync.Mutex
-	script    runScript
-	providers map[string]*scriptedRunProvider
+	mu         sync.Mutex
+	script     runScript
+	providers  map[string]*scriptedRunProvider
+	chatScript func(*session.State, context.Context, []llm.Message, []llm.ToolDefinition) (*llm.Response, error)
 
 	retain       int
 	maxQueue     int
@@ -161,6 +166,7 @@ func (s *schedulerRunsState) reset() error {
 	s.inFlight = schedservice.RunRef{}
 	s.script = runScript{}
 	s.providers = map[string]*scriptedRunProvider{}
+	s.chatScript = nil
 	s.cfg = nil
 	s.mgr = nil
 	s.rt = nil
@@ -225,6 +231,11 @@ func (s *schedulerRunsState) providerFor(st *session.State) llm.Provider {
 		return p
 	}
 	p := &scriptedRunProvider{script: s.script}
+	if respond := s.chatScript; respond != nil {
+		p.respond = func(ctx context.Context, msgs []llm.Message, defs []llm.ToolDefinition) (*llm.Response, error) {
+			return respond(st, ctx, msgs, defs)
+		}
+	}
 	s.providers[st.ID] = p
 	return p
 }

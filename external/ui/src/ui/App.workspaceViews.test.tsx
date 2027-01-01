@@ -52,45 +52,49 @@ vi.mock("./canvas/CanvasBoard", () => ({
  * documentation does, each with an address of its own.
  */
 
-vi.mock("./chat/ChatScreen", () => ({
-  ChatScreen: (props: {
-    onOpenBackgroundTasks?: () => void;
-    onOpenEdits?: () => void;
-    onOpenFiles?: () => void;
-    onOpenTerminal?: () => void;
-  }) => (
-    <div data-testid="chat-screen-stub">
-      <button
-        type="button"
-        data-testid="open-tasks"
-        onClick={() => props.onOpenBackgroundTasks?.()}
-      >
-        Open tasks
-      </button>
-      <button
-        type="button"
-        data-testid="open-edits"
-        onClick={() => props.onOpenEdits?.()}
-      >
-        Open edits
-      </button>
-      <button
-        type="button"
-        data-testid="open-files"
-        onClick={() => props.onOpenFiles?.()}
-      >
-        Open files
-      </button>
-      <button
-        type="button"
-        data-testid="open-terminal"
-        onClick={() => props.onOpenTerminal?.()}
-      >
-        Open terminal
-      </button>
-    </div>
-  ),
-}));
+let useRealChatScreen = false;
+
+vi.mock("./chat/ChatScreen", async (importOriginal) => {
+  const { ChatScreen } =
+    await importOriginal<typeof import("./chat/ChatScreen")>();
+  return {
+    ChatScreen: (props: React.ComponentProps<typeof ChatScreen>) =>
+      useRealChatScreen ? (
+        <ChatScreen {...props} />
+      ) : (
+        <div data-testid="chat-screen-stub">
+          <button
+            type="button"
+            data-testid="open-tasks"
+            onClick={() => props.onOpenBackgroundTasks?.()}
+          >
+            Open tasks
+          </button>
+          <button
+            type="button"
+            data-testid="open-edits"
+            onClick={() => props.onOpenEdits?.()}
+          >
+            Open edits
+          </button>
+          <button
+            type="button"
+            data-testid="open-files"
+            onClick={() => props.onOpenFiles?.()}
+          >
+            Open files
+          </button>
+          <button
+            type="button"
+            data-testid="open-terminal"
+            onClick={() => props.onOpenTerminal?.()}
+          >
+            Open terminal
+          </button>
+        </div>
+      ),
+  };
+});
 
 const SID = "sess_views";
 
@@ -212,6 +216,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  useRealChatScreen = false;
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
   document.cookie = "coddy_files_preview=; Path=/; Max-Age=0";
@@ -229,6 +234,46 @@ function mountAt(hash: string) {
 const boardHash = `#/s/${SID}/files?path=flow.canvas`;
 const chatHash = `#/s/${SID}`;
 const editsHash = `${chatHash}/changes`;
+
+test("the folder chip opens Files for the desktop chat and follows browser history", async () => {
+  useRealChatScreen = true;
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.startsWith(`/coddy/sessions/${SID}/messages`)) {
+      return json({
+        session_id: SID,
+        cwd: "/work/project",
+        messages: [{ role: "user", content: "Start the chat" }],
+      });
+    }
+    if (path.startsWith("/coddy/workspace/context")) {
+      return json({
+        path: "/work/project",
+        name: "project",
+        is_git_repo: true,
+        is_worktree: false,
+      });
+    }
+    return baseFetch(input, init);
+  });
+  history.pushState(null, "", `/${chatHash}`);
+  mountAt(chatHash);
+  await screen.findByText("Start the chat");
+  const chip = await screen.findByTestId("workspace-bar-repo");
+  fireEvent.click(chip);
+  expect(window.location.hash).toBe(`${chatHash}/files`);
+  expect(await screen.findByTestId("files-view")).toBeInTheDocument();
+  act(() => history.back());
+  await waitFor(() => {
+    expect(window.location.hash).toBe("");
+    expect(screen.queryByTestId("files-view")).not.toBeInTheDocument();
+  });
+  act(() => history.forward());
+  await waitFor(() => {
+    expect(window.location.hash).toBe(`${chatHash}/files`);
+    expect(screen.getByTestId("files-view")).toBeInTheDocument();
+  });
+});
 
 test("cancelled Draw navigation restores the node address", async () => {
   const nodeHash = `${boardHash}&node=card-1`;

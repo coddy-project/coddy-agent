@@ -104,6 +104,29 @@ describe("the start screen never widens the page", () => {
 });
 
 describe("the drawers of the stacked shell", () => {
+  test("compact phone drawers line up with the chat title and clear the safe area", () => {
+    for (const selector of [
+      ".workspace-modal",
+      ".files-dock-cluster:not(.is-expanded)",
+      ".prompt-history",
+      ".sessions.drawer",
+      ".scheduler-jobs.drawer",
+      ".shell-main > .scheduler-dock-cluster",
+      ".settings.drawer",
+    ]) {
+      const drawer = declarations(
+        phone,
+        `html:has(.main[data-phone-workspace]) ${selector}`,
+      );
+      expectDecl(drawer, "top", /^var\(--coddy-mobile-top-inset\)$/);
+      for (const side of ["left", "right", "bottom"]) {
+        expect(drawer).toContain(
+          `${side}: max(var(--coddy-top-rhythm), env(safe-area-inset-${side}, 0px))`,
+        );
+      }
+    }
+  });
+
   // History used to stop 30% of the screen above the foot, to leave backdrop
   // for a tap back to the conversation; beside the Scheduler's dock, which
   // keeps the same four insets as every other drawer, it read as one that did
@@ -148,6 +171,27 @@ describe("the heading of a group in History", () => {
 });
 
 describe("phone top bar", () => {
+  test("the phone workspace keeps an 8px outer rhythm with safe-area insets", () => {
+    const workspace = declarations(
+      phone,
+      "html:has(.main[data-phone-workspace])",
+    );
+    expectDecl(workspace, "--coddy-top-rhythm", /^8px$/);
+    expectDecl(
+      declarations(
+        phone,
+        'html[data-phone-chat-scroll="inner"] .chat-scroll-sticky-head',
+      ),
+      "padding-bottom",
+      /^var\(--coddy-top-rhythm\)$/,
+    );
+    expectDecl(
+      workspace,
+      "--coddy-mobile-bar-h",
+      /^calc\(64px \+ env\(safe-area-inset-top, 0px\)\)$/,
+    );
+  });
+
   test("the brand is what gives way: it may shrink and clips, the icons never slide over it", () => {
     // The narrow rail wraps the brand in a tip host, and that host is the
     // flex item of the bar: both have to be allowed to shrink.
@@ -299,7 +343,7 @@ describe("phone inner chat scroll", () => {
     expectDecl(
       bottom,
       "padding-bottom",
-      /^max\(12px, env\(safe-area-inset-bottom, 0px\)\)$/,
+      /^max\(8px, env\(safe-area-inset-bottom, 0px\)\)$/,
     );
     expect(bottom).not.toMatch(/overflow\s*:\s*hidden/);
   });

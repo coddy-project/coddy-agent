@@ -95,7 +95,8 @@ func TestWorkspaceGroupRefreshAtTurnAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.Folders[0].Path = second
-	if _, err := workspace.SaveGuarded(home, l.root, g, saved.Revision, false); err != nil {
+	updated, err := workspace.SaveGuarded(home, l.root, g, saved.Revision, false)
+	if err != nil {
 		finish()
 		t.Fatal(err)
 	}
@@ -118,6 +119,19 @@ func TestWorkspaceGroupRefreshAtTurnAdmission(t *testing.T) {
 	}
 	if got := l.mgr.SessionByID(st.ID).WorkspaceGroup().Folders[0].Path; !session.SameWorkspacePath(got, second) {
 		t.Fatalf("refreshed group not persisted: %s", got)
+	}
+	g.Folders = nil
+	if _, err := workspace.SaveGuarded(home, l.root, g, updated.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	st = l.mgr.SessionByID(st.ID)
+	_, finish, err = l.mgr.BeginTurn(t.Context(), st.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	if got := st.WorkspaceGroup(); got.ID != saved.ID || len(got.Folders) != 0 || len(st.GetAdditionalDirectories()) != 0 {
+		t.Fatalf("removing the final writable folder changed identity or retained access: %+v", got)
 	}
 }
 

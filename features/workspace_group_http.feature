@@ -24,3 +24,16 @@ Feature: Workspace groups over HTTP
     When I reload the session through its workspace context
     Then the workspace context has a group with folder "docs"
     And the context path points to folder "primary"
+
+  Scenario: A single-folder project survives a server restart
+    Given a running coddy HTTP server
+    And a workspace folder "primary" without git
+    When I choose folder "primary" for a fresh session
+    And I apply a named project with only the primary folder
+    Then the workspace context identifies the single-folder project
+    When I clear the project selection
+    Then the workspace context has no group
+    When I apply the project with an explicit empty folder list
+    And I save a message and restart the server
+    Then the workspace context identifies the single-folder project
+    And History identifies the single-folder project

@@ -37,8 +37,14 @@ func (f *FileStore) FilterSnapshotListForSearchContext(ctx context.Context, entr
 	return out, ctx.Err()
 }
 
+// SearchMetadata is the lower-case portion of a History search that does not
+// require access to the transcript.
+func (row SessionListEntry) SearchMetadata() string {
+	return strings.ToLower(strings.Join([]string{row.SessionID, row.Title, row.CWD, strings.Join(row.Tags, "\n")}, "\n"))
+}
+
 func (f *FileStore) matchesSearch(ctx context.Context, row SessionListEntry, terms []string) bool {
-	fields := strings.ToLower(strings.Join([]string{row.SessionID, row.Title, row.CWD, strings.Join(row.Tags, "\n")}, "\n"))
+	fields := row.SearchMetadata()
 	var text string
 	for _, term := range terms {
 		if strings.Contains(fields, term) {

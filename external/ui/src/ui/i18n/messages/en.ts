@@ -2888,9 +2888,15 @@ export const messagesEn: Record<string, string> = {
   "scheduler.field.description": "description",
   "scheduler.field.schedule": "schedule (UTC, 5 fields)",
   "scheduler.field.schedulePlaceholder": "0 * * * *",
-  "scheduler.field.cwd": "cwd (optional)",
+  "scheduler.field.cwd": "Working directory (optional)",
   "scheduler.field.cwdHelp":
-    "Defaults to the agent working directory for this instance; a project job's cwd is relative to its workspace.",
+    "Choose a project folder above or enter a path. Leave blank for the server working directory. Jobs stored in a project must run inside that workspace and default to its root.",
+  "scheduler.field.cwdManual": "Enter a folder manually",
+  "scheduler.field.cwdResolving": "Finding the project folder…",
+  "scheduler.field.cwdUnavailable":
+    "Could not find the project folder. Enter a folder manually or choose another project.",
+  "scheduler.field.cwdProjectsFailed":
+    "Could not load projects. You can still enter a folder manually.",
   "scheduler.field.mode": "mode",
   "scheduler.mode.agent": "agent",
   "scheduler.mode.ask": "ask",
@@ -2960,7 +2966,11 @@ export const messagesEn: Record<string, string> = {
   "workspaceGroup.title": "Project",
   "workspaceGroup.pick": "Project",
   "workspaceGroup.name": "Project name",
+  "workspaceGroup.namePlaceholder": "e.g. Storefront",
+  "workspaceGroup.sharedHint":
+    "Changes apply to all chats in this project starting with their next prompt.",
   "workspaceGroup.description": "Description (optional)",
+  "workspaceGroup.descriptionPlaceholder": "Product catalog and cart",
   "workspaceGroup.advanced": "Advanced settings",
   "workspaceGroup.noDependencies": "Add another folder to select dependencies.",
   "workspaceGroup.dependsOn": "Depends on",
@@ -2983,7 +2993,7 @@ export const messagesEn: Record<string, string> = {
   "workspaceGroup.addFolder": "Add folder",
   "workspaceGroup.removeFolder": "Remove {name}",
   "workspaceGroup.invalidNames":
-    "Name the project and add at least one folder.",
+    'Enter a project name. Folder names must be unique and cannot be "main".',
   "workspaceGroup.duplicatePath": "This folder is already in the project.",
   "workspaceGroup.apply": "Apply",
   "workspaceGroup.load": "Load saved project",
@@ -3335,6 +3345,7 @@ export const messagesEn: Record<string, string> = {
   "tool.name.coddy_scheduler_job_cancel": "cancelling a scheduled job",
   "tool.name.coddy_scheduler_job_run": "running a scheduled job",
   "tool.name.coddy_scheduler_job_runs": "reading job runs",
+  "tool.name.coddy_scheduler_chat_handoff": "handing off a task to a chat",
   // Every tool an MCP server serves, whatever it is called: the row names the
   // server and the tool instead of the `server__tool` id the registry uses.
   "tool.name.mcp": "calling {tool} on the MCP server {server}",

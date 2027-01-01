@@ -36,6 +36,9 @@ func Validate(cwd string, g Group) (Group, error) {
 	if len(g.Name) > 256 || len(g.Description) > 8192 {
 		return Group{}, fmt.Errorf("group metadata too long")
 	}
+	if len(g.Folders) == 0 && g.Name != "" && strings.TrimSpace(g.Name) == "" {
+		return Group{}, fmt.Errorf("blank project name")
+	}
 	names := map[string]bool{"main": true}
 	paths := []string{primary}
 	for i := range g.Folders {

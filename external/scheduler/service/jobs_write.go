@@ -51,7 +51,9 @@ func (o *Service) CreateJob(in SchedulerJobCreate) error {
 	if err != nil {
 		return err
 	}
-	if err := o.roots().CreateJobFile(ref, data); err != nil {
+	if err := o.changeChatGrantIdentities(&ref, func() error {
+		return o.roots().CreateJobFile(ref, data)
+	}, ref); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return ErrJobExists
 		}
@@ -216,7 +218,9 @@ func (o *Service) renameJob(from storage.JobRef, newID string) (storage.JobRef, 
 		return storage.JobRef{}, ErrJobBusy
 	}
 	jobSessionID := o.jobSessionIDOf(from)
-	if err := o.roots().RenameJobFile(from, to); err != nil {
+	if err := o.changeChatGrantIdentities(&to, func() error {
+		return o.roots().RenameJobFile(from, to)
+	}, from, to); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return storage.JobRef{}, ErrJobExists
 		}
@@ -346,8 +350,10 @@ func (o *Service) DeleteJob(addr JobAddr) error {
 			return err
 		}
 	}
-	_ = os.Remove(ref.StatePath)
-	if err := os.Remove(ref.Path); err != nil {
+	if err := o.changeChatGrantIdentities(nil, func() error {
+		_ = os.Remove(ref.StatePath)
+		return os.Remove(ref.Path)
+	}, ref); err != nil {
 		return err
 	}
 	if ref.IsProject() {

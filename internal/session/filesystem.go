@@ -1097,7 +1097,7 @@ func (f *FileStore) appendBundleRow(out []SessionListEntry, dir, id, cwdFilter s
 	if meta.WorkspaceTab != nil {
 		row.WorkspaceTab = meta.WorkspaceTab.Key
 	}
-	if meta.WorkspaceGroup != nil && len(meta.WorkspaceGroup.Folders) > 0 {
+	if meta.WorkspaceGroup != nil && meta.WorkspaceGroup.IsBound() {
 		row.WorkspaceGroupName = workspaceGroupName(meta.CWD, meta.WorkspaceGroup.Name)
 		row.WorkspaceGroupID = meta.WorkspaceGroup.ID
 		if row.WorkspaceGroupID == "" && row.WorkspaceGroupName != "" {

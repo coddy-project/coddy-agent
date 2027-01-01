@@ -389,6 +389,7 @@ import {
 } from "./scheduler/hashRoute";
 import { fetchDocsPage } from "./docs/api";
 import { docsCommandOpensPage } from "./docs/docsCommand";
+import { useSavedProjects } from "./sessions/useSavedProjects";
 import { SchedulerJobEditorSheet } from "./scheduler/SchedulerJobEditorSheet";
 import { SchedulerJobsDrawer } from "./scheduler/SchedulerJobsDrawer";
 import type { TaskFocus } from "./tasks/BackgroundTasksPanel";
@@ -9308,9 +9309,16 @@ export function App() {
     // The fetch shim supplies the owning environment's full API prefix and authentication.
     return fetch(path, init);
   };
+  const projectSource = `${archiveScope}:${archiveOwner}`;
+  const schedulerProjects = useSavedProjects(
+    schedulerHttpLinked === true &&
+      !!schedulerEditor &&
+      schedulerEditor.mode !== "runs",
+    projectSource,
+  );
   const sessionPanelShared = {
     archive: {
-      scope: `${archiveScope}:${archiveOwner}`,
+      scope: projectSource,
       node:
         archiveEnv.mode === "remote"
           ? archiveEnv.swarmNode || archiveEnv.name || archiveEnv.baseUrl
@@ -10096,6 +10104,10 @@ export function App() {
               }
               availableModels={llmModelIds}
               currentCwd={currentSessionCwd}
+              projects={schedulerProjects.projects}
+              projectsFailed={schedulerProjects.failed}
+              projectSource={projectSource}
+              resolveProject={sessionPanelShared.archive.resolveProject}
               sessionHeaders={workspaceScope(sessionId, chatWorkspace).headers}
               workspacePath={sessionId.trim() ? chatWorkspace : ""}
               projectTrust={schedulerInfo?.project_trust || "ask"}

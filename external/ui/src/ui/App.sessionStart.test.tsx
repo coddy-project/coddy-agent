@@ -177,6 +177,12 @@ const fetchMock = vi.fn(
           409,
         );
       }
+      if (
+        init?.method === "PUT" &&
+        !JSON.parse(String(init.body)).folders.length
+      ) {
+        return json({ ...savedGroup, folders: undefined });
+      }
       return json(savedGroup);
     }
     if (url.pathname === "/coddy/workspace/context") {
@@ -798,13 +804,15 @@ const projectWrites = () =>
       init?.method === "PUT",
   );
 
-async function draftProject() {
+async function draftProject(withExtraFolder = true) {
   await startOnPickedFolder();
   fireEvent.click(await screen.findByTestId("workspace-group-control"));
-  fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
-  const open = await screen.findByTestId("workspace-modal-open");
-  await waitFor(() => expect(open).not.toBeDisabled());
-  fireEvent.click(open);
+  if (withExtraFolder) {
+    fireEvent.click(screen.getByRole("button", { name: "Add folder" }));
+    const open = await screen.findByTestId("workspace-modal-open");
+    await waitFor(() => expect(open).not.toBeDisabled());
+    fireEvent.click(open);
+  }
   fireEvent.change(screen.getByLabelText("Project name"), {
     target: { value: "Product" },
   });
@@ -813,9 +821,16 @@ async function draftProject() {
   expect(projectWrites()).toHaveLength(0);
 }
 
-test("the first chat saves a new project and appears under its ID in History", async () => {
+test("the first chat saves a new project and appears under its ID in History", () =>
+  checkFirstProject(true));
+
+test("the first message saves and binds a project with only the primary folder", () =>
+  checkFirstProject(false));
+
+async function checkFirstProject(withExtraFolder: boolean) {
   holdDescribe = true;
-  await draftProject();
+  await draftProject(withExtraFolder);
+  const group = withExtraFolder ? savedGroup : { ...savedGroup, folders: [] };
   const sid = await sendFirstMessage();
   await waitFor(() => expect(workspacePosts()).toHaveLength(1));
   answerWorkspace(ctx(DATA_WORKSPACE));
@@ -824,11 +839,13 @@ test("the first chat saves a new project and appears under its ID in History", a
   const request = new URL(String(projectWrites()[0]![0]), "http://coddy.test");
   expect(request.searchParams.get("expectedRevision")).toBe("");
   expect(request.searchParams.get("path")).toBe(DATA_WORKSPACE);
-  expect(JSON.parse(String(workspacePosts()[1]![1]?.body))).toEqual({
-    group: savedGroup,
+  expect(JSON.parse(String(projectWrites()[0]![1]?.body))).toEqual({
+    name: group.name,
+    folders: group.folders,
   });
+  expect(JSON.parse(String(workspacePosts()[1]![1]?.body))).toEqual({ group });
   expect(responsesPosted).toBe(0);
-  answerWorkspace(json({ path: DATA_WORKSPACE, group: savedGroup }));
+  answerWorkspace(json({ path: DATA_WORKSPACE, group }));
   await waitFor(() => expect(responsesPosted).toBe(1));
   // Observe the optimistic heading before the first list refresh answers.
   const passthrough = fetchMock.getMockImplementation()!;
@@ -845,7 +862,7 @@ test("the first chat saves a new project and appears under its ID in History", a
   } finally {
     fetchMock.mockImplementation(passthrough);
   }
-});
+}
 
 test("declining a project replacement restores the draft without sending or describing it", async () => {
   conflict = true;
