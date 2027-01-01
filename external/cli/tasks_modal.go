@@ -219,11 +219,19 @@ func (m *tasksModal) buildList() {
 
 func (m *tasksModal) buildTask(row bgtask.Snapshot) {
 	th := m.theme
-	head := m.statusMark(row) + " " + th.Fg(roleAccent, taskTag(row)) + " " + th.Bold(tui.SanitizeText(taskTitle(row))) +
+	head := m.statusMark(row) + " " + th.Fg(roleAccent, taskTag(row)) + " " + th.Bold(titleField(taskTitle(row))) +
 		th.Fg(roleMuted, "  "+taskOutcomeLine(row, m.now()))
 	m.AddChild(tui.NewText(head, 1, 0, nil))
 	if command := strings.TrimSpace(row.Command); command != "" {
 		m.AddChild(tui.NewText(th.Fg(roleDim, "$ ")+tui.SanitizeText(command), 1, 0, nil))
+	}
+	if row.Kind == bgtask.KindServer {
+		if url := strings.TrimSpace(row.URL); url != "" && url != taskTitle(row) {
+			m.AddChild(tui.NewText(th.Fg(roleDim, tui.SanitizeText(url)), 1, 0, nil))
+		}
+		if cwd := strings.TrimSpace(row.CWD); cwd != "" {
+			m.AddChild(tui.NewText(th.Fg(roleDim, tui.SanitizeText(cwd)), 1, 0, nil))
+		}
 	}
 	if row.Agent != nil && strings.TrimSpace(row.Agent.SessionID) != "" {
 		m.AddChild(tui.NewText(th.Fg(roleDim, "transcript: session "+tui.SanitizeText(row.Agent.SessionID)), 1, 0, nil))

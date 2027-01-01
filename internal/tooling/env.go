@@ -19,6 +19,9 @@ type WallpaperProposal struct {
 	URL  string `json:"url"`
 }
 
+// EvalRunner runs a JavaScript body and returns its serialized result.
+type EvalRunner func(context.Context, string, int) (string, error)
+
 // Env provides environmental context to tool execution.
 type Env struct {
 	// CWD is the session working directory.
@@ -173,6 +176,11 @@ type Env struct {
 
 	// RunEvals runs a program against the tools allowed on this turn.
 	RunEvals func(context.Context, string, int) (string, error)
+
+	// PrepareBackgroundEval snapshots the runner while the turn is still active.
+	// The detached runner receives the requested timeout for reference, but must
+	// use the supplied context for cancellation: the pool owns the only timer.
+	PrepareBackgroundEval func() (EvalRunner, error)
 
 	// EvalScript restricts file operations inside a bounded tool script.
 	EvalScript bool

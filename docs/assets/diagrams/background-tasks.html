@@ -35,7 +35,7 @@
       }
       .kinds {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, 1fr);
         gap: 10px;
         margin-top: 16px;
       }
@@ -131,7 +131,7 @@
             >
           </div>
           <div class="box amber" id="src-launch" style="grid-column: 1; grid-row: 3">
-            <code>spawn_agent</code> (a delegation, including one to the memory subagent), a scheduled run; <code>preview_server</code>
+            <code>spawn_agent</code>, a scheduled run, <code>preview_server</code>, or <code>run_evals_tool</code> with <code>background: true</code>
             <span class="sub"
               ><code>Pool.Launch</code>: the callback is handed the task id and its output sink first</span
             >
@@ -145,8 +145,8 @@
               </li>
               <li>an id <code>bg_N</code>, and <code>background/bg_N/meta.json</code> and <code>output.log</code> in the session bundle</li>
               <li>
-                a hard limit: <code>timeout_seconds</code>, else 3 × <code>expected_seconds</code> but at least 60 s,
-                else 900 s; at most 3600 s
+                general hard limit: <code>timeout_seconds</code>, else 3 × <code>expected_seconds</code> but at least 60 s,
+                else 900 s; pool cap applies. Automation passes its own timeout (default 60 s), so its estimate does not set the deadline
               </li>
               <li>
                 output into a 256 KiB window in memory and the whole log on disk; escape sequences are stripped when it
@@ -171,6 +171,10 @@
           <div class="box blue">
             <b><code>server</code></b>
             <span class="sub">goroutines of Coddy with a <code>url</code>; no hard limit unless the call names one</span>
+          </div>
+          <div class="box blue">
+            <b><code>automation</code></b>
+            <span class="sub">a detached JavaScript script; returns <code>bg_N</code>, logs its result and has no synthetic exit code</span>
           </div>
         </div>
 
@@ -206,7 +210,7 @@
           <div class="box core"><code>background_list</code><span class="sub">every task of the session, and processes still alive from an earlier run</span></div>
           <div class="box core"><code>background_output</code><span class="sub">the last 100 lines by default, also while the task runs</span></div>
           <div class="box core"><code>background_wait</code><span class="sub">blocks 60 s by default, 300 s at most</span></div>
-          <div class="box core"><code>background_stop</code><span class="sub">ends the process group, or cancels the child</span></div>
+          <div class="box core"><code>background_stop</code><span class="sub">ends the process group, or cancels the child or script</span></div>
           <div class="box core"><code>background_reap</code><span class="sub">kills what outlived the coddy run that started it</span></div>
         </div>
         <p class="note blue" style="margin: 10px 0 0">

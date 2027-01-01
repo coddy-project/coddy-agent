@@ -285,6 +285,27 @@ func TestToolServesTheDirectoryOfAFileAndLinksToIt(t *testing.T) {
 	}
 }
 
+func TestPreviewServerTitleDoesNotRenameReusedTask(t *testing.T) {
+	env := newEnv(t, bgtask.Config{})
+	writeFile(t, filepath.Join(env.CWD, "demo.html"), "preview")
+	first, err := run(env, map[string]interface{}{"path": "demo.html", "description": " Show\n the demo "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := run(env, map[string]interface{}{"path": "demo.html", "description": "Do not rename"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := urlInResult.FindString(first)
+	if !strings.HasSuffix(address, "/demo.html") || urlInResult.FindString(second) != address {
+		t.Fatalf("expected the same file URL in both replies: %q, %q", first, second)
+	}
+	tasks := env.Background.List(env.SessionID)
+	if len(tasks) != 1 || tasks[0].Label != "Show the demo" {
+		t.Fatalf("want one task with the initial title; got %+v", tasks)
+	}
+}
+
 func TestToolKeepsSeparateServersForSeparateDirectories(t *testing.T) {
 	env := newEnv(t, bgtask.Config{})
 	writeFile(t, filepath.Join(env.CWD, "a", "index.html"), "a")

@@ -27,6 +27,8 @@ type evalDispatch struct {
 	mode             string
 	offered          map[string]bool
 	resources        map[string]bool
+	mcpClients       func() []*mcp.Client
+	detached         bool
 	changed          bool
 	desktopRemaining int
 	attachLastFrame  func() error
@@ -47,10 +49,11 @@ func (a *Agent) desktopLimit(tc llm.ToolCall) int {
 		return 0
 	}
 	var args struct {
+		Background  bool `json:"background"`
 		ComputerUse bool `json:"computer_use"`
 		MaxActions  *int `json:"max_actions"`
 	}
-	if json.Unmarshal([]byte(tc.InputJSON), &args) != nil || !args.ComputerUse {
+	if json.Unmarshal([]byte(tc.InputJSON), &args) != nil || args.Background || !args.ComputerUse {
 		return 0
 	}
 	if args.MaxActions == nil {
@@ -80,20 +83,28 @@ func (a *Agent) hasDesktopTool() bool {
 	return tools.ComputerUseBuilt && ok && t.Source == ""
 }
 
+func (a *Agent) newEvalDispatch(mode string, env *tools.Env) *evalDispatch {
+	d := &evalDispatch{
+		agent: a, mode: mode, env: env, mcpClients: a.state.GetMCPClients,
+		offered: make(map[string]bool), resources: make(map[string]bool),
+	}
+	for _, def := range a.availableToolDefinitions(mode) {
+		if def.Name != tools.ToolRunEvals && def.Name != toolcanvas.ToolEdit {
+			d.offered[def.Name] = true
+		}
+	}
+	for _, name := range a.evalResourceNames(mode) {
+		d.resources[name] = true
+	}
+	return d
+}
+
 func (a *Agent) evalRunnerWithDesktop(mode string, env *tools.Env, limit int) func(context.Context, string, int) (string, error) {
 	return func(ctx context.Context, code string, timeout int) (string, error) {
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		d := evalDispatch{agent: a, mode: mode, env: env, cancel: cancel, offered: make(map[string]bool), desktopRemaining: limit}
-		for _, def := range a.availableToolDefinitions(mode) {
-			if def.Name != tools.ToolRunEvals && def.Name != toolcanvas.ToolEdit {
-				d.offered[def.Name] = true
-			}
-		}
-		d.resources = make(map[string]bool)
-		for _, name := range a.evalResourceNames(mode) {
-			d.resources[name] = true
-		}
+		d := a.newEvalDispatch(mode, env)
+		d.cancel, d.desktopRemaining = cancel, limit
 		if limit > 0 {
 			if !d.offered[tools.ToolComputerUse] || a.subagent != nil {
 				return "", errors.New("computer_use is unavailable this turn")
@@ -349,7 +360,7 @@ func (d *evalDispatch) resolve(req evalscript.Request) (*mcp.Client, string, err
 				return nil, name, nil
 			}
 		} else if server, tool := name[:sep], name[sep+2:]; a.modeAllowsMCP(d.mode) && a.state.GetMCPToolFilter()(server, tool) {
-			for _, client := range a.state.GetMCPClients() {
+			for _, client := range d.mcpClients() {
 				if client.Name() != server {
 					continue
 				}
@@ -411,6 +422,11 @@ func (d *evalDispatch) invoke(ctx context.Context, tc llm.ToolCall, tool string,
 	}
 	env.ToolCallID = tc.ID
 	env.RunEvals = nil
+	env.PrepareBackgroundEval = nil
+	if d.detached && tool == "run_command" {
+		// A nested command must not detach or be adopted on timeout.
+		env.Background = nil
+	}
 	if tool == tools.ToolComputerUse && d.agent.hasDesktopTool() {
 		env.AttachImage = d.deferFrame(env.AttachImage)
 		env.AttachTransientImage = d.deferFrame(env.AttachTransientImage)

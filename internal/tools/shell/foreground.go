@@ -232,6 +232,7 @@ func adoptForeground(sc *startedCommand, args runCommandArgs, env *tooling.Env) 
 		SessionID:  env.SessionID,
 		Kind:       bgtask.KindCommand,
 		Command:    args.Command,
+		Label:      args.Description,
 		CWD:        env.CWD,
 		ToolCallID: env.ToolCallID,
 		StartedAt:  sc.startedAt,

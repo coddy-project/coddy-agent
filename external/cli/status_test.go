@@ -107,6 +107,26 @@ func TestStatusVerbForTool(t *testing.T) {
 	}
 }
 
+func TestAutomationToolStatusAndTarget(t *testing.T) {
+	if got := preparingVerbForTool("run_evals_tool", "en"); got != "Preparing an automation task" {
+		t.Errorf("preparing = %q", got)
+	}
+	if got := preparingVerbForTool("run_evals_tool", "ru"); got != "Подготавливаю задачу по автоматизации" {
+		t.Errorf("Russian preparing = %q", got)
+	}
+	if got := statusVerbForTool("run_evals_tool"); got != "Running an automation task" {
+		t.Errorf("running = %q", got)
+	}
+	for _, tc := range []struct{ args, want string }{
+		{`{"code":"return 42;","description":"Check results"}`, "Check results"},
+		{`{"code":"return 42;"}`, ""},
+	} {
+		if got := statusTargetFromArgs("run_evals_tool", tc.args); got != tc.want {
+			t.Errorf("target = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestGenerationSpeedFormattingAndLiveLine(t *testing.T) {
 	for _, c := range []struct {
 		speed float64

@@ -2,6 +2,13 @@ import { t } from "../i18n/i18n";
 import type { TaskLine } from "../chat/structuredToolDisplay";
 import type { BackgroundTask, BackgroundTaskStatus } from "./types";
 
+/** Keep draft, restored and live task titles in sync with tooling.TaskDescription. */
+export function taskDescription(value: unknown): string {
+  return typeof value === "string"
+    ? value.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim()
+    : "";
+}
+
 const statuses: readonly string[] = [
   "queued",
   "running",
@@ -45,8 +52,15 @@ export function transcriptLaunchTask(
   description?: string,
 ): BackgroundTask | null {
   const firstLine = result.split(/\r?\n/, 1)[0] ?? "";
+  const automation =
+    name === "run_evals_tool" && typeof args?.code === "string";
+  // A launch reply can name the task instead of spelling the shell command.
+  const shellCommand =
+    name === "run_command" && typeof args?.command === "string"
+      ? args.command
+      : "";
   const command =
-    name === "run_command" && args?.background === true
+    (shellCommand || automation) && args?.background === true
       ? /^Started background task (bg_[\w-]+): (.+)$/.exec(firstLine)
       : null;
   const agent =
@@ -56,27 +70,25 @@ export function transcriptLaunchTask(
         )
       : null;
   const adopted =
-    name === "run_command" &&
-    typeof args?.command === "string" &&
-    result.includes("\nOutput captured so far:")
+    shellCommand && result.includes("\nOutput captured so far:")
       ? /^Command still running after [0-9smh]+\. It was NOT cancelled: it now runs as background task (bg_[\w-]+) \(hard timeout [0-9smh]+\)\.$/.exec(
           firstLine,
         )
       : null;
   const id = command?.[1] ?? agent?.[2] ?? adopted?.[1];
-  const label =
-    (adopted || command) && typeof args?.command === "string"
-      ? args.command
-      : (command?.[2] ?? agent?.[1]);
+  const label = shellCommand || command?.[2] || agent?.[1];
   if (!id || !label) return null;
   const task = transcriptTask({
     id,
-    label: description || label,
+    label: taskDescription(args?.description ?? description) || label,
     status: "running",
     url: "",
     detail: "",
     note: "",
   });
+  if (task && automation && typeof args?.code === "string") {
+    return { ...task, kind: "automation", command: args.code };
+  }
   return task
     ? {
         ...task,

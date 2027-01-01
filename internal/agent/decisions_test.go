@@ -499,6 +499,23 @@ func TestRunCommandAndCWD(t *testing.T) {
 	}
 }
 
+func TestCommandSafetySubjectIgnoresTaskDescription(t *testing.T) {
+	for _, tc := range []struct {
+		name, args string
+		want       llm.DecisionSubject
+	}{
+		{"run_command", `{"description":"Check status","command":"echo local","cwd":"/tmp"}`, llm.DecisionSubject{Command: "echo local", CWD: "/tmp"}},
+		{"ssh_run_command", `{"description":"Check status","command":"echo remote","host":"deploy@example.test","port":2222}`, llm.DecisionSubject{Command: "echo remote", Host: "deploy@example.test:2222"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := commandSafetySubject(tc.name, tc.args, nil)
+			if !ok || got != tc.want {
+				t.Fatalf("got %+v (%t); want %+v", got, ok, tc.want)
+			}
+		})
+	}
+}
+
 func TestDecisionsGateStopsACommandTheModelReadOnlyInPart(t *testing.T) {
 	// The hub cut the state: the safe verdict covers only the head of the
 	// command, and what the model never read may be the dangerous part.

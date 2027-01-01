@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
 const toolInputPreviewLimit = 1024
@@ -33,7 +34,7 @@ type toolInputProgress struct {
 	depth                                       int
 	inString, escaped                           bool
 	keyString, pathString, draftString, capture bool
-	previewSeen                                 bool
+	previewSeen, previewTitle                   bool
 	key, token, escape, path, tail, preview     string
 	high                                        rune
 	bytes, lines, argumentBytes, argumentRunes  int
@@ -47,6 +48,8 @@ func newToolInputProgress(name string) *toolInputProgress {
 	switch name {
 	case "run_command", "ssh_run_command":
 		p.previewField = "command"
+	case "run_evals_tool", "spawn_agent", "preview_server":
+		p.previewField = "description"
 	case "websearch", "coddy_docs_search":
 		p.previewField = "query"
 	case "grep", "glob":
@@ -108,6 +111,8 @@ func (p *toolInputProgress) add(delta string) {
 				p.key = p.token
 			} else if p.pathString {
 				p.path = p.token
+			} else if p.capture && p.previewField == "command" && strings.TrimSpace(p.displayPreview()) == "" {
+				p.previewSeen, p.preview = false, ""
 			}
 		default:
 			end := strings.IndexAny(delta[i:], "\"\\")
@@ -188,8 +193,12 @@ func (p *toolInputProgress) startString(key, value bool) {
 	p.inString, p.keyString, p.token = true, key, ""
 	p.pathString = value && p.field != "" && p.key == "path"
 	p.draftString = value && p.field != "" && p.key == p.field
-	p.capture = value && !p.previewSeen && p.key == p.previewField
-	p.previewSeen = p.previewSeen || p.capture
+	// Stick with the first nonempty field so a streamed command never changes
+	// into a different argument halfway through the draft.
+	p.capture = value && !p.previewSeen && (p.key == p.previewField || (p.previewField == "command" && p.key == "description"))
+	if p.capture {
+		p.previewSeen, p.previewTitle = true, p.key == "description"
+	}
 }
 
 func (p *toolInputProgress) unicode(r rune) {
@@ -253,18 +262,26 @@ func appendInputPrefix(dst, src string, limit int) string {
 	return dst
 }
 
-func (p *toolInputProgress) update(id string, now time.Time, force bool) *acp.ToolCallStatusUpdate {
-	if p.argumentBytes == 0 || (p.field == "" && p.preview == "") || (!force && !p.last.IsZero() && now.Sub(p.last) < 200*time.Millisecond) {
-		return nil
-	}
+func (p *toolInputProgress) displayPreview() string {
 	// A UTF-8 rune can straddle deltas or the size cap. Omit an incomplete
 	// rune until it is available, and remove terminal and formatting controls.
-	preview := strings.Map(func(r rune) rune {
+	preview := strings.ToValidUTF8(p.preview, "")
+	if p.previewTitle {
+		return tooling.TaskDescription(preview)
+	}
+	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
 			return -1
 		}
 		return r
-	}, strings.ToValidUTF8(p.preview, ""))
+	}, preview)
+}
+
+func (p *toolInputProgress) update(id string, now time.Time, force bool) *acp.ToolCallStatusUpdate {
+	if p.argumentBytes == 0 || (p.field == "" && p.preview == "") || (!force && !p.last.IsZero() && now.Sub(p.last) < 200*time.Millisecond) {
+		return nil
+	}
+	preview := p.displayPreview()
 	if p.field == "" && preview == "" {
 		return nil
 	}

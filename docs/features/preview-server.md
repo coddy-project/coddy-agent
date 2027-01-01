@@ -14,6 +14,7 @@ The agent starts the server, answers with the link - `http://127.0.0.1:53817/` -
 
 | Argument | Meaning |
 |---|---|
+| `description` | Optional task title. Reusing a server leaves its title unchanged. |
 | `path` | Directory to serve, relative to the session's working directory. Left out, the working directory itself is served. A file is accepted too: its directory is served and the returned address opens that file. |
 | `timeout_seconds` | Stop the server by itself after this many seconds. Left out - the usual case - the server runs until it is stopped. |
 
@@ -27,11 +28,11 @@ The agent starts the server, answers with the link - `http://127.0.0.1:53817/` -
 
 The server is a [background task](background-tasks.md) of the session, of kind `server`:
 
-- it stands among the running tasks in the Tasks panel of the web UI, tagged `server`, with its address on the card itself - a link that opens in a new tab, with nothing to expand first - and a Stop button; `/tasks` in the console shows the same row;
+- The web UI lists the server in **Background tasks** with the `server` tag, a link that opens the page in a new tab, and a **Stop task** button. In the console, open `/tasks`, select the server by its title and press **Enter** to see its address and directory;
 - `background_list` shows it to the agent with its address, `background_output` returns its request log - one line per request, `GET /app.js 404`, which is usually the whole answer to "the page is blank" - and `background_stop` ends it;
 - it counts toward `tools.background.max_concurrent` like any other task.
 
-![The Tasks panel with a running preview server: the server tag, the address as a link, Stop, and the request log of the open card](../assets/preview-server-task-dark-1280.png)
+![The Background tasks panel with a running preview server, the server tag, a link to the page, the Stop task button and the request log](../assets/preview-server-task-dark-1280.png)
 
 *The server among the running tasks: its address is a link, and the open card is its request log.*
 
@@ -41,7 +42,7 @@ Unlike a command it has no hard timeout of its own: `tools.background.max_timeou
 - the session is deleted, or Coddy exits;
 - the `timeout_seconds` of the call that started it elapses - the task then reads `timed_out`.
 
-A server does not survive a restart of Coddy: the record stays in the session bundle as `orphaned`, the agent starts a new one when asked, and the stale row is cleared from the Tasks panel - a stop has nothing left to kill.
+A preview server stops when Coddy exits. If Coddy restarts with a server still marked as running, the record appears under finished tasks as `orphaned`. Ask the agent to start a new server. In **Background tasks**, **Clear** removes all finished tasks from the session.
 
 ## What it will not do
 

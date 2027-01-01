@@ -109,13 +109,12 @@ export function taskTimingLine(task: BackgroundTask, nowMs: number): string {
       t("tasks.estimate", { value: formatDuration(task.expected_seconds) }),
     );
   }
-  // An agent task has no process behind it, so its exit code is synthetic:
-  // the status already says how the run ended, and "exit 0" would only
-  // suggest a shell that never existed.
+  // Only a shell command has a real process exit code.
   if (
     !task.running &&
     !isAgentTask(task) &&
     !isServerTask(task) &&
+    task.kind !== "automation" &&
     typeof task.exit_code === "number"
   ) {
     parts.push(t("tasks.exitCode", { code: task.exit_code }));
@@ -132,6 +131,7 @@ export function taskTimingLine(task: BackgroundTask, nowMs: number): string {
  * `goal-verifier` - and a shell command by being one.
  */
 export function taskTag(task: BackgroundTask): string {
+  if (task.kind === "automation") return "JS";
   if (isAgentTask(task)) {
     return agentTaskName(task) || t("tasks.tag.agent");
   }
@@ -149,6 +149,10 @@ export function taskTag(task: BackgroundTask): string {
  */
 export function taskTitle(task: BackgroundTask): string {
   const label = (task.label || "").trim();
+  if (task.kind === "automation")
+    return !label || label === "Automation task"
+      ? t("tasks.automation")
+      : label;
   if (!isAgentTask(task)) {
     return label || (task.command || "").trim();
   }
@@ -328,6 +332,11 @@ export function agentUsage(task: BackgroundTask): AgentUsage | null {
 export function taskMetaLine(task: BackgroundTask, nowMs: number): string {
   const started = parseTime(task.started_at);
   const parts = started ? [wallClock(started, nowMs)] : [];
+  if (task.automation) {
+    parts.push(formatDuration(displayElapsedSeconds(task, nowMs)));
+    parts.push(t("permission.meta.timeout", { seconds: task.timeout_seconds }));
+    return parts.join(" · ");
+  }
   if (task.running) {
     parts.push(taskTimingLine(task, nowMs));
     return parts.join(" · ");

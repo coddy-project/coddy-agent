@@ -98,7 +98,7 @@ Every attempt lands in exactly one `outcome`: `ok`, `canceled` (the caller stopp
 | `coddy_restart_required` | gauge | 1 when a saved change only a fresh process can apply waits for a restart that nothing will perform on its own: a moved HTTP or swarm address, or a surface that runs turns in a process started without a session store ([Restarting itself](serve.md#restarting-itself)). |
 | `coddy_turns_running` | gauge | Sessions with a turn running. |
 | `coddy_turn_oldest_running_seconds` | gauge | Age of the longest-running turn, 0 when none runs. A wait for a permission or a usage limit is legitimate, so it proves no hang. |
-| `coddy_background_tasks{kind,status}` | gauge | Background tasks of the model by kind (`command`, `agent`, `server`) and status (`queued`, `running`). |
+| `coddy_background_tasks{kind,status}` | gauge | Background tasks of the model by kind (`command`, `agent`, `server`, `automation`) and status (`queued`, `running`). |
 | `coddy_sessions_disk_available_bytes`, `coddy_sessions_disk_size_bytes` | gauge | Free space a non-root writer can use on the disk holding the session store, and its size; absent when the read fails or the process has no session store. |
 
 A **turn** is one run of the agent on a session, on any surface of the process, including one a finished background task wakes.

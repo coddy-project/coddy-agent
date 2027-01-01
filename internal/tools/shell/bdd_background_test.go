@@ -102,6 +102,37 @@ func (s *backgroundTasksState) start(command string, expectedSeconds, timeoutSec
 	return nil
 }
 
+func (s *backgroundTasksState) startTitled(title string) error {
+	command, err := sleepCommand(s.shell.Kind, 5)
+	if err != nil {
+		return err
+	}
+	s.output, err = executeRunCommandWithShell(context.Background(), fmt.Sprintf(`{"command":%q,"description":%q,"background":true}`, command, title), s.env, s.shell)
+	if err != nil {
+		return err
+	}
+	tasks := s.pool.List(s.env.SessionID)
+	if len(tasks) != 1 || tasks[0].Command != command {
+		return fmt.Errorf("pool did not retain the exact command: %+v", tasks)
+	}
+	s.taskID = tasks[0].ID
+	return nil
+}
+
+func (s *backgroundTasksState) taskUsesTitle(title string) error {
+	snap, err := s.snapshot()
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(s.output, "\nCommand: "+snap.Command) {
+		return fmt.Errorf("launch record lost command %q: %q", snap.Command, s.output)
+	}
+	if snap.Label != title || !strings.HasPrefix(s.output, "Started background task "+snap.ID+": "+title+"\n") {
+		return fmt.Errorf("task label %q and reply %q must use %q", snap.Label, s.output, title)
+	}
+	return nil
+}
+
 func (s *backgroundTasksState) startSleeping(seconds int) error {
 	command, err := sleepCommand(s.shell.Kind, seconds)
 	if err != nil {
@@ -289,6 +320,8 @@ func initializeBackgroundTasksScenario(sc *godog.ScenarioContext) {
 	})
 
 	sc.Step(`^a session with an empty background task pool$`, s.emptyPool)
+	sc.Step(`^I run a background command titled "([^"]*)"$`, s.startTitled)
+	sc.Step(`^the task and launch reply use the title "([^"]*)"$`, s.taskUsesTitle)
 	sc.Step(`^I run a command in the background that sleeps for (\d+) seconds$`, s.startSleeping)
 	sc.Step(`^I run a command in the background that sleeps for (\d+) seconds with an estimate of (\d+) seconds$`, s.startSleepingWithEstimate)
 	sc.Step(`^I run a command in the background that sleeps for (\d+) seconds with a timeout of (\d+) second$`, s.startSleepingWithTimeout)

@@ -537,7 +537,7 @@ func TestTheStateGaugesReadOneSnapshot(t *testing.T) {
 		RestartRequired:     true,
 		TurnsRunning:        2,
 		OldestTurnStartedAt: time.Now().Add(-90 * time.Second),
-		Tasks:               map[string]map[string]int{"command": {"running": 3, "queued": 1}, "server": {"running": 1}},
+		Tasks:               map[string]map[string]int{"command": {"running": 3, "queued": 1}, "server": {"running": 1}, "automation": {"running": 2}},
 		Disk:                &serve.Disk{AvailableBytes: 123456, SizeBytes: 654321},
 	})
 	body := scrape(t, newCollector(t, l))
@@ -561,10 +561,20 @@ func TestTheStateGaugesReadOneSnapshot(t *testing.T) {
 		{"command", "running", 3}, {"command", "queued", 1},
 		{"server", "running", 1}, {"server", "queued", 0},
 		{"agent", "running", 0}, {"agent", "queued", 0},
+		{"automation", "running", 2}, {"automation", "queued", 0},
 	} {
 		if got := valueOf(t, body, "coddy_background_tasks", lbl("kind", row.kind, "status", row.status)); got != row.want {
 			t.Errorf("coddy_background_tasks{%s,%s} = %v, want %v", row.kind, row.status, got, row.want)
 		}
+	}
+	taskSeries := 0
+	for _, sample := range parseSamples(body) {
+		if sample.name == "coddy_background_tasks" {
+			taskSeries++
+		}
+	}
+	if taskSeries != 8 {
+		t.Errorf("background task series = %d, want 8", taskSeries)
 	}
 	if got := valueOf(t, body, "coddy_sessions_disk_available_bytes", nil); got != 123456 {
 		t.Errorf("available bytes = %v", got)

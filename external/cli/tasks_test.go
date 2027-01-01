@@ -313,7 +313,7 @@ func TestThePollRunsFastWhileSomethingIsGoingOn(t *testing.T) {
 }
 
 func TestOnlyToolsThatStartOrEndTasksTriggerARead(t *testing.T) {
-	for _, name := range []string{"run_command", "spawn_agent", "background_stop", "background_wait"} {
+	for _, name := range []string{"run_command", "run_evals_tool", "spawn_agent", "preview_server", "background_stop", "background_wait"} {
 		if !toolTouchesTasks(name) {
 			t.Errorf("%s can change the session's tasks", name)
 		}
@@ -322,6 +322,25 @@ func TestOnlyToolsThatStartOrEndTasksTriggerARead(t *testing.T) {
 		if toolTouchesTasks(name) {
 			t.Errorf("%s cannot change the session's tasks", name)
 		}
+	}
+}
+
+func TestAutomationTaskPresentation(t *testing.T) {
+	now := time.Now()
+	code := 0
+	row := bgtask.Snapshot{Kind: bgtask.KindAutomation, Label: "Check results", Command: "return 42;", Status: bgtask.StatusSucceeded, StartedAt: now.Add(-time.Second), FinishedAt: &now, ExitCode: &code}
+	if got := taskTag(row); got != "automation" {
+		t.Errorf("tag = %q", got)
+	}
+	if got := taskTitle(row); got != "Check results" {
+		t.Errorf("title = %q", got)
+	}
+	if got := taskOutcomeLine(row, now); got != "succeeded · 1s" {
+		t.Errorf("outcome = %q", got)
+	}
+	row.Label = ""
+	if got := taskTitle(row); got != "Automation task" {
+		t.Errorf("default title = %q", got)
 	}
 }
 
@@ -347,8 +366,8 @@ func TestTaskTagAndTitleMatchTheWebCards(t *testing.T) {
 		{agentRow("bg_4", "general", "agent general", false, bgtask.StatusRunning), "general", "Subagent run"},
 		// A scheduled run is labelled by the scheduler, colon and all.
 		{agentRow("bg_5", "general", "nightly: refresh the changelog", false, bgtask.StatusRunning), "general", "nightly: refresh the changelog"},
-		// A preview server is named by the address the operator opens.
-		{bgtask.Snapshot{ID: "bg_6", Kind: bgtask.KindServer, Label: "preview demo", URL: "http://127.0.0.1:4321/", Status: bgtask.StatusRunning}, "server", "http://127.0.0.1:4321/"},
+		// Server labels are saved task titles; the URL remains in task details.
+		{bgtask.Snapshot{ID: "bg_6", Kind: bgtask.KindServer, Label: "preview demo", URL: "http://127.0.0.1:4321/", Status: bgtask.StatusRunning}, "server", "preview demo"},
 	}
 	for _, c := range cases {
 		if got := taskTag(c.row); got != c.tag {

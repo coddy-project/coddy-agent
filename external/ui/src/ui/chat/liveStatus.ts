@@ -93,6 +93,19 @@ export function waitingStatusKey(elapsedMs: number): string {
   return "status.waitingStuck";
 }
 
+/** Shared by the pending transcript row and the live line below it. */
+export function preparingToolKey(name: string): string {
+  switch (name.trim().toLowerCase()) {
+    case "run_evals_tool":
+      return "status.preparingAutomation";
+    case "run_command":
+    case "ssh_run_command":
+      return "status.preparingCommand";
+    default:
+      return "status.preparingTool";
+  }
+}
+
 /**
  * Present-progressive phrase key for a backend tool id. Tool ids are the raw registry
  * names (internal/tools, internal/agent/toolsets.go); unknown ones fall back to a
@@ -153,6 +166,8 @@ export function statusKeyForTool(toolName: string): string {
       return "status.write";
     case "run_command":
       return "status.run";
+    case "run_evals_tool":
+      return "tool.name.run_evals_tool";
     case "ssh_run_command":
       return "status.runRemote";
     case "spawn_agent":
@@ -346,10 +361,7 @@ export function deriveLiveStatus(items: readonly TranscriptItem[]): LiveStatus {
             ? key
             : mcp
               ? "status.preparingMcp"
-              : rawName.toLowerCase() === "run_command" ||
-                  rawName.toLowerCase() === "ssh_run_command"
-                ? "status.preparingCommand"
-                : "status.preparingTool"
+              : preparingToolKey(rawName)
           : mcp
             ? "status.mcp"
             : key,

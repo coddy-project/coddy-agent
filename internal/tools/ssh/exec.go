@@ -28,6 +28,7 @@ func SSHRunCommandTool() *tooling.Tool {
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
+					"description": tooling.TaskDescriptionSchema("command"),
 					"host": map[string]interface{}{
 						"type":        "string",
 						"description": "Remote host in the form user@hostname. Port is specified separately.",
@@ -58,6 +59,7 @@ func SSHRunCommandTool() *tooling.Tool {
 }
 
 type sshExecArgs struct {
+	Description         string `json:"description"`
 	Host                string `json:"host"`
 	Command             string `json:"command"`
 	Port                int    `json:"port"`

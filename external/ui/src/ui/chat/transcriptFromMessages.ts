@@ -506,6 +506,10 @@ export function applyToolCallRows(
     if (row.data !== undefined) merged.data = row.data;
     const st = parseRFC3339ms(row.startedAt);
     const fin = parseRFC3339ms(row.finishedAt);
+    if ((title || kind || "").toLowerCase() === "run_evals_tool") {
+      if (st != null) merged.startedAtMs = st;
+      if (fin != null) merged.finishedAtMs = fin;
+    }
     if (st != null && fin != null && fin >= st) {
       merged.durationMs = fin - st;
     }

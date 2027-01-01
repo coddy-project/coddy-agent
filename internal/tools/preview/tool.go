@@ -59,6 +59,7 @@ func PreviewServerTool() *tooling.Tool {
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
+					"description": tooling.TaskDescriptionSchema("path"),
 					"path": map[string]interface{}{
 						"type": "string",
 						"description": "Directory to serve, relative to the working directory (default: the working directory itself). " +
@@ -77,6 +78,7 @@ func PreviewServerTool() *tooling.Tool {
 }
 
 type previewServerArgs struct {
+	Description    string `json:"description"`
 	Path           string `json:"path"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
 }
@@ -139,10 +141,14 @@ func executePreviewServer(_ context.Context, argsJSON string, env *tooling.Env) 
 	if err != nil {
 		return "", err
 	}
+	label := tooling.TaskDescription(args.Description)
+	if label == "" {
+		label = "preview " + displayRoot(root, env.CWD)
+	}
 	snap, err := pool.Launch(bgtask.Spec{
 		SessionID:      env.SessionID,
 		Kind:           bgtask.KindServer,
-		Label:          "preview " + displayRoot(root, env.CWD),
+		Label:          label,
 		CWD:            root,
 		ToolCallID:     env.ToolCallID,
 		URL:            srv.url(),

@@ -1,3 +1,5 @@
+import { taskDescription } from "../tasks/transcriptTask";
+
 export type SpawnAgentDetails = {
   agent: string;
   prompt: string;
@@ -31,8 +33,7 @@ export function parseSpawnAgentArgs(raw?: string): SpawnAgentDetails | null {
               .join("\n"),
           }
         : {}),
-      description:
-        typeof value.description === "string" ? value.description.trim() : "",
+      description: taskDescription(value.description),
       ...(typeof value.model === "string" && value.model.trim()
         ? { model: value.model.trim() }
         : {}),
