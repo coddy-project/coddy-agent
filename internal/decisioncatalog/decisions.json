@@ -427,7 +427,7 @@
       "api": "systemone",
       "only": true
     },
-    "langchain/raven-1:free": {
+    "langchain/raven-1": {
       "api": "systemone",
       "only": true
     },

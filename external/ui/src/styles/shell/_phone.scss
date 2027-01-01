@@ -48,6 +48,7 @@
   html[data-phone-chat-scroll="inner"] #messages.chat-scroll {
     flex: 1 1 0;
     min-height: 0;
+    overflow-x: hidden !important;
     overflow-y: auto !important;
     overscroll-behavior-y: contain;
     padding-top: 0;
@@ -59,17 +60,18 @@
     padding-bottom: 6px;
   }
 
-  html[data-phone-chat-scroll="inner"] {
+  // The start screen scrolls the document, but has the same bar as a chat.
+  html:has(.main[data-phone-workspace]) {
     --coddy-mobile-bar-h: calc(56px + env(safe-area-inset-top, 0px));
     --coddy-top-rhythm: 4px;
   }
-  html[data-phone-chat-scroll="inner"] .rail-pill {
+  html:has(.main[data-phone-workspace]) .rail-pill {
     height: 48px;
     padding: 3px 4px;
     gap: 2px;
     border-radius: 16px;
     .rail-brand {
-      padding-inline: 3px;
+      padding-inline: 1px;
     }
     .rail-nav-hit:not(.rail-new-chat, .is-active, :hover, :focus-visible) {
       border-color: transparent;
@@ -80,7 +82,7 @@
       gap: 2px;
     }
     .phone-chat-tools-toggle {
-      order: 6;
+      order: -1;
     }
     .rail-more-menu {
       max-height: calc(100dvh - var(--coddy-mobile-bar-h) - 24px);
@@ -145,7 +147,8 @@
       right: 3px;
     }
   }
-  // Free the row immediately. Only its paint slides out, not the scroll anchor.
+  // Fade in place: translating the hidden row widens the scrollport even
+  // after visibility turns off.
   html[data-phone-chat-scroll="inner"] .chat-scroll-sticky-head[inert] {
     height: 0;
     padding: 0;
@@ -154,16 +157,12 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     html[data-phone-chat-scroll="inner"] .chat-scroll-sticky-head {
-      transition:
-        transform 160ms ease-out,
-        opacity 140ms;
+      transition: opacity 140ms;
       &[inert] {
         opacity: 0;
-        transform: translateX(65%);
         transition:
-          transform 160ms ease-in,
           opacity 140ms,
-          visibility 0s 160ms;
+          visibility 0s 140ms;
       }
     }
   }
@@ -192,14 +191,23 @@
     .messages-inner {
     padding-inline-end: 0;
   }
-  html[data-phone-chat-scroll="inner"] .chat-bottom .composer-wrap-docked {
-    textarea#composer {
-      height: 44px;
-      min-height: 44px;
-    }
-    .composer-bar {
-      padding-block: 4px;
-    }
+  [data-phone-workspace] textarea#composer {
+    --coddy-composer-auto-lines: 2;
+    height: 44px;
+    min-height: 44px;
+  }
+  // Keep the vertical inset outside both scrollports. Otherwise a fragment
+  // of the previous line shows in the padding when the caret scrolls down.
+  [data-phone-workspace] textarea#composer,
+  [data-phone-workspace] .composer-mirror {
+    border-block: 9px solid transparent;
+  }
+  [data-phone-workspace] textarea#composer,
+  [data-phone-workspace] .composer-mirror-inner {
+    padding-block: 0;
+  }
+  [data-phone-workspace] .composer-bar {
+    padding-block: 4px;
   }
 
   [data-phone-workspace] .workspace-bar .workspace-bar-repo {

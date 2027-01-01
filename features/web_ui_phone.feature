@@ -26,6 +26,7 @@ Feature: The web UI on a phone
 
   Scenario: The composer fits a phone
     Then the selector chips scroll sideways in one strip and never run under Send
+    And the phone composer grows to two lines before scrolling
     And the composer card has no chip row and the plate over it is finger-sized
     And the composer text is large enough that iOS Safari does not zoom into it
 
@@ -33,7 +34,10 @@ Feature: The web UI on a phone
     Then the brand gives way and the top bar icons never slide over it
     And the start screen never widens the page
 
-  Scenario: The start screen folds Dashboard and Scheduler into More
+  Scenario: A phone keeps the same navigation when opening a chat
+    Then the phone keeps Scheduler beside History from the start screen into a chat
+
+  Scenario: Other stacked screens fold Dashboard and Scheduler into More
     Then a phone bar keeps History, the environment and More
     And a relay bar adds the swarm beside the environment
     And the menu lists Dashboard, Scheduler and the other available panels, with sign-out last
@@ -73,6 +77,7 @@ Feature: The web UI on a phone
 
   Scenario: Reading and writing in a phone chat
     Then the phone can hide and restore chat tools while writing
+    And the phone remembers the title visibility across chats and reloads
     And the phone opens the chat canvas on demand without replacing the draft
 
   Scenario: Choosing a folder in a new chat

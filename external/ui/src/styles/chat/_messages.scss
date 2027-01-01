@@ -11,6 +11,8 @@
 
 // Keep the accessible message names out of cross-message selections and quotes.
 .msg-heading {
+  // Override the user row's end alignment and offset the sr-only margin.
+  inset-inline-start: 1px;
   -webkit-user-select: none;
   user-select: none;
 }

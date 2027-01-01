@@ -29,7 +29,9 @@ import { PromptHistory } from "./PromptHistory";
 import { usePromptRecall } from "./usePromptRecall";
 import {
   PhoneTitleToggle,
+  readPhoneTitleHidden,
   usePublishPhoneChatTools,
+  writePhoneTitleHidden,
 } from "../nav/phoneChatTools";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
@@ -361,8 +363,8 @@ export function ChatScreen(props: {
   const phoneChatInner =
     phoneWorkspace && (!isEmpty || props.filesOpen === true);
   const mobileDocScroll = stackedShell && !phoneChatInner;
-  const [toolsFolded, setToolsFolded] = useState(false);
-  const folded = phoneChatInner && toolsFolded;
+  const [toolsFolded, setToolsFolded] = useState(readPhoneTitleHidden);
+  const folded = phoneWorkspace && !isEmpty && toolsFolded;
   const readingAnchor = useRef<{ top: number; height?: number } | null>(null);
   const toggleTools = useCallback(() => {
     const port = messagesRef.current;
@@ -372,12 +374,18 @@ export function ChatScreen(props: {
         height: port.scrollHeight,
       };
     }
-    setToolsFolded((v) => !v);
-  }, []);
-  usePublishPhoneChatTools(phoneChatInner && !isEmpty, {
+    setToolsFolded(!toolsFolded);
+    writePhoneTitleHidden(!toolsFolded);
+  }, [toolsFolded]);
+  // Keep the bar mounted across the start screen and loading states. Only
+  // a conversation has a title to restore or actions to put in More.
+  usePublishPhoneChatTools(phoneWorkspace, {
     restore: folded ? toggleTools : undefined,
-    canvas: childChat ? undefined : props.sessionId,
-    tasks: folded || !taskCount ? props.onOpenBackgroundTasks : undefined,
+    canvas: isEmpty || childChat ? undefined : props.sessionId,
+    tasks:
+      !isEmpty && (folded || !taskCount)
+        ? props.onOpenBackgroundTasks
+        : undefined,
   });
   useLayoutEffect(() => {
     const port = messagesRef.current;
@@ -778,7 +786,6 @@ export function ChatScreen(props: {
     setShowScrollToBottom(false);
     setComposerExpanded(false);
     readingAnchor.current = null;
-    setToolsFolded(false);
   }, [props.sessionId, cancelTranscriptJump]);
 
   useEffect(() => {

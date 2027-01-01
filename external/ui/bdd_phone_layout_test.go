@@ -20,6 +20,15 @@ func TestWebUIPhoneFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "web_ui_phone",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			sc.Step(`^the phone keeps Scheduler beside History from the start screen into a chat$`, func() error {
+				return runVitestScenario(phoneChat, "the phone keeps Scheduler beside History from the start screen into a chat")
+			})
+			sc.Step(`^the phone remembers the title visibility across chats and reloads$`, func() error {
+				return runVitestScenario(phoneChat, "the phone remembers the title visibility across chats and reloads")
+			})
+			sc.Step(`^the phone composer grows to two lines before scrolling$`, func() error {
+				return runVitestScenario("src/ui/chat/ComposerHeight.test.tsx", "the phone composer grows to two lines before scrolling")
+			})
 			sc.Step(`^a phone opening a file uses the compact bar before the transcript arrives$`, func() error {
 				return runVitestScenario(phoneChat, "a phone opening a file uses the compact bar before the transcript arrives")
 			})

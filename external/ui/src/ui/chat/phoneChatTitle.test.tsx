@@ -18,6 +18,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  document.cookie = "coddy_phone_title_hidden=; Path=/; Max-Age=0";
   delete document.documentElement.dataset.telegramMiniApp;
 });
 
@@ -113,10 +114,28 @@ function app(id: string, tasks: BackgroundTask[] = []) {
   );
 }
 
+test("the phone keeps Scheduler beside History from the start screen into a chat", () => {
+  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
+  const { rerender } = render(app(""));
+  const scheduler = screen.getByTestId("nav-scheduler");
+  expect(scheduler).toHaveAccessibleName("Scheduler jobs, 2 active runs");
+  expect(document.documentElement.dataset.phoneChatScroll).toBeUndefined();
+  fireEvent.click(screen.getByTestId("nav-more"));
+  expect(screen.queryByTestId("nav-chat-tasks")).toBeNull();
+  expect(
+    screen.queryByRole("menuitem", { name: /canvas|scheduler/i }),
+  ).toBeNull();
+  rerender(app("sess_a"));
+  expect(screen.getByTestId("nav-scheduler")).toBe(scheduler);
+  rerender(app(""));
+  expect(screen.getByTestId("nav-scheduler")).toBe(scheduler);
+});
+
 test("the phone can hide and restore chat tools while writing", () => {
   vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
-  const { rerender } = render(app("sess_a"));
+  render(app("sess_a"));
   const toggle = () => screen.getByTestId("phone-chat-tools-toggle");
   expect(toggle()).toHaveAttribute("aria-controls", "phone-chat-tools");
   expect(toggle()).toHaveAccessibleName("Hide chat title");
@@ -151,13 +170,30 @@ test("the phone can hide and restore chat tools while writing", () => {
   expect(title.closest("#phone-chat-tools")).not.toHaveAttribute("inert");
   expect(editor).toHaveFocus();
   expect(editor).toHaveValue("Keep this draft");
+});
+
+test("the phone remembers the title visibility across chats and reloads", () => {
+  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
+  const { rerender, unmount } = render(app("sess_a"));
+  const toggle = () => screen.getByTestId("phone-chat-tools-toggle");
   fireEvent.click(toggle());
   rerender(app("sess_b"));
+  expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByTestId("workspace-bar-repo")).toBeVisible();
+  rerender(app(""));
+  expect(screen.queryByTestId("phone-chat-tools-toggle")).toBeNull();
+  unmount();
+  const next = render(app("sess_c"));
+  expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle());
+  next.unmount();
+  render(app("sess_a"));
   expect(toggle()).toHaveAttribute("aria-expanded", "true");
-  expect(files).toBeVisible();
 });
 
 test.each(["tablet", "telegram"])("%s keeps the usual header", (surface) => {
+  document.cookie = "coddy_phone_title_hidden=1; Path=/";
   vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(
     surface === "telegram",
   );
@@ -166,6 +202,9 @@ test.each(["tablet", "telegram"])("%s keeps the usual header", (surface) => {
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   render(app("sess_a"));
   expect(screen.getByRole("main")).not.toHaveAttribute("data-phone-workspace");
+  expect(
+    screen.getByText("Checklist").closest("#phone-chat-tools"),
+  ).not.toHaveAttribute("inert");
   expect(screen.queryByTestId("phone-chat-tools-toggle")).toBeNull();
   expect(screen.queryByTestId("nav-scheduler")).toBeNull();
   expect(screen.getByTestId("chat-views-terminal")).toBeVisible();

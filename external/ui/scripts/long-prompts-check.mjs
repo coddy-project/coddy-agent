@@ -9,8 +9,8 @@
  * screen, with a mouse on a desktop and with a finger on phones held upright
  * and sideways:
  *
- * - the field grows with a draft and stops at eight lines or 40% of the
- *   visible viewport, never under its floor;
+ * - the field grows to two lines on phones and eight elsewhere, capped
+ *   at 40% of the visible viewport, never under its floor;
  * - the expand control stands right over the composer's right edge and the
  *   jump to the newest message, when it shows, one slot above it; on phones
  *   and tablets the top bar and title keep the resting or pinned spacing;
@@ -113,9 +113,11 @@ async function geometry(page) {
   return page.evaluate(() => {
     const box = (sel) => document.querySelector(sel)?.getBoundingClientRect();
     const ta = document.querySelector("#composer");
+    const messages = document.querySelector("#messages");
     const cs = getComputedStyle(ta);
     return {
       field: box("#composer"),
+      fieldScroll: ta.scrollHeight - ta.clientHeight,
       card: box(".composer-card"),
       dock: box(".chat-bottom-inner"),
       head: box(".chat-title-column"),
@@ -165,7 +167,8 @@ async function geometry(page) {
       viewport: window.visualViewport?.height ?? window.innerHeight,
       sideways:
         document.documentElement.scrollWidth >
-        document.documentElement.clientWidth + 1,
+          document.documentElement.clientWidth ||
+        messages.scrollWidth > messages.clientWidth,
       draft: ta.value,
     };
   });
@@ -174,6 +177,17 @@ async function geometry(page) {
 async function press(page, touch, selector) {
   if (touch) await page.tap(selector);
   else await page.click(selector);
+}
+
+async function phoneBar(page) {
+  return page
+    .locator(".rail-pill, .rail-pill [data-testid^='nav-']:is(button,a)")
+    .evaluateAll((items) =>
+      items.map((item) => {
+        const { x, y, width, height } = item.getBoundingClientRect();
+        return [item.dataset.testid, x, y, width, height];
+      }),
+    );
 }
 
 async function scrollState(page) {
@@ -249,6 +263,36 @@ try {
       `control ${empty.expand.top.toFixed(0)}-${empty.expand.bottom.toFixed(0)} centre ${centre(empty.expand).toFixed(1)}, composer top ${empty.blockTop.toFixed(0)}, wand centre ${centre(empty.wand).toFixed(1)}`,
     );
     if (empty.phoneChatScroll === "inner") {
+      const bar = await phoneBar(page);
+      await page.tap('[data-testid="nav-new-chat"]');
+      await page.waitForSelector(".hero #composer");
+      check(
+        `${at}: the start screen and chat have the same top bar`,
+        JSON.stringify(await phoneBar(page)) === JSON.stringify(bar),
+      );
+      await page.fill("#composer", "one\ntwo\nthree");
+      check(
+        `${at}: a third line scrolls in the start screen field`,
+        await page
+          .locator("#composer")
+          .evaluate((ta) => ta.scrollHeight > ta.clientHeight),
+      );
+      await page.fill("#composer", "");
+      await page.evaluate((id) => {
+        location.hash = `#/s/${id}`;
+      }, first);
+      await page.waitForSelector('[data-testid="user-message-body"]');
+      await page.fill("#composer", "one\ntwo");
+      const two = await geometry(page);
+      await page.fill("#composer", "one\ntwo\nthree");
+      const three = await geometry(page);
+      check(
+        `${at}: only the second line grows the field, then it scrolls`,
+        two.field.height > floor &&
+          two.fieldScroll === 0 &&
+          near(three.field.height, two.field.height) &&
+          three.fieldScroll > 0,
+      );
       await page.fill(
         "#composer",
         "A draft that wraps without Return. ".repeat(5),
@@ -256,7 +300,8 @@ try {
       const wrapped = await geometry(page);
       check(
         `${at}: wrapping grows the editor without covering the chat tools`,
-        wrapped.field.height > floor &&
+        near(wrapped.field.height, two.field.height) &&
+          wrapped.fieldScroll > 0 &&
           wrapped.expand.top > wrapped.head.bottom &&
           (await page
             .locator('[data-testid="phone-chat-tools-toggle"]')
@@ -278,7 +323,8 @@ try {
     const ceiling = Math.max(
       floor,
       Math.min(
-        8 * long.lineHeight + long.chrome,
+        (empty.phoneChatScroll === "inner" ? 2 : 8) * long.lineHeight +
+          long.chrome,
         0.4 * long.viewport,
         floor + room,
       ),
@@ -315,6 +361,10 @@ try {
       );
       await page.waitForTimeout(100);
       const hidden = await geometry(page);
+      check(
+        `${at}: the folded title cannot scroll the transcript sideways`,
+        !hidden.sideways,
+      );
       check(
         `${at}: folding the tools gives the expanded editor their space`,
         hidden.field.height > open.field.height &&
@@ -492,6 +542,9 @@ try {
     await page.fill("#composer", "");
 
     // Another conversation opens on its newest message.
+    const phone = empty.phoneChatScroll === "inner";
+    const titleToggle = page.getByTestId("phone-chat-tools-toggle");
+    if (phone) await titleToggle.tap();
     await page.evaluate(() => {
       const el = document.querySelector(".chat-scroll");
       if (el && el.scrollHeight > el.clientHeight + 1) el.scrollTop = 0;
@@ -510,6 +563,21 @@ try {
       opened.end - opened.top < 80,
       `${opened.top.toFixed(0)} of ${opened.end.toFixed(0)}`,
     );
+    if (phone) {
+      check(
+        `${at}: another chat keeps the title folded`,
+        (await titleToggle.getAttribute("aria-expanded")) === "false",
+      );
+      await page.reload();
+      await page.waitForSelector('[data-testid="user-message-body"]');
+      check(
+        `${at}: a reload keeps the title folded without widening the chat`,
+        (await titleToggle.getAttribute("aria-expanded")) === "false" &&
+          !(await geometry(page)).sideways,
+      );
+      await titleToggle.tap();
+      await page.waitForTimeout(250);
+    }
 
     // Read up: the jump to the newest message shows one slot over the expand
     // control, which stays where it was.
@@ -518,7 +586,13 @@ try {
       if (el && el.scrollHeight > el.clientHeight + 1) el.scrollTop = 0;
       else window.scrollTo(0, 0);
     });
-    await page.waitForTimeout(500);
+    await page.waitForFunction(() => {
+      const down = document.querySelector('[data-testid="chat-scroll-bottom"]');
+      return (
+        down?.dataset.visible === "true" &&
+        getComputedStyle(down).transform === "none"
+      );
+    });
     const stack = await page.evaluate(() => {
       const box = (sel) => document.querySelector(sel).getBoundingClientRect();
       const down = document.querySelector('[data-testid="chat-scroll-bottom"]');

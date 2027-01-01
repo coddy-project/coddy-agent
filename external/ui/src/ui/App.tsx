@@ -203,6 +203,7 @@ import { extensionThemeRegistry } from "./extensions/themeRegistry";
 import { AgentWallpaper } from "./theme/ImageAppearance";
 import { readUiThemeCookie } from "./theme/themeCookie";
 import { NavRail } from "./nav/NavRail";
+import { PhoneChatToolsProvider } from "./nav/phoneChatTools";
 import { UpdateProvider } from "./update/UpdateProvider";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
 const DashboardView = lazy(() => import("./dashboard/DashboardView"));
@@ -10700,7 +10701,9 @@ export function App() {
   return (
     <PanelHelpContext.Provider value={localDocs && openDocsAt}>
       <UpdateProvider>
-        <CanvasComposerProvider>{shell}</CanvasComposerProvider>
+        <PhoneChatToolsProvider>
+          <CanvasComposerProvider>{shell}</CanvasComposerProvider>
+        </PhoneChatToolsProvider>
       </UpdateProvider>
     </PanelHelpContext.Provider>
   );
