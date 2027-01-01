@@ -78,7 +78,11 @@ Feature: The web UI on a phone
   Scenario: Reading and writing in a phone chat
     Then the phone can hide and restore chat tools while writing
     And the phone remembers the title visibility across chats and reloads
-    And the phone opens the chat canvas on demand without replacing the draft
+    And the restore arrow stays mounted while the next chat loads
+
+  Scenario: Opening tasks and the terminal from a phone chat
+    Then More offers Background tasks without a chat canvas shortcut
+    And More opens the terminal in a phone chat even with the title hidden
 
   Scenario: Choosing a folder in a new chat
     Then a new phone chat offers the folder menu before the workspace loads

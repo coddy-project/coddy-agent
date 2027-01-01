@@ -28,7 +28,7 @@ export function writePhoneTitleHidden(hidden: boolean): void {
 
 type PhoneTools = {
   restore: (() => void) | undefined;
-  canvas: string | undefined;
+  terminal: (() => void) | undefined;
   tasks: (() => void) | undefined;
 };
 
@@ -51,14 +51,14 @@ export function usePhoneChatTools() {
 
 export function usePublishPhoneChatTools(
   active: boolean,
-  { restore, canvas, tasks }: PhoneTools,
+  { restore, terminal, tasks }: PhoneTools,
 ) {
   const publish = useContext(Publish);
   useLayoutEffect(() => {
     if (!active) return;
-    publish({ restore, canvas, tasks });
+    publish({ restore, terminal, tasks });
     return () => publish(null);
-  }, [active, restore, canvas, tasks, publish]);
+  }, [active, restore, terminal, tasks, publish]);
 }
 
 export function PhoneTitleToggle({

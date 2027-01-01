@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Views of a session check: the chat header's view buttons (files, background
+ * Views of a session check: the chat header's view buttons (terminal, background
  * tasks), the dock beside the chat without a tab strip, the plate over the
  * composer with git's count that opens the edits window, discarding an edit,
  * and the Files window over the chat -
@@ -1124,28 +1124,23 @@ async function scenarioViews() {
     fs.existsSync(path.join(workspace, "notes/release.md")),
   );
 
-  // The header shows the views as buttons in a row: files, terminal, tasks.
+  // Wait for the workspace folder to take over from the fallback Files button.
+  await a.page.locator("button[data-testid=workspace-bar-repo]").waitFor();
   const buttons = await viewButtons(a.page);
   check(
-    "the header shows files, the terminal and background tasks as buttons, in that order, and no Edits button",
+    "the header shows Terminal and Tasks without a duplicate Files button",
     JSON.stringify(buttons.map((b) => b.id)) ===
-      JSON.stringify([
-        "chat-views-files",
-        "chat-views-terminal",
-        "chat-views-tasks",
-      ]),
+      JSON.stringify(["chat-views-terminal", "chat-views-tasks"]),
     JSON.stringify(buttons.map((b) => b.id)),
   );
   check(
-    "on a desktop Files and Terminal are 18px icons and Tasks the dot, each alone and centred in a 36px square",
+    "on a desktop Terminal is an 18px icon and Tasks the dot, each alone and centred in a 36px square",
     buttons.every(
       (b) => b.text === "" && b.centred && Math.round(b.box.width) === 36,
     ) &&
       buttons[0].icon === 18 &&
       !buttons[0].dot &&
-      buttons[1].icon === 18 &&
-      !buttons[1].dot &&
-      buttons[2].dot,
+      buttons[1].dot,
     JSON.stringify(
       buttons.map((b) => [b.text, b.centred, b.icon, b.dot, b.box.width]),
     ),
@@ -1157,24 +1152,19 @@ async function scenarioViews() {
     ) && new Set(buttons.map((b) => Math.round(b.box.top))).size === 1,
     JSON.stringify(buttons.map((b) => b.box)),
   );
-  check(
-    "the Files tooltip names its key",
-    /Ctrl\+Shift\+F|⇧⌘F/.test(buttons[0]?.tip || ""),
-    buttons[0]?.tip,
-  );
   // Hovering a button shows its tooltip, inside the window. The tip fades in
   // over 140ms; a fixed pause read it mid-fade on a loaded machine, so the
   // check waits for the fade to end, pointing at the button again if the
   // header was drawn anew under the pointer meanwhile.
   await until(
-    "the Files tooltip shown",
+    "the Terminal tooltip shown",
     async () => {
-      await a.page.getByTestId("chat-views-files").hover();
+      await a.page.getByTestId("chat-views-terminal").hover();
       return a.page.evaluate(
         () =>
           getComputedStyle(
             document
-              .querySelector("[data-testid=chat-views-files]")
+              .querySelector("[data-testid=chat-views-terminal]")
               .parentElement.querySelector(".chat-view-tip"),
           ).opacity === "1",
       );
@@ -1183,7 +1173,7 @@ async function scenarioViews() {
   ).catch(() => false);
   const tip = await a.page.evaluate(() => {
     const el = document
-      .querySelector("[data-testid=chat-views-files]")
+      .querySelector("[data-testid=chat-views-terminal]")
       .parentElement.querySelector(".chat-view-tip");
     const r = el.getBoundingClientRect();
     return {
@@ -1197,7 +1187,7 @@ async function scenarioViews() {
   check(
     "hovering a button shows its tooltip inside the window",
     tip.opacity === "1" &&
-      /^Workspace files/.test(tip.text) &&
+      tip.text === "Open the terminal" &&
       tip.left >= 0 &&
       tip.right <= tip.vw,
     JSON.stringify(tip),
@@ -1474,21 +1464,13 @@ async function scenarioViews() {
   await until("the tasks put away", async () => (await tasks.count()) === 0);
 
   // Files: a window over the chat.
-  await a.page.getByTestId("chat-views-files").click();
+  await a.page.getByTestId("workspace-bar-repo").click();
   const win = a.page.getByTestId("files-view");
   await win.waitFor();
   check(
     "Files open in a window over the chat, not in the dock",
     (await win.getAttribute("role")) === "dialog" &&
       (await a.page.getByTestId("bgtasks-panel").count()) === 0,
-  );
-  const filesPressed = await pressedLook(a.page, "chat-views-files");
-  check(
-    "the pressed Files button is brighter, not in the accent",
-    filesPressed.pressed === "true" &&
-      filesPressed.color === filesPressed.text &&
-      filesPressed.color !== filesPressed.accent,
-    JSON.stringify(filesPressed),
   );
   check(
     "the address names the window",
@@ -1865,7 +1847,7 @@ async function scenarioDiscard(sid) {
   await d.context.close();
 }
 
-/** A chat in a clean working copy: the plate without a count, Files and Tasks in the header. */
+/** A chat in a clean working copy: the plate without a count, Terminal and Tasks in the header. */
 async function scenarioNoEdits() {
   const c = await openPage({ pickedFolder: workspace });
   await c.page.goto(`${RELAY}/`);
@@ -1879,13 +1861,9 @@ async function scenarioNoEdits() {
   await c.page.waitForTimeout(800);
   const row = await viewButtons(c.page);
   check(
-    "a chat without edits shows Files, Terminal and Tasks in the header",
+    "a chat without edits keeps Files on the plate and Terminal and Tasks in the header",
     JSON.stringify(row.map((b) => b.id)) ===
-      JSON.stringify([
-        "chat-views-files",
-        "chat-views-terminal",
-        "chat-views-tasks",
-      ]),
+      JSON.stringify(["chat-views-terminal", "chat-views-tasks"]),
     JSON.stringify(row.map((b) => b.id)),
   );
   await c.page.getByTestId("workspace-bar").waitFor();
@@ -1893,7 +1871,40 @@ async function scenarioNoEdits() {
     "and the plate over the composer has no count",
     (await c.page.getByTestId("workspace-bar-edits").count()) === 0,
   );
+  await checkPromptRail(c.page);
   await c.context.close();
+}
+
+async function checkPromptRail(page) {
+  for (let count = 1; count <= 6; count++) {
+    if (count > 1) {
+      await composer(page).fill(`Follow-up ${count}`);
+      await page.locator("#btn-send.composer-send-play").click();
+      await page
+        .getByText("Done: the notes are in")
+        .nth(count - 1)
+        .waitFor();
+    }
+    const marks = await page
+      .locator(".prompt-rail-button")
+      .evaluate((button) => {
+        const bottom = document
+          .querySelector(".chat-header")
+          .getBoundingClientRect().bottom;
+        return [...button.querySelectorAll("[data-prompt-turn]")].map(
+          (mark) => {
+            const r = mark.getBoundingClientRect();
+            return (r.top + r.bottom) / 2 - bottom;
+          },
+        );
+      });
+    check(
+      `desktop prompt history grows down from the first mark (${count} prompts)`,
+      marks.length === Math.min(count, 5) &&
+        marks.every((y, i) => Math.abs(y - (18 + i * 6)) <= 0.5),
+      JSON.stringify(marks),
+    );
+  }
 }
 
 /**
@@ -1910,6 +1921,18 @@ async function scenarioTouch(sid) {
   await page.getByTestId("nav-more").tap();
   await page.getByTestId("nav-chat-tasks").tap();
   await page.getByTestId("bgtasks-list-empty").waitFor();
+  const taskPanel = await frameOf(page, ".bgtasks-panel");
+  const pill = await frameOf(page, ".rail-pill");
+  check(
+    "on a phone Tasks clears the navigation bar and screen edges by 8px",
+    [
+      taskPanel.top - pill.bottom,
+      taskPanel.left,
+      taskPanel.vw - taskPanel.right,
+      taskPanel.vh - taskPanel.bottom,
+    ].every((gap) => Math.abs(gap - 8) <= 0.5),
+    JSON.stringify({ taskPanel, pill }),
+  );
   await page.getByTestId("bgtasks-panel-close").tap();
   await page.getByTestId("bgtasks-panel").waitFor({ state: "detached" });
   check(
@@ -2144,13 +2167,78 @@ async function scenarioPhone(sid) {
       box.height >= 40 &&
       box.x + box.width <= 390,
   );
-  await p.page.getByTestId("nav-more").click();
+  async function openMore(gap) {
+    await p.page.getByTestId("nav-more").click();
+    const pill = await frameOf(p.page, ".rail-pill");
+    const more = await frameOf(p.page, ".rail-more-menu");
+    check(
+      `More sits ${gap}px below the bar and shares its right edge`,
+      Math.abs(more.top - pill.bottom - gap) <= 0.5 &&
+        Math.abs(more.right - pill.right) <= 0.5,
+      JSON.stringify({ pill, more }),
+    );
+  }
+  async function checkShortMenu(gap) {
+    const size = p.page.viewportSize();
+    await p.page.setViewportSize({ ...size, height: 220 });
+    const menu = p.page.locator(".rail-more-menu");
+    const last = menu.getByRole("menuitem").last();
+    await last.scrollIntoViewIfNeeded();
+    const visible = await last.evaluate((item) => {
+      const list = item.closest('[role="menu"]');
+      const bounds = list.getBoundingClientRect();
+      const row = item.getBoundingClientRect();
+      return {
+        bottom: window.innerHeight - bounds.bottom,
+        scrolled: list.scrollTop > 0,
+        fits: row.top >= bounds.top && row.bottom <= bounds.bottom,
+      };
+    });
+    check(
+      `More scrolls to the last item and leaves ${gap}px below it at ${size.width}px`,
+      visible.scrolled && visible.fits && Math.abs(visible.bottom - gap) <= 0.5,
+      JSON.stringify(visible),
+    );
+    await last.click({ trial: true });
+    await p.page.setViewportSize(size);
+  }
+  await openMore(8);
+  const tasks = p.page.getByTestId("nav-chat-tasks");
   check(
-    "More holds Canvas and empty Tasks",
-    (await p.page.getByTestId("nav-chat-canvas").isVisible()) &&
-      (await p.page.getByTestId("nav-chat-tasks").isVisible()),
+    "More offers empty Tasks without a chat canvas shortcut",
+    (await tasks.isVisible()) &&
+      (await p.page.getByTestId("nav-chat-canvas").count()) === 0,
   );
-  await p.page.keyboard.press("Escape");
+  const columns = (item) =>
+    item.evaluate((row) => {
+      const icon = row
+        .querySelector(".bgtask-dot, svg")
+        .getBoundingClientRect();
+      const label = document.createRange();
+      label.selectNodeContents(row.lastChild);
+      return {
+        icon: icon.left + icon.width / 2,
+        width: icon.width,
+        height: icon.height,
+        text: label.getBoundingClientRect().left,
+      };
+    });
+  const taskRow = await columns(tasks);
+  const settingsRow = await columns(p.page.getByTestId("nav-more-settings"));
+  check(
+    "the 9px Tasks dot and label align with the other More items",
+    taskRow.width === 9 &&
+      taskRow.height === 9 &&
+      Math.abs(taskRow.icon - settingsRow.icon) <= 0.5 &&
+      Math.abs(taskRow.text - settingsRow.text) <= 0.5,
+    JSON.stringify({ taskRow, settingsRow }),
+  );
+  await checkShortMenu(8);
+  await p.page.getByTestId("nav-chat-terminal").click();
+  const terminal = p.page.getByTestId("terminal-panel");
+  await terminal.waitFor();
+  check("More closes when the phone terminal opens", !(await tasks.count()));
+  await terminal.locator(".terminal-close").click();
   await folder.click();
   await win.getByTestId("files-tree").waitFor();
   check("the phone folder opens the tree even with a remembered file", true);
@@ -2159,6 +2247,10 @@ async function scenarioPhone(sid) {
   // On a tablet the dock and the window are both sheets: the window opens over
   // the background tasks and leaves them there.
   await p.page.setViewportSize({ width: 900, height: 900 });
+  await p.page.getByTestId("chat-views-tasks").waitFor();
+  await openMore(10);
+  await checkShortMenu(10);
+  await p.page.keyboard.press("Escape");
   await p.page.getByTestId("chat-views-tasks").click();
   await p.page.getByTestId("bgtasks-panel").waitFor();
   await p.page.keyboard.press("Control+Shift+F");
@@ -2435,11 +2527,12 @@ async function scenarioWidths(sid) {
       await w.page
         .locator(".chat-header [data-testid=chat-views]")
         .waitFor({ timeout: 15000 });
+      await w.page.locator("button[data-testid=workspace-bar-repo]").waitFor();
       const row = await viewButtons(w.page);
       const height = width < 1200 ? 42 : 36;
       check(
-        `${lang} ${width}px: the view buttons sit beside the title in one row, three squares`,
-        row.length === 3 &&
+        `${lang} ${width}px: the view buttons sit beside the title in one row, two squares`,
+        row.length === 2 &&
           row.every(
             (b) =>
               b.inHeader &&
@@ -2450,8 +2543,7 @@ async function scenarioWidths(sid) {
               Math.round(b.box.height) === height,
           ) &&
           row[0].icon === 18 &&
-          row[1].icon === 18 &&
-          row[2].dot &&
+          row[1].dot &&
           new Set(row.map((b) => Math.round(b.box.top))).size === 1,
         JSON.stringify(
           row.map((b) => [
@@ -2569,8 +2661,12 @@ async function scenarioShots() {
     }
   };
   await both("views-toolbar", async () => {
-    await d.page.getByTestId("chat-views").waitFor();
+    await d.page.getByTestId("workspace-bar-edits").waitFor();
   });
+  await d.page.getByTestId("nav-more").click();
+  await d.page.getByTestId("nav-chat-terminal").waitFor();
+  await shoot(d.page, "phone-more-tasks-dark-390");
+  await d.page.keyboard.press("Escape");
   await both("session-changes-review-window", async () => {
     await d.page.getByTestId("workspace-bar-edits").click();
     await d.page
@@ -2581,7 +2677,12 @@ async function scenarioShots() {
     await d.page.mouse.move(5, 5);
   });
   await both("background-tasks-dock", async () => {
-    await d.page.getByTestId("chat-views-tasks").click();
+    if (d.page.viewportSize().width < 600) {
+      await d.page.getByTestId("nav-more").click();
+      await d.page.getByTestId("nav-chat-tasks").click();
+    } else {
+      await d.page.getByTestId("chat-views-tasks").click();
+    }
     await d.page.getByTestId("bgtasks-panel").waitFor();
   });
   await both("workspace-files-window-empty", async () => {

@@ -566,7 +566,7 @@ The shell has four tiers by the width of the window: a **phone** up to **599px**
 
 *The phone chat tools below the top bar (Dark, 390 px).*
 
-- **Top bar and title.** On a phone outside the Telegram Mini App, the new chat and an existing chat share one compact top bar. **History** and **Scheduler** (if enabled) remain available in the same positions on that bar in both views. The title row has a separate **Prompt history** button. Tap the right arrow to hide this row, then the left arrow on the top bar to bring it back. Scrolling and typing do not change this choice. The choice is saved in the `coddy_phone_title_hidden` cookie for all chats in this browser and survives a reload. In Telegram and on other screens with a top bar, look for **Scheduler** in **More**. The bar also has a new chat button, the environment switcher and, on a relay, **Swarm**. **More** lists the remaining panels and **Sign out**. Choose an item, press **Escape** or click outside to close the menu.
+- **Top bar and title.** On a phone outside the Telegram Mini App, the new chat and an existing chat share one compact top bar. **History** and **Scheduler** (if enabled) remain available in the same positions on that bar in both views. The title row has a separate **Prompt history** button. Tap the right arrow to hide this row, then the left arrow on the top bar to bring it back. The left arrow stays in place while the next chat loads. On a phone, panels such as Tasks and Docs open 8px below the bar, level with the chat title. Scrolling and typing do not change this choice. The choice is saved in the `coddy_phone_title_hidden` cookie for all chats in this browser and survives a reload. In Telegram and on other screens with a top bar, look for **Scheduler** in **More**. The bar also has a new chat button, the environment switcher and, on a relay, **Swarm**. **More** lists the remaining panels and **Sign out**. Choose an item, press **Escape** or click outside to close the menu.
 - **Composer, plate.** The composer card has no chip row: the workspace is on the plate over it, one line whose folder and branch shrink with an ellipsis. On a phone and on any touch screen the plate's picks and the worktree checkbox are **36px** tall, and git's count keeps its slim framed look with an invisible **40px** hit area over it, so a finger can hit them; the improve-prompt wand stands in the field's top right corner.
 - **Composer, selector chips.** The attach button of a multimodal model, then mode, model, reasoning and permission (this order on every width) form one horizontally scrolling strip that fades at its right edge without moving the chat sideways. The context ring and **Send** keep their size and do not overlap the chips. A long model name ends in an ellipsis.
 - **Start screen.** The hero is one grid track that cannot grow past its container (**`grid-template-columns: minmax(0, 1fr)`**), so the page never scrolls sideways and the title stays centred.
@@ -1054,7 +1054,7 @@ Coddy copies only the text without sending it. Files from the original message s
 
 While a chat loads, placeholders mark the conversation and the composer. The strip stays hidden until the prompt index is ready. If there are no prompts, the strip does not appear. If the list empties while open, it reads "No prompts yet."
 
-The strip on the right below the chat title shows up to five prompts in chat order. The thicker line marks the current prompt. Swipe over the strip to scroll the chat. Select the strip to open **Prompt history**. The dialog lists your prompts in chat order, oldest first, and skips service turns. Each entry keeps its turn number, so the list can have gaps.
+On desktop, the first line appears just below the chat title on the right. Each new prompt adds a line below it. After five, the strip shows five prompts around the current one. The thicker line marks the current prompt. Swipe over the strip to scroll the chat. Select the strip to open **Prompt history**. The dialog lists your prompts in chat order, oldest first, and skips service turns. Each entry keeps its turn number, so the list can have gaps.
 
 Type part of a preview or a turn number such as `#12` in the search field. Press `/` to focus the field. The × inside it clears the search. **Enter** jumps to the first match. **Escape** clears the search before it closes the window.
 
@@ -1670,7 +1670,7 @@ Automated checks:
 - **external/ui/src/ui/tasks/taskStatus.test.ts** (timing, progress, overdue, poll cadence, start-time ordering, grouping, agent task helpers)
 - **external/ui/src/ui/tasks/BackgroundTasksPanel.test.tsx** (one card shape for every task, the tag and the title, the card as one control with Stop apart, expanding in place with the command, copy, output and foot, several cards open at once, a card the shell points at, output re-read while a task runs, the finished counter, Clear, Show transcript on the folded card and said once, empty and error states)
 - **external/ui/src/ui/tasks/api.test.ts** (paths, headers, offline degradation)
-- **external/ui/src/ui/chat/ChatHeader.test.tsx** (the view buttons: Files and Tasks in that order and no Edits button, Tasks a square with the dot and then the dot and `running / total` without system tasks, the Files icon alone in its square and the tooltips, `aria-pressed`), **external/ui/src/ui/changes/workingCopy.test.tsx** (one read of git's report per chat, read again on the server's word, a finished tool call and the page's focus) and **ChatScreen.test.tsx** (the toggle, the count on the plate only while git reports changes, nothing under the transcript)
+- **external/ui/src/ui/chat/ChatHeader.test.tsx** (the Files and Tasks buttons, task counts excluding system tasks, tooltips and `aria-pressed`), **external/ui/src/ui/changes/workingCopy.test.tsx** (one read of git's report per chat, read again on the server's word, a finished tool call and the page's focus) and **ChatScreen.test.tsx** (the toggle, the count on the plate only while git reports changes, nothing under the transcript)
 - **external/ui/src/ui/tasks/backgroundTaskCss.test.ts** (panel docking, the tag, the stretched click surface with Stop above it, the hover tint, the bounded output box, the header control, the live line on a phone, reduced motion)
 - **external/ui/src/ui/messages/ToolCallMessage.test.tsx** (the background row: its label, the task clock in the duration slot, and that no outcome leaks onto the row)
 
@@ -1721,21 +1721,25 @@ A held project hooks file surfaces in the transcript as a **notice-level system 
 
 ## Views of a chat
 
-A chat has four views beside the conversation: **Files**, **Terminal**, **Tasks** and **Edits**. On tablets, desktops and in Telegram, the chat header has Files, Terminal and Tasks buttons. The Tasks button shows the running and total counts when tasks exist. Git's count on the [plate over the composer](#the-plate-over-the-composer) opens Edits.
+A chat has four views beside the conversation: **Files**, **Terminal**, **Tasks** and **Edits**. On tablets, desktops and in Telegram, the chat header has Terminal and Tasks buttons. At any width, select the folder above the composer to open Files. If there is no folder button, as in archived and child chats, use **Files** in the header. The Tasks button shows the running and total counts when tasks exist. Git's count on the [plate over the composer](#the-plate-over-the-composer) opens Edits.
 
-In the compact phone layout outside Telegram, the title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. The compact layout has no terminal button.
+In the compact phone layout outside Telegram, the title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. In an existing chat, **More → Terminal** is available whether the title is visible or hidden.
 
-![A running chat: the view buttons Files and Tasks at the top, and the plate over the composer naming the repository, the branch and git's count](../assets/views-toolbar-dark-1280.png)
+![A running chat with Terminal and Tasks in the header and the workspace plate over the composer](../assets/views-toolbar-dark-1280.png)
 
-*The view buttons at the top of a chat, and the plate over its composer*
+*Terminal and Tasks in the chat header, with the folder and git count on the plate over the composer.*
 
-For the compact phone layout, see the screenshot above. `Ctrl+Shift+F`
+![Terminal and background tasks in the More menu on a phone](../assets/web-ui/phone-more-tasks-dark-390.png)
+
+*On a phone, **More** offers Terminal and, when the title has no task count or is hidden, Background tasks.*
+
+`Ctrl+Shift+F`
 (`Cmd+Shift+F` on a Mac) opens and closes the Files window from anywhere in a chat,
 the composer included.
 
 ## Terminal window
 
-On tablets, desktops and in Telegram, the **Open the terminal** button in the chat header opens a shell in a window of its own, over
+On a phone outside Telegram, choose **More → Terminal** in an existing chat. On tablets, desktops and in Telegram, use **Open the terminal** in the chat header. Both open a shell in a window of its own, over
 the conversation. It is not a view of the dock: opening the files or the background
 tasks does not close it, Escape does not take it away, and nothing dims the chat
 behind it, so a command can be watched while the conversation goes on.
@@ -1771,7 +1775,7 @@ chat whose terminal was opened once does not keep a process for the life of the 
 
 ## Canvas
 
-On a phone outside Telegram, open the parent chat and choose **More → Open chat canvas** to see its current board without changing your draft. You can also send `/canvas` on its own in an existing chat to open the board in Files. If you add words or attachments, the agent receives a regular message.
+To open the current board in **Files**, send `/canvas` on its own in an existing parent chat. If you add words or attachments, the agent receives a regular message.
 
 A `.canvas` file of the workspace opens in the Files window as a board, in its own
 tab: live frames, each a page of the workspace running in a sandbox, the file's cards,
@@ -1797,8 +1801,8 @@ under a moving board is drawn again on every frame. The guide is
 
 The **Files** window shows the session's workspace over the chat, the way the
 documentation reader does: the tree on the left, the files opened from it as tabs on
-the right. Open it with the **Files** button of the chat header, with `Ctrl+Shift+F`,
-or by clicking a workspace mention in a sent message, a file tool's path, the card of a shared file or a path an answer names. Its address keeps the file and an
+the right. Click the folder above the composer or, if there is none, **Files** in the chat header.
+You can also press `Ctrl+Shift+F` or click a workspace mention in a sent message, a file tool's path, the card of a shared file or a path an answer names. Its address keeps the file and an
 optional line, `#/s/<id>/files?path=notes/readme.md&line=15`, so a reload opens it
 there. Escape or the close button returns to the chat and gives the focus back to
 what opened the window; whatever the dock showed stays under it, on a phone or a
@@ -2786,10 +2790,7 @@ answer writes a file through the `write` tool, starts a **`coddy serve`** node t
 asks for a bearer token and a **`coddy serve --swarm`** relay that mounts it with its
 own client token, and drives a browser through the relay's mount only. It checks:
 
-- **the view buttons** show Files and Tasks in that order beside the title and no
-  Edits button, Files an 18px icon and Tasks the dot, each alone in a 36px square on a desktop,
-  the tooltip in the window on hover (the Files one with its key), the pressed one for
-  the view on show, brighter and not in the accent, which a second press puts away;
+- **the desktop header** shows Terminal and Tasks, with no Edits button. The folder above the composer opens Files instead of a second button in the header. The pressed view is brighter without using the accent, and a second press puts it away;
 - **the plate over the composer** names the repository and the branch, is joined to
   the top of the composer card with the same left and right edges, carries git's count
   at its right edge with no outline, and lightens the count's background on hover; a
