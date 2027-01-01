@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providertransport"
 )
 
 // openAIDefaultAPIBase is where the OpenAI SDK sends a request when a provider
@@ -47,6 +50,21 @@ func ProviderEndpoint(providerType, configured string) string {
 		return openAIDefaultAPIBase
 	}
 	return ""
+}
+
+// Check the resolved endpoint before an SDK or the error label sees it.
+// A pinned provider may use a process override instead of the configured URL.
+func (in ProviderInput) checkRoute() error {
+	if !providertransport.Enabled() {
+		return nil
+	}
+	if err := config.CheckProviderRoute(in.Type, in.BaseURL, in.ProxyURL); err != nil {
+		return err
+	}
+	if resolved := ProviderEndpoint(in.Type, in.BaseURL); resolved != in.BaseURL {
+		return config.CheckProviderRoute(in.Type, resolved, in.ProxyURL)
+	}
+	return nil
 }
 
 // labelledProvider names the configured provider and the address it reached in

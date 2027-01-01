@@ -23,6 +23,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/decisioncatalog"
 	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providertransport"
 )
 
 // NeuralDeep hub sign-in. Two flows share the stored credential:
@@ -325,6 +326,9 @@ func NeuralDeepSignIn(ctx context.Context, hub string, hc *http.Client, authPath
 	if hub == "" {
 		hub = NeuralDeepHub()
 	}
+	if err := providertransport.CheckBase(hub, nil); err != nil {
+		return "", err
+	}
 	state, err := newNeuralDeepState()
 	if err != nil {
 		return "", err
@@ -447,7 +451,7 @@ func StartNeuralDeepDeviceLogin(ctx context.Context, hub string, proxyOrClient a
 	if hub == "" {
 		hub = NeuralDeepHub()
 	}
-	hc, err := providerHTTPClientArg(proxyOrClient)
+	hc, err := providerClientForBase(hub, proxyOrClient)
 	if err != nil {
 		return nil, err
 	}
@@ -486,6 +490,15 @@ func StartNeuralDeepDeviceLogin(ctx context.Context, hub string, proxyOrClient a
 	if login.UserCode == "" || (login.VerificationURI == "" && login.VerificationURIComplete == "") {
 		return nil, errors.New("neuraldeep auth: device start returned no user code or verification URI")
 	}
+	if providertransport.Enabled() {
+		for _, raw := range []string{login.VerificationURI, login.VerificationURIComplete} {
+			if raw != "" {
+				if err := providerconsent.CheckBrowserLogin(raw); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	return &login, nil
 }
 
@@ -504,7 +517,7 @@ func (l *NeuralDeepDeviceLogin) VerificationTarget() string {
 // slowDown reports that the server asked to widen the polling interval.
 func PollNeuralDeepDeviceToken(ctx context.Context, hub string, proxyOrClient any, deviceCode string) (key string, slowDown bool, err error) {
 	hub = strings.TrimRight(strings.TrimSpace(hub), "/")
-	hc, err := providerHTTPClientArg(proxyOrClient)
+	hc, err := providerClientForBase(hub, proxyOrClient)
 	if err != nil {
 		return "", false, err
 	}
@@ -594,7 +607,7 @@ func CompleteNeuralDeepDeviceLoginWith(ctx context.Context, hub string, proxyOrC
 	if hub == "" {
 		hub = NeuralDeepHub()
 	}
-	hc, err := providerHTTPClientArg(proxyOrClient)
+	hc, err := providerClientForBase(hub, proxyOrClient)
 	if err != nil {
 		return "", err
 	}
@@ -650,7 +663,7 @@ func NeuralDeepDeviceSignIn(ctx context.Context, hub string, proxyOrClient any, 
 	ctx, cancel := context.WithTimeout(ctx, neuralDeepLoginTimeout)
 	defer cancel()
 
-	hc, err := providerHTTPClientArg(proxyOrClient)
+	hc, err := providerClientForBase(hub, proxyOrClient)
 	if err != nil {
 		return "", err
 	}
@@ -708,7 +721,7 @@ func RevokeNeuralDeepKey(ctx context.Context, hub, key string, proxyOrClient any
 	if hub == "" {
 		hub = NeuralDeepHub()
 	}
-	hc, err := providerHTTPClientArg(proxyOrClient)
+	hc, err := providerClientForBase(hub, proxyOrClient)
 	if err != nil {
 		return err
 	}
@@ -733,7 +746,7 @@ func neuralDeepGetJSON(ctx context.Context, hub, path, key string, proxyOrClient
 	if hub == "" {
 		hub = NeuralDeepHub()
 	}
-	hc, err := providerHTTPClientArg(proxyOrClient)
+	hc, err := providerClientForBase(hub, proxyOrClient)
 	if err != nil {
 		return err
 	}
@@ -932,6 +945,11 @@ func NeuralDeepAuthNotices(cfg *config.Config) []NeuralDeepAuthNotice {
 		if prov.Type != "neuraldeep" {
 			continue
 		}
+		route := ProviderInput{Type: prov.Type, BaseURL: prov.APIBase, ProxyURL: prov.Proxy}
+		if err := route.checkRoute(); err != nil {
+			out = append(out, NeuralDeepAuthNotice{Provider: prov.Name, Warning: true, Message: err.Error()})
+			continue
+		}
 		authPath := config.NeuralDeepAuthPath(cfg.Paths.Home, prov.Name)
 		explicit := strings.TrimSpace(prov.EffectiveAPIKey()) != ""
 		st, err := InspectNeuralDeepAuth(authPath)
@@ -940,15 +958,21 @@ func NeuralDeepAuthNotices(cfg *config.Config) []NeuralDeepAuthNotice {
 			if _, ok := NormalizeNeuralDeepAPIBase(base); !ok {
 				// The silent fallback would otherwise read as a bug: the row
 				// names one endpoint and requests go to another.
-				out = append(out, NeuralDeepAuthNotice{Provider: prov.Name, Warning: true,
-					Message: fmt.Sprintf("api_base %q is not a NeuralDeep endpoint; using %s", base, endpoint)})
+				message := "api_base is not a NeuralDeep endpoint; using the default deployment"
+				if !providertransport.Enabled() {
+					message = fmt.Sprintf("api_base %q is not a NeuralDeep endpoint; using %s", base, endpoint)
+				}
+				out = append(out, NeuralDeepAuthNotice{Provider: prov.Name, Warning: true, Message: message})
 			}
 		}
 		if err == nil && st.Connected && st.Hub != "" {
 			// A key minted by one deployment is not honored by the other.
 			if want := NeuralDeepHubFor(prov.APIBase); !strings.EqualFold(strings.TrimRight(st.Hub, "/"), want) {
-				out = append(out, NeuralDeepAuthNotice{Provider: prov.Name, Warning: true,
-					Message: fmt.Sprintf("signed in via %s but requests go to %s; sign in again for this endpoint if they are rejected", st.Hub, endpoint)})
+				message := "signed in to a different NeuralDeep deployment; sign in again for this endpoint if requests are rejected"
+				if !providertransport.Enabled() {
+					message = fmt.Sprintf("signed in via %s but requests go to %s; sign in again for this endpoint if they are rejected", st.Hub, endpoint)
+				}
+				out = append(out, NeuralDeepAuthNotice{Provider: prov.Name, Warning: true, Message: message})
 			}
 		}
 		switch {

@@ -219,7 +219,7 @@ type NeuralDeepUsageWallet struct {
 // cancellation (a logout, a config swap) aborts it. The error is always a
 // *NeuralDeepUsageError, with the key redacted from any upstream text.
 func FetchNeuralDeepUsage(ctx context.Context, apiBase, key string, proxyOrClient any) (*NeuralDeepUsage, error) {
-	hc, err := providerHTTPClientArg(proxyOrClient)
+	hc, err := providerClientForBase(apiBase, proxyOrClient)
 	if err != nil {
 		return nil, &NeuralDeepUsageError{Kind: NeuralDeepUsageUnavailable, Detail: redactNeuralDeepSecrets(err.Error())}
 	}

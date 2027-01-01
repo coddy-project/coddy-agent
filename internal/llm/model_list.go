@@ -110,6 +110,9 @@ func defaultModelListBaseURL(providerType string) string {
 // an error so callers can surface auth or connectivity failures (and fall back to
 // manual entry).
 func ListModels(ctx context.Context, in ProviderInput) ([]ModelEntry, error) {
+	if err := in.checkRoute(); err != nil {
+		return nil, err
+	}
 	if in.Type == "kimi" {
 		return listKimiProviderModels(ctx, in)
 	}

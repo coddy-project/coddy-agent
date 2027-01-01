@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/sdk/providerconsent"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providertransport"
 )
 
 const maxHTTPTraceRequests = 8
@@ -145,7 +146,11 @@ func (t *httpTraceTransport) CloseIdleConnections() {
 
 func (t *httpTraceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Both SDK and account clients pass here, once per attempt and redirect.
-	if err := providerconsent.CheckHTTP(req.URL); err != nil {
+	err := providertransport.CheckDestination(req.URL)
+	if err == nil {
+		err = providerconsent.CheckHTTP(req.URL)
+	}
+	if err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
@@ -157,6 +162,14 @@ func (t *httpTraceTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if resp != nil && t.modelRequests {
 		if dispatch := modelRequestDispatch(req.Context()); dispatch != nil {
 			dispatch()
+		}
+	}
+	if resp != nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if err := providertransport.CheckRedirect(req.URL, resp.Header.Get("Location")); err != nil {
+			if resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			return nil, err
 		}
 	}
 	return resp, err

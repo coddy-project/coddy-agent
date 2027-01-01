@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/EvilFreelancer/coddy-agent/sdk/providertransport"
 )
 
 // defaultWatchInterval is how often the config file is stat'ed. Two seconds is
@@ -126,8 +129,13 @@ func (w *FileWatcher) Poll() bool {
 			"path", w.Paths.ConfigPath, "error", err)
 		return false
 	}
-	next, err := ParseConfigYAML(data, w.Paths)
+	next, err := parseConfigEdit(data, w.Paths)
 	if err != nil {
+		// Retrying a legacy endpoint cannot change the host's immutable
+		// policy. Warn once and wait for an edit instead of parsing on every tick.
+		if errors.Is(err, providertransport.ErrDestination) || errors.Is(err, providertransport.ErrProxy) || errors.Is(err, providertransport.ErrLocalProxy) {
+			w.stableCount = 0
+		}
 		w.logger().Warn("config file changed but could not be loaded, keeping the running configuration",
 			"path", w.Paths.ConfigPath, "error", err)
 		return false
