@@ -50,7 +50,6 @@ it("shows the owner before uploading a supplied ZIP and opens a restored chat on
     <ProjectArchiveDialog
       intent={{ kind: "import", file }}
       node="remote/node"
-      projects={[]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -86,7 +85,6 @@ it("exports the reviewed project through the native save hook", async () => {
     <ProjectArchiveDialog
       intent={{ kind: "export", id: "p" }}
       node="remote/node"
-      projects={[{ id: "p", name: "Project" }]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -117,7 +115,6 @@ it("cancels a preview and ignores a late answer", async () => {
     <ProjectArchiveDialog
       intent={{ kind: "import", file }}
       node="remote"
-      projects={[]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -144,7 +141,6 @@ it("hands a detected session ZIP to the existing session workflow", async () => 
     <ProjectArchiveDialog
       intent={{ kind: "import", file }}
       node="remote"
-      projects={[]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -161,9 +157,14 @@ it("previews source and explicitly opts in to non-sensitive dotfiles", async () 
   const request = vi.fn().mockResolvedValue(Response.json(info));
   render(
     <ProjectArchiveDialog
-      intent={{ kind: "export" }}
+      intent={{
+        kind: "export",
+        projects: [
+          { id: "p", name: "Project" },
+          { id: "q", name: "Other" },
+        ],
+      }}
       node="remote"
-      projects={[{ id: "p", name: "Project" }]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -198,7 +199,6 @@ it("refreshes the project list when the result is closed with the header button"
     <ProjectArchiveDialog
       intent={{ kind: "import", file }}
       node="local"
-      projects={[]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -229,7 +229,6 @@ it("explains when a workspace lock prevents opening an empty restored project", 
     <ProjectArchiveDialog
       intent={{ kind: "import", file }}
       node="local"
-      projects={[]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -276,7 +275,6 @@ it("offers a verified local copy only in the export preview and closes after for
       intent={{ kind: "export", id: "p" }}
       node="local"
       localCopy
-      projects={[{ id: "p", name: "Project" }]}
       models={[]}
       request={request}
       onClose={close}
@@ -318,7 +316,6 @@ it("clears the old conflict and displays the actual destination after renaming",
     <ProjectArchiveDialog
       intent={{ kind: "import", file: new File(["zip"], "source.zip") }}
       node="local"
-      projects={[]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -352,7 +349,6 @@ it("requires a fresh review after a stale export", async () => {
     <ProjectArchiveDialog
       intent={{ kind: "export", id: "p" }}
       node="local"
-      projects={[{ id: "p", name: "Project" }]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -376,7 +372,6 @@ it("rejects malformed preview arrays", async () => {
     <ProjectArchiveDialog
       intent={{ kind: "export", id: "p" }}
       node="local"
-      projects={[]}
       models={[]}
       request={request}
       onClose={vi.fn()}
@@ -394,7 +389,6 @@ it("does not reuse a model override when a different file is previewed", async (
     <ProjectArchiveDialog
       intent={{ kind: "import", file: new File(["zip"], "first.zip") }}
       node="local"
-      projects={[]}
       models={["replacement"]}
       request={request}
       onClose={vi.fn()}

@@ -2388,7 +2388,7 @@ export const messagesRu: Record<string, string> = {
 
   "projectArchive.alreadyOpen":
     "Закройте текущее окно переноса ZIP и выберите файл ещё раз.",
-  "projectArchive.import": "Импорт ZIP",
+  "projectArchive.import": "Импорт проекта",
   "projectArchive.export": "Экспорт проекта",
   "projectArchive.project": "Проект",
   "projectArchive.selectProject": "Выберите проект",
@@ -2413,8 +2413,6 @@ export const messagesRu: Record<string, string> = {
   "projectArchive.openProject": "Открыть проект",
   "projectArchive.locked":
     "Покиньте закреплённую рабочую папку, прежде чем открыть проект.",
-  "projectArchive.importAction": "Импорт ZIP",
-  "projectArchive.exportAction": "Экспорт проекта",
   "sessions.archive.importAction": "Импортировать сессию",
   "sessions.archive.exportAction": "Экспортировать",
   "sessions.archive.import": "Импорт сессии",
@@ -2560,7 +2558,7 @@ export const messagesRu: Record<string, string> = {
   "sessions.filter.env.gateway": "Мессенджеры",
   "sessions.filter.env.print": "Запуски CLI",
 
-  "sessions.sort.updated": "Последней активности",
+  "sessions.sort.updated": "Активности",
   "sessions.sort.created": "Дате создания",
   "sessions.sort.title": "Названию",
 
@@ -2571,6 +2569,7 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.project": "Проектам",
   "sessions.group.noProject": "Без проекта",
   "sessions.group.tag": "Тегу",
+  "sessions.group.projectMenu": "Действия с проектом {group}",
   "sessions.group.menu": "Действия с папкой {group}",
   "sessions.group.newChatHere": "Новый чат в папке {folder}",
   "sessions.group.today": "Сегодня",

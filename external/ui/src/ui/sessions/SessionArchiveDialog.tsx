@@ -15,7 +15,7 @@ import type { HistoryProject } from "./projectFilter";
 
 export type ArchiveIntent =
   | { kind: "export"; id: string }
-  | { kind: "import"; cwd: string; file?: File };
+  | { kind: "import"; cwd: string; projectId?: string; file?: File };
 const MAX_BUFFERED_ARCHIVE_BYTES = 64 * 1024 * 1024;
 
 // The preview excludes the manifest and ZIP framing. Leave the same 32 MiB
@@ -395,6 +395,7 @@ export function SessionArchiveDialog({
   }
 
   useEffect(() => {
+    if (importing && intent.projectId) void selectProject(intent.projectId);
     if (!importing || file) void transfer("preview", file);
     // The intent is fixed for this mounted dialog.
     // eslint-disable-next-line react-hooks/exhaustive-deps

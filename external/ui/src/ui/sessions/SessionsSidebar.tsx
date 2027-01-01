@@ -164,7 +164,7 @@ function IconKebab() {
 
 type MenuTarget =
   | { id: string }
-  | { path: string; point?: SessionRowMenuPoint };
+  | { group: string; point?: SessionRowMenuPoint };
 
 /** The archive tray: puts a conversation aside, or takes it back out. */
 function IconArchiveRow(props: { out?: boolean }) {
@@ -220,8 +220,6 @@ export function SessionsSidebar(props: {
   releaseArchive?: () => void;
   importZip?: { file?: File };
   onImportZipHandled?: () => void;
-  exportProject?: { id: string };
-  onExportProjectHandled?: () => void;
   archive?: {
     node: string;
     scope: string;
@@ -293,7 +291,7 @@ export function SessionsSidebar(props: {
     (MenuTarget & { trigger: HTMLButtonElement; at: DOMRect }) | null
   >(null);
   const rowMenu = actions && "id" in actions ? actions : null;
-  const folderMenu = actions && "path" in actions ? actions : null;
+  const groupMenu = actions && "group" in actions ? actions : null;
   function showActions(trigger: HTMLButtonElement, target: MenuTarget) {
     setActions({ ...target, trigger, at: trigger.getBoundingClientRect() });
   }
@@ -433,19 +431,15 @@ export function SessionsSidebar(props: {
     });
     props.onImportZipHandled?.();
   }, [props.importZip, archiveScope]);
-  useEffect(() => {
-    if (!props.exportProject || archiveScope === undefined) return;
-    reserved.current = true;
-    setProjectArchive({
-      intent: { kind: "export", id: props.exportProject.id },
-      scope: archiveScope,
-    });
-    props.onExportProjectHandled?.();
-  }, [props.exportProject, archiveScope]);
   const needsProjects =
     groupMode === "project" ||
+    (groupMode === "workspace" &&
+      !!props.archive &&
+      [props.sessions, props.groupHints].some((rows) =>
+        rows?.some((row) => row.workspaceGroupId),
+      )) ||
+    projectFilter !== "all" ||
     archiveIntent?.kind === "import" ||
-    !!projectIntent ||
     (filtersOpen && !!props.onProjectFilterChange);
   const { projects: savedProjects, failed: projectsFailed } = useSavedProjects(
     isOpen && needsProjects,
@@ -477,22 +471,42 @@ export function SessionsSidebar(props: {
     return applyExtensionSessionFilters(rows, extensionFilters);
   }, [props.sessions, projectFilter, extensionFilters]);
 
+  // A selected project can have no chats yet. Keep its menu reachable without
+  // adding all saved projects to an otherwise empty History.
+  const emptyProject =
+    props.archive &&
+    !props.error &&
+    !props.hasMore &&
+    !visibleSessions.length &&
+    !projectsFailed &&
+    savedProjects?.find(({ id }) => projectFilter === `project:${id}`);
+
   // Collapsed headings are keyed by group, so a group that comes and goes with
   // a search, drawer close, or route change keeps the state the operator gave it.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(
     readCollapsedSessionGroups,
   );
 
-  const groups = useMemo(
+  const groups = useMemo<SessionGroup[]>(
     () =>
-      groupSessions(
-        visibleSessions,
-        groupMode,
-        props.now,
-        projects,
-        hints && applyProjectFilter(hints, projectFilter),
-      ),
-    [visibleSessions, groupMode, props.now, projects, hints, projectFilter],
+      emptyProject
+        ? [{ key: projectFilter, label: emptyProject.name, rows: [] }]
+        : groupSessions(
+            visibleSessions,
+            groupMode,
+            props.now,
+            projects,
+            hints && applyProjectFilter(hints, projectFilter),
+          ),
+    [
+      visibleSessions,
+      groupMode,
+      props.now,
+      projects,
+      hints,
+      projectFilter,
+      emptyProject,
+    ],
   );
 
   const [limits, setLimits] = useState<ReadonlyMap<string, number>>(new Map());
@@ -780,6 +794,58 @@ export function SessionsSidebar(props: {
         start: () => onNewChatInProject(projectId),
       };
     }
+  }
+
+  function groupActions(
+    group: SessionGroup,
+    projectId?: string,
+  ): SessionRowMenuItem[] {
+    const items: SessionRowMenuItem[] = [
+      {
+        key: "import",
+        label: t("sessions.archive.importAction"),
+        testId: `session-group-import-${group.key}`,
+        onPick: () =>
+          selectArchive({
+            kind: "import",
+            cwd: group.workspacePath ?? "",
+            ...(projectId ? { projectId } : {}),
+          }),
+      },
+    ];
+    // Folder groups can span projects and pages. Hints carry the same IDs as
+    // loaded rows, but never become visible chats themselves.
+    const ids = new Set(group.rows.map((row) => row.workspaceGroupId));
+    if (projectId) ids.add(projectId);
+    else {
+      for (const hint of hints ?? []) {
+        if (
+          (hint.repoRoot || hint.cwd)?.trim() === group.workspacePath &&
+          (projectFilter === "all" ||
+            projectFilter === `project:${hint.workspaceGroupId}`)
+        )
+          ids.add(hint.workspaceGroupId);
+      }
+    }
+    const choices =
+      projectsFailed || !savedProjects
+        ? []
+        : projects.filter(
+            ({ id }) => ids.has(id) && chatProjectIds.has(`project:${id}`),
+          );
+    if (choices.length)
+      items.push({
+        key: "export-project",
+        testId: `session-group-export-${group.key}`,
+        label: t("projectArchive.export"),
+        onPick: () =>
+          selectProjectArchive(
+            choices.length === 1
+              ? { kind: "export", id: choices[0]!.id }
+              : { kind: "export", projects: choices },
+          ),
+      });
+    return items;
   }
 
   const renderRow = (s: SessionRow, pinnedIndex = -1) => {
@@ -1158,7 +1224,6 @@ export function SessionsSidebar(props: {
           <ProjectArchiveDialog
             intent={projectIntent}
             node={props.archive.node}
-            projects={savedProjects}
             models={props.archive.models}
             projectOpenBlocked={!!props.archive.projectOpenBlocked}
             localCopy={!!props.archive.localCopy}
@@ -1279,14 +1344,7 @@ export function SessionsSidebar(props: {
           anchor={filtersAnchor}
           {...(props.archive
             ? {
-                onImportZip: () => selectProjectArchive({ kind: "import" }),
-                onExportProject: () =>
-                  selectProjectArchive({
-                    kind: "export",
-                    ...(projectFilter !== "all"
-                      ? { id: projectFilter.slice(8) }
-                      : {}),
-                  }),
+                onImportProject: () => selectProjectArchive({ kind: "import" }),
               }
             : {})}
           {...(props.onProjectFilterChange
@@ -1319,22 +1377,17 @@ export function SessionsSidebar(props: {
             {props.error}
           </div>
         ) : null}
-        {!props.error && visibleSessions.length === 0 && !props.hasMore ? (
+        {!emptyProject &&
+        !props.error &&
+        visibleSessions.length === 0 &&
+        !props.hasMore ? (
           <div className="sessions-empty" data-testid="sessions-empty">
             {t("sessions.empty")}
-            {props.archive && (
-              <button
-                type="button"
-                className="confirm-dialog-btn"
-                data-testid="history-empty-import"
-                onClick={() => selectProjectArchive({ kind: "import" })}
-              >
-                {t("projectArchive.importAction")}
-              </button>
-            )}
           </div>
         ) : null}
-        {groupMode === "none" && !visibleSessions.some((s) => s.pinned)
+        {!emptyProject &&
+        groupMode === "none" &&
+        !visibleSessions.some((s) => s.pinned)
           ? visibleSessions.map((row) => renderRow(row))
           : groups.map((group) => {
               // Older rows can lack a path. Keep them accessible without a fictitious folder.
@@ -1347,8 +1400,19 @@ export function SessionsSidebar(props: {
               const label = groupLabel(group);
               const newChat = newChatAction(group, label);
               const folder = props.archive && group.workspacePath;
-              const menu = folderMenu?.path === folder ? folderMenu : null;
-              const menuLabel = t("sessions.group.menu", { group: label });
+              const projectId =
+                props.archive && savedProjects && !projectsFailed
+                  ? chatProjectIds.get(group.key)
+                  : undefined;
+              const hasMenu = !!(folder || projectId);
+              const menu =
+                hasMenu && groupMenu?.group === group.key ? groupMenu : null;
+              const menuLabel = t(
+                projectId
+                  ? "sessions.group.projectMenu"
+                  : "sessions.group.menu",
+                { group: label },
+              );
               return (
                 <div
                   className={`session-group${group.key === "pinned" ? " is-pinned" : ""}`}
@@ -1361,24 +1425,33 @@ export function SessionsSidebar(props: {
                       type="button"
                       className="session-group-head"
                       data-testid={`session-group-toggle-${group.key}`}
-                      aria-expanded={!isCollapsed}
+                      aria-haspopup={emptyProject ? "menu" : undefined}
+                      aria-expanded={emptyProject ? !!menu : !isCollapsed}
                       onContextMenu={
-                        folder
+                        hasMenu
                           ? (event) => {
                               event.preventDefault();
                               showActions(event.currentTarget, {
-                                path: folder,
+                                group: group.key,
                                 point: { x: event.clientX, y: event.clientY },
                               });
                             }
                           : undefined
                       }
                       title={
-                        isCollapsed
-                          ? t("sessions.group.expand", { group: label })
-                          : t("sessions.group.collapse", { group: label })
+                        emptyProject
+                          ? menuLabel
+                          : isCollapsed
+                            ? t("sessions.group.expand", { group: label })
+                            : t("sessions.group.collapse", { group: label })
                       }
-                      onClick={() => {
+                      onClick={(event) => {
+                        if (emptyProject) {
+                          showActions(event.currentTarget, {
+                            group: group.key,
+                          });
+                          return;
+                        }
                         if (!group.rows.length) {
                           pagesRequested.current = 0;
                           setOpening(
@@ -1404,39 +1477,14 @@ export function SessionsSidebar(props: {
                       }}
                     >
                       <span className="session-group-label">{label}</span>
-                      <Chevron
-                        open={!isCollapsed}
-                        className="session-group-caret"
-                      />
+                      {!emptyProject && (
+                        <Chevron
+                          open={!isCollapsed}
+                          className="session-group-caret"
+                        />
+                      )}
                     </button>
-                    {props.archive && group.key.startsWith("project:") && (
-                      <button
-                        type="button"
-                        className="session-group-new"
-                        data-testid={`project-export-${group.key.slice(8)}`}
-                        title={t("projectArchive.exportAction")}
-                        aria-label={t("projectArchive.exportAction")}
-                        onClick={() =>
-                          selectProjectArchive({
-                            kind: "export",
-                            id: group.key.slice(8),
-                          })
-                        }
-                      >
-                        <svg
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.7"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path d="M12 3v12m-4-4 4 4 4-4M5 17v3h14v-3" />
-                        </svg>
-                      </button>
-                    )}
-                    {folder && (
+                    {hasMenu && (
                       <button
                         type="button"
                         className="session-row-menu-trigger"
@@ -1444,7 +1492,9 @@ export function SessionsSidebar(props: {
                         onClick={(event) => {
                           if (menu) setActions(null);
                           else
-                            showActions(event.currentTarget, { path: folder });
+                            showActions(event.currentTarget, {
+                              group: group.key,
+                            });
                         }}
                         title={menuLabel}
                         aria-label={menuLabel}
@@ -1465,15 +1515,7 @@ export function SessionsSidebar(props: {
                           setActions(null);
                           menu.trigger.focus({ preventScroll: true });
                         }}
-                        items={[
-                          {
-                            key: "import",
-                            label: t("sessions.archive.importAction"),
-                            testId: `session-group-import-${group.key}`,
-                            onPick: () =>
-                              selectArchive({ kind: "import", cwd: menu.path }),
-                          },
-                        ]}
+                        items={groupActions(group, projectId)}
                       />
                     )}
                     {newChat ? (

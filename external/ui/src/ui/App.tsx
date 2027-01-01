@@ -1606,9 +1606,6 @@ export function App() {
   );
   const archiveReserved = useRef(false);
   const [pendingZipImport, setPendingZipImport] = useState<{ file?: File }>();
-  const [pendingProjectExport, setPendingProjectExport] = useState<{
-    id: string;
-  }>();
   useEffect(() => {
     const receive = (event: Event) => {
       event.preventDefault();
@@ -1624,26 +1621,8 @@ export function App() {
       setPendingZipImport(detail instanceof File ? { file: detail } : {});
       setSessionsOpen(true);
     };
-    const exportProject = (event: Event) => {
-      const id = (event as CustomEvent<unknown>).detail;
-      if (typeof id !== "string" || !id) return;
-      if (
-        archiveReserved.current ||
-        document.querySelector(".session-archive-dialog[open]")
-      ) {
-        window.alert(t("projectArchive.alreadyOpen"));
-        return;
-      }
-      archiveReserved.current = true;
-      setPendingProjectExport({ id });
-      setSessionsOpen(true);
-    };
     window.addEventListener("coddy:import-zip", receive);
-    window.addEventListener("coddy:export-project", exportProject);
-    return () => {
-      window.removeEventListener("coddy:import-zip", receive);
-      window.removeEventListener("coddy:export-project", exportProject);
-    };
+    return () => window.removeEventListener("coddy:import-zip", receive);
   }, [t]);
   // The environment this app was started on. A switch to another remote
   // starts another app (EnvScope), so an answer that lands here after one is
@@ -9466,12 +9445,6 @@ export function App() {
           onImportZipHandled: () => {
             setPendingZipImport(undefined);
           },
-        }
-      : {}),
-    ...(pendingProjectExport
-      ? {
-          exportProject: pendingProjectExport,
-          onExportProjectHandled: () => setPendingProjectExport(undefined),
         }
       : {}),
     archive: {

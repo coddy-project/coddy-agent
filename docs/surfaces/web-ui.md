@@ -793,7 +793,7 @@ Run `npm run check:git` in `external/ui` after building with `http,ui`. The chec
 
 ## Session list
 
-The **History** filter menu offers **Import ZIP** even when History is empty and **Export project** for a saved project. A session ZIP opens the existing session import dialog; a project or source ZIP opens the project import preview. The selected node owns the operation. For the project archive options and destination, see [Projects](../features/workspace-groups.md).
+In **History**, group chats by project or folder and choose **Export project** from the heading's **⋮** menu. If the project has no chats, select it in the filter menu first. The filter menu also offers **Import project**, even when History is empty. A session ZIP opens the existing session import dialog; a project or source ZIP opens the project import preview. The selected node owns the operation. For the project archive options and destination, see [Projects](../features/workspace-groups.md).
 
 In **History**, choose **Export** from the saved chat row's **⋮** menu to open **Export session**. To import, select **Group by → Folder** and choose **Import session** from **⋮** immediately to the left of **+** in the folder heading. The **Import session** dialog fills in the full folder path and defaults to **No project** in the **Project** field. Selecting a saved project fills in its primary folder from the server. Selecting **No project** restores the original folder. See [Session export](../features/session-export.md#transfer-a-session-archive) for exporting and importing archives, including what to do when History is empty.
 

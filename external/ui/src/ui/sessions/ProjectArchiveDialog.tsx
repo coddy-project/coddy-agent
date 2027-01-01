@@ -10,7 +10,8 @@ import type { HistoryProject } from "./projectFilter";
 
 export type ProjectArchiveIntent =
   | { kind: "import"; file?: File }
-  | { kind: "export"; id?: string };
+  | { kind: "export"; id: string }
+  | { kind: "export"; projects: HistoryProject[] };
 
 export type ProjectArchiveInfo = {
   kind: "project" | "source";
@@ -101,7 +102,6 @@ const MAX_BUFFERED = 64 * 1024 * 1024;
 export function ProjectArchiveDialog({
   intent,
   node,
-  projects,
   models,
   request,
   onClose,
@@ -112,7 +112,6 @@ export function ProjectArchiveDialog({
 }: {
   intent: ProjectArchiveIntent;
   node: string;
-  projects: HistoryProject[] | undefined;
   models: string[];
   request: ArchiveRequest;
   onClose: () => void;
@@ -128,9 +127,7 @@ export function ProjectArchiveDialog({
   const [file, setFile] = useState(
     intent.kind === "import" ? intent.file : undefined,
   );
-  const [id, setId] = useState(
-    intent.kind === "export" ? (intent.id ?? "") : "",
-  );
+  const [id, setId] = useState("id" in intent ? intent.id : "");
   const [source, setSource] = useState(false);
   const [dotfiles, setDotfiles] = useState(false);
   const [preview, setPreview] = useState<ProjectArchiveInfo>();
@@ -390,25 +387,27 @@ export function ProjectArchiveDialog({
         )}
         {!importing && (
           <>
-            <label className="settings-field settings-label">
-              {t("projectArchive.project")}
-              <select
-                className="settings-input"
-                value={id}
-                disabled={busy || deleting}
-                onChange={(e) => {
-                  setId(e.target.value);
-                  invalidate();
-                }}
-              >
-                <option value="">{t("projectArchive.selectProject")}</option>
-                {projects?.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {"projects" in intent && (
+              <label className="settings-field settings-label">
+                {t("projectArchive.project")}
+                <select
+                  className="settings-input"
+                  value={id}
+                  disabled={busy || deleting}
+                  onChange={(e) => {
+                    setId(e.target.value);
+                    invalidate();
+                  }}
+                >
+                  <option value="">{t("projectArchive.selectProject")}</option>
+                  {intent.projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
               <input
                 type="checkbox"

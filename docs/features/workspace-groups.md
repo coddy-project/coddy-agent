@@ -56,15 +56,15 @@ When you group History by project, you can press **+** next to a project name as
 
 ## Transfer a project ZIP
 
-Use the **History** filter menu to export a saved project or import a ZIP, including when History is empty. The selected node owns the operation. For a single chat, see [Session export](session-export.md#transfer-a-session-archive).
+In **History**, choose **Group by → Projects** or **Group by → Folder**, then open **⋮** beside the project or folder name. If the project has no chats, select it under **Projects** in the filter menu to show its heading. For a folder with chats from several projects, Coddy asks which one to export. For a single chat, see [Session export](session-export.md#transfer-a-session-archive).
 
-![History filter menu](../assets/workspace-groups/project-archive-filters-dark-1280.png)
+![Project menu in History](../assets/workspace-groups/project-archive-menu-dark-1280.png)
 
-*Import ZIP and Export project appear in the menu beside History search.*
+*The project menu offers **Import session** and **Export project**.*
 
-1. Choose **Export project**, select the project and check the preview. The full project ZIP includes eligible files and saved chats, including archived chats. Choose **Source files only** for a plain source ZIP without chats. In that mode, select **Include hidden files except excluded paths** to include ordinary dotfiles;
+1. Choose **Export project**. If prompted, select the project and click **Preview archive**. The full project ZIP includes eligible files and saved chats, including archived chats. Choose **Source files only** for a plain source ZIP without chats. In that mode, select **Include hidden files except excluded paths** to include ordinary dotfiles;
 2. Check the roots, file and chat counts, exclusions, warnings and blocked items. Wait for busy chats and resolve blocked roots before exporting. Select **Export** to download the ZIP;
-3. On the destination node, choose **Import ZIP**, select the file and preview it. For a project or source ZIP, choose a project name and optionally a destination model. If the name already exists, choose another. Import creates a new project; choose whether to open it or its restored chat. A session ZIP opens the existing session import dialog instead.
+3. On the destination node, open the **History** filter menu and choose **Import project**. This works even when History is empty. Select the ZIP and preview it. For a project or source ZIP, choose a project name and optionally a destination model. If the name already exists, choose another. Import creates a new project; choose whether to open it or its restored chat. A session ZIP opens the existing session import dialog instead.
 
 ![Project archive export and import flow](../assets/diagrams/project-archive.png)
 

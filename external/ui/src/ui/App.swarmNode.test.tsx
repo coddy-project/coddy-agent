@@ -781,7 +781,7 @@ test("native ZIP preview stays on the authenticated full relay mount and cancels
     const competing = vi.spyOn(window, "alert").mockImplementation(() => {});
     act(() =>
       window.dispatchEvent(
-        new CustomEvent("coddy:export-project", { detail: PROJECT_ID }),
+        new CustomEvent("coddy:import-zip", { detail: file, cancelable: true }),
       ),
     );
     expect(competing).toHaveBeenCalledOnce();

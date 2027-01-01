@@ -434,6 +434,10 @@ it("keeps just one actions menu when keyboard focus moves to a session", () => {
 
 it("opens the folder menu at the pointer without folding the group or starting a transfer", () => {
   const { request } = renderHistory("workspace");
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/coddy/workspace/groups",
+  ]);
+  request.mockClear();
   const heading = screen.getByTestId(
     "session-group-toggle-cwd:/work/Project B",
   );

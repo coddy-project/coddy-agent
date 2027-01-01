@@ -2299,7 +2299,7 @@ export const messagesEn: Record<string, string> = {
 
   "projectArchive.alreadyOpen":
     "Close the current ZIP dialog before choosing another file.",
-  "projectArchive.import": "Import ZIP",
+  "projectArchive.import": "Import project",
   "projectArchive.export": "Export project",
   "projectArchive.project": "Project",
   "projectArchive.selectProject": "Select a project",
@@ -2324,8 +2324,6 @@ export const messagesEn: Record<string, string> = {
   "projectArchive.openProject": "Open project",
   "projectArchive.locked":
     "Leave the locked workspace before opening this project.",
-  "projectArchive.importAction": "Import ZIP",
-  "projectArchive.exportAction": "Export project",
   "sessions.archive.importAction": "Import session",
   "sessions.archive.exportAction": "Export",
   "sessions.archive.import": "Import session",
@@ -2478,6 +2476,7 @@ export const messagesEn: Record<string, string> = {
   "sessions.group.project": "Projects",
   "sessions.group.noProject": "No project",
   "sessions.group.tag": "Tag",
+  "sessions.group.projectMenu": "Actions for project {group}",
   "sessions.group.menu": "Actions for {group}",
   "sessions.group.newChatHere": "New chat in {folder}",
   "sessions.group.today": "Today",
