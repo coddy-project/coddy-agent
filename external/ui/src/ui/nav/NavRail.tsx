@@ -930,7 +930,14 @@ export function NavRail(props: {
                       role="menuitem"
                       className="rail-more-item"
                       data-testid="nav-chat-terminal"
+                      aria-disabled={!!phone.terminalReason}
+                      aria-describedby={
+                        phone.terminalReason
+                          ? "phone-terminal-reason"
+                          : undefined
+                      }
                       onClick={() => {
+                        if (phone.terminalReason) return;
                         setMoreOpen(false);
                         phone.terminal?.();
                       }}
@@ -939,6 +946,26 @@ export function NavRail(props: {
                       <span>{t("terminal.title")}</span>
                     </button>
                   )}
+                  {phone?.terminal && phone.terminalReason ? (
+                    <p
+                      id="phone-terminal-reason"
+                      role="status"
+                      className="rail-more-reason"
+                    >
+                      {phone.terminalReason}
+                    </p>
+                  ) : null}
+                  {phone?.terminal && phone.terminalRetry ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="rail-more-item"
+                      data-testid="nav-terminal-retry"
+                      onClick={phone.terminalRetry}
+                    >
+                      {t("capability.retry")}
+                    </button>
+                  ) : null}
                   {menu.map((id, i) => {
                     if (id === "extensions")
                       return (

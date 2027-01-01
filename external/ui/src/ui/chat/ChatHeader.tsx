@@ -5,6 +5,7 @@ import { useT } from "../i18n/I18nProvider";
 import { countTasks } from "../tasks/taskStatus";
 import type { BackgroundTask } from "../tasks/types";
 import { filesShortcutLabel } from "../files/filesHotkey";
+import { GitDialog } from "./GitDialog";
 
 export function ChatHeader(props: {
   title: string;
@@ -31,6 +32,8 @@ export function ChatHeader(props: {
   /** Opens the terminal under the chat. */
   onOpenTerminal?: () => void;
   terminalOpen?: boolean;
+  terminalReason?: string | undefined;
+  onRetryTerminalCapabilities?: (() => void) | undefined;
 }) {
   const { t } = useT();
   const [editing, setEditing] = useState(false);
@@ -126,6 +129,8 @@ export function ChatHeader(props: {
             ? { onOpenTerminal: props.onOpenTerminal }
             : {})}
           terminalOpen={props.terminalOpen === true}
+          terminalReason={props.terminalReason}
+          onRetryTerminalCapabilities={props.onRetryTerminalCapabilities}
         />
       ) : null}
     </header>
@@ -143,8 +148,12 @@ function HeaderViews(props: {
   filesOpen: boolean;
   onOpenTerminal?: () => void;
   terminalOpen: boolean;
+  terminalReason?: string | undefined;
+  onRetryTerminalCapabilities?: (() => void) | undefined;
 }) {
   const { t } = useT();
+  const [terminalNotice, setTerminalNotice] = useState(false);
+  useEffect(() => setTerminalNotice(false), [props.terminalReason]);
   const { running, total } = countTasks(props.tasks);
   const live = running > 0;
   const tasksName =
@@ -206,7 +215,18 @@ function HeaderViews(props: {
             data-testid={`chat-views-${view.id}`}
             aria-pressed={view.pressed}
             aria-label={view.name}
-            onClick={view.run}
+            aria-disabled={
+              view.id === "terminal" && !!props.terminalReason
+                ? true
+                : undefined
+            }
+            onClick={() => {
+              if (view.id === "terminal" && props.terminalReason) {
+                setTerminalNotice((value) => !value);
+                return;
+              }
+              view.run();
+            }}
           >
             {/* A square with its icon or dot alone until there are counts, then
                 one line of text: the dot sits on it with vertical-align:
@@ -238,6 +258,29 @@ function HeaderViews(props: {
           </span>
         </span>
       ))}
+      {terminalNotice && props.terminalReason ? (
+        <GitDialog
+          title={t("terminal.open")}
+          onClose={() => setTerminalNotice(false)}
+        >
+          <div className="git-create-form">
+            <p className="git-dialog-description" role="status">
+              {props.terminalReason}
+            </p>
+            {props.onRetryTerminalCapabilities ? (
+              <footer className="git-dialog-actions">
+                <button
+                  type="button"
+                  className="workspace-modal-btn"
+                  onClick={props.onRetryTerminalCapabilities}
+                >
+                  {t("capability.retry")}
+                </button>
+              </footer>
+            ) : null}
+          </div>
+        </GitDialog>
+      ) : null}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import React, {
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
@@ -39,6 +40,13 @@ import {
 } from "../shellBreakpoint";
 import { useT } from "../i18n/I18nProvider";
 import { choiceProps, useChoicePopup } from "./useChoicePopup";
+import {
+  capabilityBlocked,
+  capabilityOf,
+  useCapabilities,
+  worktreeRestriction,
+  CapabilitiesRetryContext,
+} from "../capabilities";
 
 type Props = {
   context: WorkspaceContext | null;
@@ -74,6 +82,19 @@ type BranchRefresh =
 // workspace is a fact and the plate names it without these.
 export function WorkspaceChips(props: Props) {
   const { t } = useT();
+  const capabilities = useCapabilities();
+  const retryCapabilities = useContext(CapabilitiesRetryContext);
+  const gitStatus = capabilityOf(capabilities, "git");
+  const worktreeStatus = capabilityOf(capabilities, "worktree");
+  const gitCliStatus = capabilityOf(capabilities, "gitCli");
+  const unavailable =
+    capabilities.status === "loading" || capabilities.status === "failed"
+      ? capabilities.status
+      : null;
+  const gitCliBlocked = !!unavailable || capabilityBlocked(gitCliStatus);
+  const gitBlocked = !!unavailable || capabilityBlocked(gitStatus);
+  const worktreeBlocked = gitBlocked || capabilityBlocked(worktreeStatus);
+  const pickRestriction = worktreeRestriction(capabilities, props.worktreePref);
   const [gitDialog, setGitDialog] = useState<"create" | "graph" | null>(null);
   const folderTrigger = useRef<HTMLButtonElement>(null);
   const branchTrigger = useRef<HTMLButtonElement>(null);
@@ -199,6 +220,13 @@ export function WorkspaceChips(props: Props) {
 
   const showBranch = branchChipVisible(ctx);
   const worktreeActive = isWorktreeBadgeActive(ctx, props.worktreePref);
+  const worktreeHint = ctx.is_worktree
+    ? t("workspace.worktreeActiveTitle")
+    : worktreeBlocked
+      ? t(
+          `capability.${unavailable ?? (gitBlocked ? gitStatus : worktreeStatus)}`,
+        )
+      : t("workspace.worktreeInactiveTitle");
 
   return (
     <div className="workspace-bar-picks">
@@ -220,7 +248,12 @@ export function WorkspaceChips(props: Props) {
           className={`workspace-bar-item workspace-bar-branch workspace-bar-pick${menuOpen === "branch" ? " is-open" : ""}`}
           data-testid="composer-branch-chip"
           ref={branchTrigger}
-          title={ctx.branch || t("workspace.detached")}
+          disabled={gitBlocked}
+          title={
+            gitBlocked
+              ? t(`capability.${unavailable ?? gitStatus}`)
+              : ctx.branch || t("workspace.detached")
+          }
           aria-label={`${t("workspace.branchPicker")}: ${ctx.branch || t("workspace.detached")}`}
           {...menu.triggerProps("branch", "dialog")}
         >
@@ -236,25 +269,37 @@ export function WorkspaceChips(props: Props) {
         <label
           className={`workspace-bar-check${worktreeActive ? " is-active" : ""}${ctx.is_worktree ? " is-locked" : ""}`}
           data-testid="composer-worktree-chip"
-          title={
-            ctx.is_worktree
-              ? t("workspace.worktreeActiveTitle")
-              : t("workspace.worktreeInactiveTitle")
-          }
+          title={worktreeHint}
         >
           <input
             type="checkbox"
             className="workspace-bar-checkbox"
             data-testid="composer-worktree-checkbox"
             checked={worktreeActive}
-            disabled={ctx.is_worktree}
+            title={worktreeHint}
+            disabled={
+              ctx.is_worktree || (worktreeBlocked && !props.worktreePref)
+            }
             onChange={() => props.onWorktreeToggle()}
           />
           <span className="workspace-bar-text">{t("workspace.worktree")}</span>
         </label>
       ) : null}
 
-      {menuOpen && (menuUseSheet || menuAnchorRect)
+      {showBranch && capabilities.status === "failed" && retryCapabilities ? (
+        <button
+          type="button"
+          className="workspace-bar-item workspace-bar-pick"
+          onClick={retryCapabilities}
+          title={t("capability.failed")}
+        >
+          {t("capability.retry")}
+        </button>
+      ) : null}
+
+      {menuOpen &&
+      !(menuOpen === "branch" && gitBlocked) &&
+      (menuUseSheet || menuAnchorRect)
         ? createPortal(
             <>
               <button
@@ -390,6 +435,16 @@ export function WorkspaceChips(props: Props) {
                         </span>
                       ) : null}
                     </div>
+                    {worktreeBlocked || gitCliBlocked ? (
+                      <div className="workspace-branch-warning" role="status">
+                        {worktreeStatus === "missing" &&
+                        gitCliStatus === "missing"
+                          ? t("capability.gitMissing")
+                          : t(
+                              `capability.${worktreeBlocked ? worktreeStatus : gitCliStatus}`,
+                            )}
+                      </div>
+                    ) : null}
                     {refreshFailure ? (
                       <div
                         className="workspace-branch-warning"
@@ -422,11 +477,14 @@ export function WorkspaceChips(props: Props) {
                             "mode-item workspace-branch-item",
                           )}
                           title={
-                            remoteOnly
-                              ? `${name}\n${t("workspace.remoteOnlyHint")}`
-                              : name
+                            pickRestriction
+                              ? t(`capability.${pickRestriction}`)
+                              : remoteOnly
+                                ? `${name}\n${t("workspace.remoteOnlyHint")}`
+                                : name
                           }
                           data-testid={`workspace-branch-row-${name}`}
+                          disabled={!!pickRestriction}
                           onClick={() => {
                             if (name !== ctx.branch) {
                               props.onPickBranch(name, props.worktreePref);
@@ -497,6 +555,12 @@ export function WorkspaceChips(props: Props) {
                       type="button"
                       data-choice-action
                       className="mode-item workspace-git-action"
+                      disabled={gitCliBlocked}
+                      title={
+                        gitCliBlocked
+                          ? t(`capability.${unavailable ?? gitCliStatus}`)
+                          : undefined
+                      }
                       onClick={() => {
                         closeMenu(false);
                         setGitDialog("graph");
@@ -520,13 +584,13 @@ export function WorkspaceChips(props: Props) {
           )
         : null}
 
-      {gitDialog === "create" && props.onCreateBranch ? (
+      {!gitBlocked && gitDialog === "create" && props.onCreateBranch ? (
         <CreateBranchDialog
           onCreate={props.onCreateBranch}
           onClose={closeGitDialog}
         />
       ) : null}
-      {gitDialog === "graph" ? (
+      {!gitBlocked && !gitCliBlocked && gitDialog === "graph" ? (
         <GitGraphDialog path={ctx.path} onClose={closeGitDialog} />
       ) : null}
       <WorkspaceFolderModal

@@ -486,6 +486,20 @@
   cursor: pointer;
 }
 
+.rail-more-item[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
+.rail-more-reason {
+  max-width: 210px;
+  margin: 0 12px 4px;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .rail-more-item .rail-nav-icon {
   width: 18px;
   justify-content: center;

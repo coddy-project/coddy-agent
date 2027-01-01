@@ -11,18 +11,21 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import * as breakpoints from "../shellBreakpoint";
 import { ChatScreen } from "./ChatScreen";
+import { CapabilitiesContext, capabilitiesOfInfo } from "../capabilities";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   browse.mockClear();
   openTerminal.mockClear();
+  retryTerminal.mockClear();
   openTasks.mockClear();
   document.cookie = "coddy_phone_title_hidden=; Path=/; Max-Age=0";
   delete document.documentElement.dataset.telegramMiniApp;
 });
 
 const browse = vi.fn();
+const retryTerminal = vi.fn();
 const openTerminal = vi.fn();
 const openTasks = vi.fn();
 const plain = {
@@ -51,6 +54,7 @@ function chat(
       onWorkspacePickFolder={() => {}}
       onOpenFiles={browse}
       onOpenTerminal={openTerminal}
+      onRetryTerminalCapabilities={retryTerminal}
       backgroundTasks={tasks}
       onOpenBackgroundTasks={openTasks}
       items={
@@ -80,6 +84,68 @@ test("More offers Background tasks without a chat canvas shortcut", () => {
   expect(openTasks).toHaveBeenCalledOnce();
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.getByDisplayValue("Keep this draft")).toBeInTheDocument();
+});
+
+test("phone More follows the target terminal capability and explains a denial", () => {
+  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
+  const { rerender } = render(
+    <CapabilitiesContext.Provider
+      value={{ status: "ready", terminal: "available" }}
+    >
+      {app("sess_a")}
+    </CapabilitiesContext.Provider>,
+  );
+  fireEvent.click(screen.getByTestId("nav-more"));
+  expect(screen.getByTestId("nav-chat-terminal")).toBeVisible();
+  for (const capabilities of [
+    {},
+    { terminal: "unknown" },
+    { terminal: "future" },
+  ]) {
+    rerender(
+      <CapabilitiesContext.Provider
+        value={capabilitiesOfInfo({ capabilities })}
+      >
+        {app("sess_a")}
+      </CapabilitiesContext.Provider>,
+    );
+    expect(screen.getByTestId("nav-chat-terminal")).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  }
+  rerender(
+    <CapabilitiesContext.Provider
+      value={{ status: "ready", terminal: "policy" }}
+    >
+      {app("sess_a")}
+    </CapabilitiesContext.Provider>,
+  );
+  expect(screen.getByTestId("nav-chat-terminal")).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(
+    screen.getByText("This action is blocked by host policy."),
+  ).toBeVisible();
+  fireEvent.click(screen.getByTestId("nav-chat-terminal"));
+  expect(screen.getByTestId("nav-chat-terminal")).toBeVisible();
+  rerender(
+    <CapabilitiesContext.Provider value={{ status: "failed" }}>
+      {app("sess_a")}
+    </CapabilitiesContext.Provider>,
+  );
+  expect(screen.getByText(/Could not check this server/)).toBeVisible();
+  fireEvent.click(screen.getByTestId("nav-terminal-retry"));
+  expect(retryTerminal).toHaveBeenCalled();
+  rerender(
+    <CapabilitiesContext.Provider value={{ status: "legacy" }}>
+      {app("sess_a")}
+    </CapabilitiesContext.Provider>,
+  );
+  fireEvent.click(screen.getByRole("menuitem", { name: "Terminal" }));
+  expect(openTerminal).toHaveBeenCalledTimes(1);
 });
 
 test("More opens the terminal in a phone chat even with the title hidden", () => {

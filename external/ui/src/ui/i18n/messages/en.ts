@@ -11,6 +11,17 @@ export const messagesEn: Record<string, string> = {
   ...canvasDraw,
   ...canvasAsk,
   ...toolPreviews,
+  "capability.missing": "This server could not find the required executable.",
+  "capability.gitMissing":
+    "This server needs Git for commit history and worktrees.",
+  "capability.policy": "This action is blocked by host policy.",
+  "capability.forbidden": "Your account is not permitted to use this action.",
+  "capability.unsupported": "This server build does not support this action.",
+  "capability.loading":
+    "Checking this server's capabilities. Try again shortly.",
+  "capability.retry": "Retry capability check",
+  "capability.failed":
+    "Could not check this server's capabilities. Reconnect and try again.",
   "settings.privacyPolicy": "Privacy policy",
   "bugReport.title": "Report a bug",
   "bugReport.notice":
@@ -1773,9 +1784,8 @@ export const messagesEn: Record<string, string> = {
   "onboarding.provider.compatible.description":
     "Ollama, LM Studio, DeepSeek, Groq or any endpoint of your own",
   "onboarding.provider.acp.description":
-    "An agent of your own on this machine: Claude Code, Codex, Gemini",
-  "onboarding.provider.cursor.description":
-    "Cursor CLI agent on this machine (agent login first)",
+    "Run Claude Code, Codex or Gemini on the selected server",
+  "onboarding.provider.cursor.description": "Cursor CLI on the selected server",
   "onboarding.provider.kimi.description":
     "Kimi Code API key or sign-in, or Kimi Platform API key",
   "kimiAuth.unsaved":
@@ -1832,7 +1842,7 @@ export const messagesEn: Record<string, string> = {
   "onboarding.apiBase": "API base URL",
   "onboarding.command": "Command",
   "onboarding.commandHint":
-    "The program that speaks ACP on this machine, with its arguments. It signs itself in; Coddy stores no key for it.",
+    "Enter the ACP command and its arguments for the selected server. The program signs itself in. Coddy stores no key for it.",
   "onboarding.commandRequired":
     "Enter the command to run before testing or saving this agent.",
   "onboarding.apiBaseRequired":

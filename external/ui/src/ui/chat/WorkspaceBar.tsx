@@ -16,6 +16,11 @@ import {
 } from "../extensions/workspace";
 import { WorkspaceChips } from "./WorkspaceChips";
 import { WorkspaceGroupControl } from "./WorkspaceGroupControl";
+import {
+  capabilityBlocked,
+  capabilityOf,
+  useCapabilities,
+} from "../capabilities";
 
 export { middleTruncate } from "./workspaceContext";
 
@@ -53,6 +58,13 @@ export function WorkspaceBar(props: {
   groupControl?: ReactNode;
 }) {
   const { t, tp } = useT();
+  const capabilities = useCapabilities();
+  const gitCliStatus = capabilityOf(capabilities, "gitCli");
+  const unavailable =
+    capabilities.status === "loading" || capabilities.status === "failed"
+      ? capabilities.status
+      : null;
+  const gitCliBlocked = !!unavailable || capabilityBlocked(gitCliStatus);
   const [graphOpen, setGraphOpen] = useState(false);
   const ctx = props.context;
   const locked = useSyncExternalStore(
@@ -117,11 +129,17 @@ export function WorkspaceBar(props: {
               className="workspace-bar-item workspace-bar-branch workspace-bar-pick"
               aria-label={`${t("git.graph")}: ${branch}`}
               aria-haspopup="dialog"
+              disabled={gitCliBlocked}
               onClick={() => setGraphOpen(true)}
               title={
-                ctx.is_worktree
-                  ? t("workspaceBar.worktreeTitle", { path: ctx.path, branch })
-                  : t("workspaceBar.branchTitle", { branch })
+                gitCliBlocked
+                  ? t(`capability.${unavailable ?? gitCliStatus}`)
+                  : ctx.is_worktree
+                    ? t("workspaceBar.worktreeTitle", {
+                        path: ctx.path,
+                        branch,
+                      })
+                    : t("workspaceBar.branchTitle", { branch })
               }
               data-testid="workspace-bar-branch"
             >
@@ -141,7 +159,7 @@ export function WorkspaceBar(props: {
         />
       ) : null}
       {props.goal}
-      {graphOpen ? (
+      {graphOpen && !gitCliBlocked ? (
         <GitGraphDialog path={ctx.path} onClose={() => setGraphOpen(false)} />
       ) : null}
       {showEdits && totals ? (

@@ -50,6 +50,12 @@ https://github.com/user-attachments/assets/604d01bb-b730-4ca5-9955-a7a593891054
 
 ## First-run onboarding
 
+The provider picker and **Settings** use the [capabilities of the selected node](../reference/http-api.md#capabilities-of-the-selected-node). An Android phone can control a server that has Cursor even when the on-device agent blocks external providers. If the server cannot find a default command, check its installation on that server or choose another provider. A custom command can still work. A host policy that blocks external commands also applies to custom commands.
+
+Older servers may omit this information. Coddy keeps the existing controls and lets the server check the operation. Switching servers or reconnecting refreshes the checks. If a remote stops responding, reconnect to that server. Choosing Local changes where the next action runs.
+
+![Cursor on a server that could not find the default command](../assets/web-ui/node-capabilities-missing-dark-1280.png)
+
 ![The provider picker with Cursor selected](../assets/web-ui/onboarding-provider-dark-1280.png)
 
 *The provider picker on a fresh Coddy home, with Cursor selected (Dark, 1280 px).*
@@ -1723,7 +1729,7 @@ A held project hooks file surfaces in the transcript as a **notice-level system 
 
 A chat has four views beside the conversation: **Files**, **Terminal**, **Tasks** and **Edits**. On tablets, desktops and in Telegram, the chat header has Terminal and Tasks buttons. At any width, select the folder above the composer to open Files. If there is no folder button, as in archived and child chats, use **Files** in the header. The Tasks button shows the running and total counts when tasks exist. Git's count on the [plate over the composer](#the-plate-over-the-composer) opens Edits.
 
-In the compact phone layout outside Telegram, the title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. In an existing chat, **More → Terminal** is available whether the title is visible or hidden.
+In the compact phone layout outside Telegram, the title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. In an existing chat, **More → Terminal** stays visible even when the title is hidden. If the selected node lacks a shell, the menu explains why the terminal is unavailable. Without the `git` executable you cannot create a worktree, but built-in Git operations remain available.
 
 ![A running chat with Terminal and Tasks in the header and the workspace plate over the composer](../assets/views-toolbar-dark-1280.png)
 

@@ -1,5 +1,14 @@
 import { desktopFrame, useDesktopFrameVisible } from "./useDesktopFrameVisible";
 import {
+  CapabilitiesContext,
+  CapabilitiesRetryContext,
+  capabilitiesOfInfo,
+  capabilityBlocked,
+  capabilityOf,
+  worktreeRestriction,
+  type Capabilities,
+} from "./capabilities";
+import {
   createDesktopEventRefresh,
   createDesktopSnapshotGate,
 } from "./desktopEventRefresh";
@@ -2050,6 +2059,14 @@ export function App() {
    * session snapshot, and offers a toolset only while there is a preset.
    */
   const [serverToolsets, setServerToolsets] = useState<string[]>([]);
+  const [capabilities, setCapabilitiesState] = useState<Capabilities>({
+    status: "loading",
+  });
+  const capabilitiesRef = useRef<Capabilities>({ status: "loading" });
+  const setCapabilities = (value: Capabilities) => {
+    capabilitiesRef.current = value;
+    setCapabilitiesState(value);
+  };
   /** The viewed session's toolset and its choices, from its settings snapshot. */
   const [sessionToolset, setSessionToolset] = useState<{
     sid: string;
@@ -2089,14 +2106,25 @@ export function App() {
    * a stale mode runs the first turn under a mode nobody chose.
    */
   const readServerPermissionMode = useStableHandler(() => {
+    if (!isAppEnvironment()) return Promise.resolve();
     const read = ++serverPermissionReadRef.current;
     serverPermissionModeRef.current = null;
+    setCapabilities({ status: "loading" });
     const reading = fetch("/coddy/info", {
       headers: { Accept: "application/json" },
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        if (res.status === 404) return {}; // The route predates capability-aware nodes.
+        if (!res.ok) throw new Error("info request failed");
+        return res.json();
+      })
       .then((info: unknown) => {
         if (read === serverPermissionReadRef.current && isAppEnvironment()) {
+          const nextCapabilities = capabilitiesOfInfo(info);
+          setCapabilities(nextCapabilities);
+          if (capabilityBlocked(capabilityOf(nextCapabilities, "terminal"))) {
+            setTerminalOpen(false);
+          }
           const selected = productOfInfo(info);
           setProduct((prev) =>
             JSON.stringify(prev) === JSON.stringify(selected) ? prev : selected,
@@ -2108,7 +2136,12 @@ export function App() {
         }
         return permissionModeOfInfo(info);
       })
-      .catch(() => null)
+      .catch(() => {
+        if (read === serverPermissionReadRef.current && isAppEnvironment()) {
+          setCapabilities({ status: "failed" });
+        }
+        return null;
+      })
       .then((mode) => {
         if (read !== serverPermissionReadRef.current || !isAppEnvironment()) {
           return;
@@ -2779,7 +2812,6 @@ export function App() {
           ? {
               ...ctx,
               branch: picked.branch,
-              is_worktree: Boolean(picked.worktree),
             }
           : ctx,
       });
@@ -2833,6 +2865,14 @@ export function App() {
 
   const refreshWorkspaceBranches =
     useCallback(async (): Promise<WorkspaceBranchFetch | null> => {
+      const caps = capabilitiesRef.current;
+      if (
+        !isAppEnvironment() ||
+        caps.status === "loading" ||
+        caps.status === "failed" ||
+        capabilityBlocked(capabilityOf(caps, "git"))
+      )
+        return { status: "failed" };
       const sid = sessionId.trim();
       const path = sid ? "" : (pendingWorkspaceRef.current?.path ?? "");
       const gen = ++workspaceCtxGenRef.current;
@@ -2852,6 +2892,7 @@ export function App() {
         const { fetch: outcome, ...ctx } = body;
         // Another chat or another folder since: the list this was for is gone.
         const stillHere =
+          isAppEnvironment() &&
           viewedSessionRef.current.trim() === sid &&
           (sid || (pendingWorkspaceRef.current?.path ?? "") === path);
         if (!stillHere) {
@@ -2878,7 +2919,6 @@ export function App() {
             ? {
                 ...ctx,
                 branch: picked.branch,
-                is_worktree: Boolean(picked.worktree),
               }
             : ctx,
         });
@@ -2971,6 +3011,20 @@ export function App() {
   }, [sessionId, refreshHomeWorkspace]);
 
   async function createWorkspaceBranch(branch: string): Promise<void> {
+    const caps = capabilitiesRef.current;
+    const status =
+      caps.status === "loading" || caps.status === "failed"
+        ? caps.status
+        : capabilityOf(caps, "git");
+    if (
+      !isAppEnvironment() ||
+      status === "loading" ||
+      status === "failed" ||
+      capabilityBlocked(status)
+    )
+      throw new Error(
+        t(`capability.${!isAppEnvironment() ? "failed" : status}`),
+      );
     const sid = sessionId.trim();
     const path = workspaceCtx?.path;
     if (!path) throw new Error(t("git.createFailed"));
@@ -2999,6 +3053,7 @@ export function App() {
     const ctx = (await response.json()) as WorkspaceContext;
     if (
       pick !== workspacePickRef.current ||
+      !isAppEnvironment() ||
       viewedSessionRef.current.trim() !== sid
     )
       return;
@@ -3076,7 +3131,6 @@ export function App() {
               ctx: {
                 ...prev.ctx,
                 branch: nextBranch,
-                is_worktree: Boolean(payload.worktree),
               },
             }
           : prev,
@@ -3089,6 +3143,11 @@ export function App() {
     branch?: string;
     worktree?: boolean;
   }) {
+    if (
+      !isAppEnvironment() ||
+      worktreeRestriction(capabilitiesRef.current, payload.worktree === true)
+    )
+      return;
     const sid = sessionId.trim();
     if (!sid) {
       await applyNewChatWorkspace(payload);
@@ -3119,6 +3178,12 @@ export function App() {
     }
   }
 
+  function workspaceFailure(reason: string) {
+    return t("app.workspacePrepareFailed", {
+      reason: reason.replace(/\.$/, ""),
+    });
+  }
+
   // Applies pre-session workspace choices to the freshly created session id
   // right before the first send. Answers why it could not, or null: a send
   // whose folder or branch did not take is not sent into another workspace
@@ -3133,6 +3198,21 @@ export function App() {
     tab?: WorkspaceTab | null,
   ): Promise<string | null> {
     let pending = pick;
+    const restriction = () => {
+      if (!isAppEnvironment()) return t("capability.failed");
+      const reason = worktreeRestriction(
+        capabilitiesRef.current,
+        Boolean(
+          pending?.worktree ||
+          (worktreePref &&
+            workspaceCtx?.is_git_repo &&
+            !workspaceCtx.is_worktree),
+        ),
+      );
+      return reason ? t(`capability.${reason}`) : null;
+    };
+    const initialRestriction = restriction();
+    if (initialRestriction) return initialRestriction;
     if (lookup && !pick?.branch && lookup.path === (pick?.path ?? "")) {
       try {
         // Retry a failed preview once, without falling through to an unknown folder.
@@ -3179,6 +3259,7 @@ export function App() {
         return null;
       };
       if (pending?.path) {
+        if (!isAppEnvironment()) return t("capability.failed");
         const failed = await applied(
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
@@ -3192,6 +3273,8 @@ export function App() {
         if (failed) return failed;
       }
       if (pending?.branch) {
+        const blocked = restriction();
+        if (blocked) return blocked;
         const failed = await applied(
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
@@ -3207,6 +3290,7 @@ export function App() {
       if (prepareGroup) {
         const group = await prepareGroup();
         if (!group) return t("toolAction.cancelled");
+        if (!isAppEnvironment()) return t("capability.failed");
         const failed = await applied(
           await fetch(`/coddy/sessions/${encodeURIComponent(sid)}/workspace`, {
             method: "POST",
@@ -7364,9 +7448,7 @@ export function App() {
           naming?.cancel();
           setSessions((prev) => prev.filter((row) => row.id !== sid));
           migrateWorkspaceAtRecents(sid, WORKSPACE_AT_RECENTS_NO_SESSION_KEY);
-          setStartNotice(
-            t("app.workspacePrepareFailed", { reason: workspaceFailed }),
-          );
+          setStartNotice(workspaceFailure(workspaceFailed));
           const viewing = viewedSessionIdRef.current.trim();
           if (opts?.restoreOnRefusal) {
             const files = opts.files ?? [];
@@ -7501,9 +7583,17 @@ export function App() {
       const meta: Record<string, unknown> = { surface: "webui" };
       if (
         workspaceCtx?.is_git_repo &&
-        (worktreePref || workspaceCtx.is_worktree)
-      )
+        (workspaceCtx.is_worktree || worktreePref)
+      ) {
+        // A refresh may have finished while the draft's attachments were read.
+        const reason = worktreeRestriction(
+          capabilitiesRef.current,
+          !workspaceCtx.is_worktree,
+        );
+        if (reason)
+          throw new Error(workspaceFailure(t(`capability.${reason}`)));
         meta.worktree = true;
+      }
       // The turn's @coddy: mentions and the agent's documentation tools
       // follow the interface's language (webui_prompt.go, langFromHTTP).
       meta.lang = locale;
@@ -10442,7 +10532,20 @@ export function App() {
               filesOpen ? closeFilesWindow() : openFilesWindow()
             }
             filesOpen={filesOpen}
-            onOpenTerminal={() => setTerminalOpen((open) => !open)}
+            onOpenTerminal={() => {
+              if (!isAppEnvironment()) return;
+              const caps = capabilitiesRef.current;
+              if (
+                caps.status === "loading" ||
+                caps.status === "failed" ||
+                capabilityBlocked(capabilityOf(caps, "terminal"))
+              )
+                return;
+              setTerminalOpen((open) => !open);
+            }}
+            onRetryTerminalCapabilities={() => {
+              void readServerPermissionMode();
+            }}
             terminalOpen={terminalOpen}
             backgroundTasks={sessionTasks}
             onOpenBackgroundTasks={openTasksFromNav}
@@ -10500,12 +10603,13 @@ export function App() {
             }
             onWorkspaceCreateBranch={createWorkspaceBranch}
             onWorkspaceRefreshBranches={refreshWorkspaceBranches}
-            onWorktreeToggle={() =>
-              setWorktreePref((v) => {
-                writeWorktreePref(!v);
-                return !v;
-              })
-            }
+            onWorktreeToggle={() => {
+              const pending = pendingWorkspaceRef.current;
+              if (pending?.branch)
+                setPendingWorkspace({ ...pending, worktree: !worktreePref });
+              writeWorktreePref(!worktreePref);
+              setWorktreePref(!worktreePref);
+            }}
             sessionLoading={sessionLoading}
             sessionFadingOut={!!fadingRows}
             heroAccentVerb={heroAccentVerb}
@@ -10789,12 +10893,16 @@ export function App() {
     </div>
   );
   return (
-    <PanelHelpContext.Provider value={localDocs && openDocsAt}>
-      <UpdateProvider>
-        <PhoneChatToolsProvider>
-          <CanvasComposerProvider>{shell}</CanvasComposerProvider>
-        </PhoneChatToolsProvider>
-      </UpdateProvider>
-    </PanelHelpContext.Provider>
+    <CapabilitiesContext.Provider value={capabilities}>
+      <CapabilitiesRetryContext.Provider value={readServerPermissionMode}>
+        <PanelHelpContext.Provider value={localDocs && openDocsAt}>
+          <UpdateProvider>
+            <PhoneChatToolsProvider>
+              <CanvasComposerProvider>{shell}</CanvasComposerProvider>
+            </PhoneChatToolsProvider>
+          </UpdateProvider>
+        </PanelHelpContext.Provider>
+      </CapabilitiesRetryContext.Provider>
+    </CapabilitiesContext.Provider>
   );
 }

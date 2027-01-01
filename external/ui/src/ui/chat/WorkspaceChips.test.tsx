@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import React from "react";
 import { WorkspaceChips } from "./WorkspaceChips";
+import { CapabilitiesContext, CapabilitiesRetryContext } from "../capabilities";
 import type {
   WorkspaceBranchFetch,
   WorkspaceContext,
@@ -61,6 +62,125 @@ afterEach(() => {
 });
 
 describe("WorkspaceChips", () => {
+  it("disables denied git and worktree actions without changing the saved preference", () => {
+    const toggle = vi.fn();
+    render(
+      <CapabilitiesContext.Provider
+        value={{ git: "policy", worktree: "missing" }}
+      >
+        <WorkspaceChips
+          context={gitCtx}
+          worktreePref
+          onPickFolder={vi.fn()}
+          onPickBranch={vi.fn()}
+          onWorktreeToggle={toggle}
+        />
+      </CapabilitiesContext.Provider>,
+    );
+    expect(screen.getByTestId("composer-branch-chip")).toBeDisabled();
+    expect(screen.getByTestId("composer-worktree-checkbox")).not.toBeDisabled();
+    expect(screen.getByTestId("composer-worktree-checkbox")).toBeChecked();
+    expect(toggle).not.toHaveBeenCalled();
+  });
+  it("keeps basic Git when the host has no Git CLI", () => {
+    render(
+      <CapabilitiesContext.Provider
+        value={{ git: "available", gitCli: "missing", worktree: "missing" }}
+      >
+        <WorkspaceChips
+          context={gitCtx}
+          worktreePref={false}
+          onPickFolder={vi.fn()}
+          onPickBranch={vi.fn()}
+          onWorktreeToggle={vi.fn()}
+        />
+      </CapabilitiesContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId("composer-branch-chip"));
+    expect(
+      screen.getByRole("button", { name: "Commit history" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByText(
+        "This server needs Git for commit history and worktrees.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByTestId("workspace-branch-row-feature/login"),
+    ).not.toBeDisabled();
+    const checkbox = screen.getByTestId("composer-worktree-checkbox");
+    expect(checkbox).toBeDisabled();
+    expect(checkbox).toHaveAccessibleDescription(
+      "This server could not find the required executable.",
+    );
+  });
+  it("keeps the worktree preference editable but refuses a denied worktree branch pick", () => {
+    const pick = vi.fn();
+    const toggle = vi.fn();
+    render(
+      <CapabilitiesContext.Provider
+        value={{ status: "ready", git: "available", worktree: "missing" }}
+      >
+        <WorkspaceChips
+          context={gitCtx}
+          worktreePref
+          onPickFolder={vi.fn()}
+          onPickBranch={pick}
+          onWorktreeToggle={toggle}
+        />
+      </CapabilitiesContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId("composer-branch-chip"));
+    const branch = screen.getByTestId("workspace-branch-row-feature/login");
+    expect(branch).toBeDisabled();
+    expect(branch).toHaveAttribute(
+      "title",
+      "This server could not find the required executable.",
+    );
+    expect(pick).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("composer-worktree-checkbox"));
+    expect(toggle).toHaveBeenCalledOnce();
+  });
+  it.each(["loading", "failed"] as const)(
+    "does not expose stale Git actions while the info read is %s",
+    (status) => {
+      render(
+        <CapabilitiesContext.Provider value={{ status }}>
+          <WorkspaceChips
+            context={gitCtx}
+            worktreePref={false}
+            onPickFolder={vi.fn()}
+            onPickBranch={vi.fn()}
+            onWorktreeToggle={vi.fn()}
+          />
+        </CapabilitiesContext.Provider>,
+      );
+      expect(screen.getByTestId("composer-branch-chip")).toBeDisabled();
+      expect(screen.getByTestId("composer-worktree-checkbox")).toBeDisabled();
+    },
+  );
+  it("retries a failed target capability read without changing the preference", () => {
+    const retry = vi.fn();
+    const toggle = vi.fn();
+    render(
+      <CapabilitiesRetryContext.Provider value={retry}>
+        <CapabilitiesContext.Provider value={{ status: "failed" }}>
+          <WorkspaceChips
+            context={gitCtx}
+            worktreePref
+            onPickFolder={vi.fn()}
+            onPickBranch={vi.fn()}
+            onWorktreeToggle={toggle}
+          />
+        </CapabilitiesContext.Provider>
+      </CapabilitiesRetryContext.Provider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Retry capability check" }),
+    );
+    expect(retry).toHaveBeenCalledOnce();
+    expect(toggle).not.toHaveBeenCalled();
+  });
   it("offers branch creation and Commit history below the branch list", async () => {
     const create = vi.fn().mockResolvedValue(undefined);
     renderChips({ onCreateBranch: create });
