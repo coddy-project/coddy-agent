@@ -32,6 +32,11 @@ func (p *projectImport) restore(ctx context.Context, m *Manager, src io.Reader, 
 	if !filepath.IsAbs(home) || m.store == nil || m.store.Root == "" {
 		return ErrArchiveDestination
 	}
+	// Resolve aliases (including Windows short names) only after home exists.
+	// The project-copies directory itself must still pass the no-link check.
+	if err := os.MkdirAll(home, 0700); err != nil {
+		return err
+	}
 	base := filepath.Join(CanonicalWorkspacePath(home), projectCopies)
 	if err := os.MkdirAll(base, 0700); err != nil {
 		return err

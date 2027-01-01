@@ -320,3 +320,31 @@ func TestProjectArchiveDirectoryObservation(t *testing.T) {
 		t.Errorf("accepted a different directory: %v", err)
 	}
 }
+
+func TestProjectArchiveFirstImportViaHomeAlias(t *testing.T) {
+	parent := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(parent, alias); err != nil {
+		t.Skipf("directory links unavailable: %v", err)
+	}
+	src, dst := archiveManager(t), archiveManager(t)
+	g := archiveProject(t, src, t.TempDir())
+	wire, _ := projectZip(t, src, g.ID, ProjectExportOptions{})
+	cfg := *dst.Cfg()
+	cfg.Paths.Home = filepath.Join(alias, "new-home")
+	dst.ReplaceConfig(&cfg)
+	got, err := dst.ImportProjectArchive(t.Context(), bytes.NewReader(wire), ProjectImportOptions{})
+	copies := filepath.Join(parent, "new-home", projectCopies)
+	if err != nil || !SameWorkspacePath(filepath.Dir(filepath.Dir(got.CWD)), copies) {
+		t.Fatalf("first restore under aliased home: %q, %v", got.CWD, err)
+	}
+
+	// Only the configured home may have aliases, not its private copy directory.
+	other := archiveManager(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(other.Cfg().Paths.Home, projectCopies)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ImportProjectArchive(t.Context(), bytes.NewReader(wire), ProjectImportOptions{}); !errors.Is(err, ErrArchiveDestination) {
+		t.Fatalf("accepted linked copy directory: %v", err)
+	}
+}
