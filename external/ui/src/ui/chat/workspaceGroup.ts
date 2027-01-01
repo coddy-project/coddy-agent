@@ -62,7 +62,9 @@ export async function resolveSavedProject(
     // A row can point to an old checkout, or to the root of a project saved
     // in a subfolder. Only an identity-checked response selects a workspace.
     if (res.status === 400 || res.status === 404) {
-      if (detail) failure = new Error(detail);
+      if (res.status === 404 && detail === "workspace project not found")
+        failure = new Error(t("workspaceGroup.conflict"));
+      else if (detail) failure = new Error(detail);
       continue;
     }
     throw new Error(remoteHttpErrorMessage(res.status, getEnv(), detail));
@@ -129,7 +131,7 @@ export async function savedWorkspaceGroup(
 export async function persistWorkspaceGroup(
   path: string,
   group: WorkspaceGroup,
-  confirmReplace: (name: string) => Promise<boolean>,
+  confirmReplace?: (name: string) => Promise<boolean>,
 ): Promise<WorkspaceGroup | null> {
   if (
     (group.id !== undefined || group.revision !== undefined) &&
@@ -162,6 +164,7 @@ export async function persistWorkspaceGroup(
   if (res.status === 409) {
     const current = body?.current;
     if (
+      !confirmReplace ||
       !hasVersion(current) ||
       typeof current.name !== "string" ||
       !current.name.trim()

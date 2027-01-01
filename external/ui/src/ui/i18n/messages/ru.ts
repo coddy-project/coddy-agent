@@ -3060,7 +3060,11 @@ export const messagesRu: Record<string, string> = {
   "workspaceGroup.title": "Проект",
   "workspaceGroup.pick": "Проект",
   "workspaceGroup.name": "Название проекта",
+  "workspaceGroup.namePlaceholder": "Например, Витрина",
+  "workspaceGroup.sharedHint":
+    "В каждом чате проекта изменения вступят в силу со следующего промпта.",
   "workspaceGroup.description": "Описание (необязательно)",
+  "workspaceGroup.descriptionPlaceholder": "Каталог товаров и корзина",
   "workspaceGroup.advanced": "Расширенные настройки",
   "workspaceGroup.noDependencies":
     "Добавьте ещё одну папку, чтобы выбрать зависимости.",
@@ -3085,7 +3089,7 @@ export const messagesRu: Record<string, string> = {
   "workspaceGroup.addFolder": "Добавить папку",
   "workspaceGroup.removeFolder": "Убрать {name}",
   "workspaceGroup.invalidNames":
-    "Укажите название проекта и добавьте хотя бы одну папку.",
+    'Укажите название проекта. Названия папок не должны повторяться. Имя "main" зарезервировано.',
   "workspaceGroup.duplicatePath": "Эта папка уже в проекте.",
   "workspaceGroup.apply": "Применить",
   "workspaceGroup.load": "Загрузить сохранённый проект",

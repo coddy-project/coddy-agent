@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -15,6 +16,7 @@ import { WorkspaceFolderModal } from "./WorkspaceFolderModal";
 import { pathBasename, pathParent } from "./workspaceContext";
 import {
   persistWorkspaceGroup,
+  resolveSavedProject,
   savedWorkspaceGroup,
   type FolderAccess,
   type FolderInstructions,
@@ -23,11 +25,13 @@ import {
 } from "./workspaceGroup";
 import { PlusIcon } from "./workspaceIcons";
 
-type Props = {
-  path: string;
-  group: WorkspaceGroup | null;
-  onChange: (group: WorkspaceGroup | null) => void;
-};
+type Props = { path: string } & (
+  | {
+      group: WorkspaceGroup | null;
+      onChange: (group: WorkspaceGroup | null) => void;
+    }
+  | { group: WorkspaceGroup; onChange?: never }
+);
 
 function GroupIcon() {
   return (
@@ -50,6 +54,13 @@ function GroupIcon() {
 export function WorkspaceGroupControl(props: Props) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
+  const [savedName, setSavedName] = useState<string>();
+  useEffect(() => setSavedName(undefined), [props.group?.revision]);
+  const editing = !props.onChange;
+  const name =
+    savedName ||
+    props.group?.name ||
+    (editing ? pathBasename(props.path) : t("workspaceGroup.pick"));
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => {
     setOpen(false);
@@ -59,21 +70,27 @@ export function WorkspaceGroupControl(props: Props) {
     <>
       <button
         type="button"
-        className="workspace-bar-item workspace-bar-pick workspace-group-pick"
-        data-testid="workspace-group-control"
-        aria-label={t("workspaceGroup.title")}
+        className={`workspace-bar-item workspace-bar-pick ${editing ? "workspace-group-summary" : "workspace-group-pick"}`}
+        data-testid={
+          editing ? "workspace-group-summary" : "workspace-group-control"
+        }
+        aria-label={
+          editing
+            ? `${t("workspaceGroup.title")}: ${name}`
+            : t("workspaceGroup.title")
+        }
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={props.group?.name || t("workspaceGroup.title")}
+        title={name}
         ref={trigger}
         onClick={() => setOpen(true)}
       >
         <GroupIcon />
-        <span className="workspace-group-pick-text">
-          {props.group?.name || t("workspaceGroup.pick")}
-        </span>
+        <span className="workspace-group-pick-text">{name}</span>
       </button>
-      {open ? <GroupEditor {...props} onClose={close} /> : null}
+      {open ? (
+        <GroupEditor {...props} onSaved={setSavedName} onClose={close} />
+      ) : null}
     </>
   );
 }
@@ -89,37 +106,6 @@ function folderLabels(primary: string, folders: WorkspaceGroupFolder[]) {
     if ((counts.get(pathBasename(path)) ?? 0) > 1) labels.set(name, path);
   }
   return labels;
-}
-
-export function WorkspaceGroupSummary({
-  group,
-  path,
-}: {
-  group: WorkspaceGroup;
-  path: string;
-}) {
-  const { t } = useT();
-  const { folders = [] } = group;
-  const labels = folderLabels(path, folders);
-  const description = folders
-    .map(
-      (folder) =>
-        `${labels.get(folder.name) || folder.path} (${t(`workspaceGroup.access.${folder.access}`)})`,
-    )
-    .join(", ");
-  return (
-    <span
-      className="workspace-bar-item workspace-group-summary"
-      title={description}
-      data-testid="workspace-group-summary"
-    >
-      <GroupIcon />
-      <span>{group.name || pathBasename(path)}</span>
-      {folders.length > 0 ? (
-        <span className="workspace-group-count">+{folders.length}</span>
-      ) : null}
-    </span>
-  );
 }
 
 const storageActions = [
@@ -381,10 +367,17 @@ export function useConfirmProjectReplacement() {
   );
 }
 
-function GroupEditor(props: Props & { onClose: () => void }) {
+function GroupEditor(
+  props: Props & { onSaved: (name: string) => void; onClose: () => void },
+) {
   const { t } = useT();
+  const editing = !props.onChange;
+  const projectID = props.group?.id;
+  const [path, setPath] = useState(editing ? "" : props.path);
   const [draft, setDraft] = useState<GroupDraft>(() =>
-    props.group ? groupDraft(props.group) : { name: "", folders: [] },
+    !editing && props.group
+      ? groupDraft(props.group)
+      : { name: "", folders: [] },
   );
   const confirmReplace = useConfirmProjectReplacement();
   const savedDraft = useRef(draft);
@@ -398,8 +391,36 @@ function GroupEditor(props: Props & { onClose: () => void }) {
     if (!browsing) dialog.current?.focus();
   }, [browsing]);
 
+  // The session has resolved worktree paths, not the editable definition.
+  useEffect(() => {
+    // A turn may refresh the session or move it to a linked checkout while
+    // the dialog is open. Keep the loaded draft and its guarded save path.
+    if (!editing || path) return;
+    if (!projectID) {
+      setError(t("workspaceGroup.storageError"));
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    resolveSavedProject(projectID, [props.path], signal)
+      .then((project) => {
+        if (signal.aborted) return;
+        if (!project) throw new Error(t("workspaceGroup.conflict"));
+        setDraft(groupDraft(project.group));
+        setPath(project.path);
+      })
+      .catch((reason: unknown) => {
+        if (!signal.aborted)
+          setError(
+            (reason instanceof Error && reason.message) ||
+              t("workspaceGroup.storageError"),
+          );
+      });
+    return () => controller.abort();
+  }, [editing, path, projectID, props.path, t]);
+
   const names = draft.folders.map((folder) => folder.name.trim());
-  const labels = folderLabels(props.path, draft.folders);
+  const labels = folderLabels(path, draft.folders);
   const validNames =
     !!draft.name.trim() &&
     names.every(
@@ -454,13 +475,21 @@ function GroupEditor(props: Props & { onClose: () => void }) {
     setError("");
     setStatus("");
     try {
-      if (method === "GET") {
-        const stored = await savedWorkspaceGroup(props.path, method);
+      if (!props.onChange) {
+        if (!path || !draft.revision || draft.id !== projectID)
+          throw new Error(t("workspaceGroup.conflict"));
+        const saved = await persistWorkspaceGroup(path, normalized());
+        if (saved) {
+          props.onSaved(saved.name);
+          props.onClose();
+        }
+      } else if (method === "GET") {
+        const stored = await savedWorkspaceGroup(path, method);
         if (stored)
-          load({ ...stored, name: stored.name || pathBasename(props.path) });
+          load({ ...stored, name: stored.name || pathBasename(path) });
         else setStatus(t("workspaceGroup.noSaved"));
       } else if (method === "DELETE") {
-        await savedWorkspaceGroup(props.path, method);
+        await savedWorkspaceGroup(path, method);
         const { id, revision, ...unsaved } = draft;
         setDraft(unsaved);
         if (props.group?.id) props.onChange(null);
@@ -474,7 +503,7 @@ function GroupEditor(props: Props & { onClose: () => void }) {
             (draft !== savedDraft.current || !group.id || !group.revision))
         ) {
           const saved = await persistWorkspaceGroup(
-            props.path,
+            path,
             group,
             confirmReplace,
           );
@@ -500,28 +529,33 @@ function GroupEditor(props: Props & { onClose: () => void }) {
       setBusy(false);
     }
   };
-  const addFolder = (path: string) => {
+  const addFolder = (folderPath: string) => {
     setBrowsing(false);
     setStatus("");
     if (
-      path === props.path ||
-      draft.folders.some((folder) => folder.path === path)
+      folderPath === path ||
+      draft.folders.some((folder) => folder.path === folderPath)
     ) {
       setError(t("workspaceGroup.duplicatePath"));
       return;
     }
     setError("");
-    const base = pathBasename(path) || "folder";
+    const base = pathBasename(folderPath) || "folder";
     const keys = new Set(["main", ...names.map((name) => name.toLowerCase())]);
     let name = base;
     for (let suffix = 2; keys.has(name.toLowerCase()); suffix++)
       name = `${base}-${suffix}`;
     setDraft({
       ...draft,
-      name: draft.name || pathBasename(props.path),
+      name: draft.name || pathBasename(path),
       folders: [
         ...draft.folders,
-        { path, name, access: "instructions", instructions: "on_demand" },
+        {
+          path: folderPath,
+          name,
+          access: "instructions",
+          instructions: "on_demand",
+        },
       ],
     });
   };
@@ -529,7 +563,7 @@ function GroupEditor(props: Props & { onClose: () => void }) {
     return (
       <WorkspaceFolderModal
         open
-        startPath={pathParent(props.path)}
+        startPath={pathParent(path)}
         onClose={() => setBrowsing(false)}
         onPick={addFolder}
       />
@@ -580,12 +614,26 @@ function GroupEditor(props: Props & { onClose: () => void }) {
             ×
           </button>
         </header>
-        <div className="workspace-group-body">
-          <fieldset className="workspace-group-content" disabled={busy}>
+        {!path && !error ? (
+          <p className="workspace-group-feedback" role="status">
+            {t("composer.loading")}
+          </p>
+        ) : null}
+        <div className="workspace-group-body" hidden={!path}>
+          <fieldset
+            className="workspace-group-content"
+            disabled={busy || !path}
+          >
+            {editing ? (
+              <p className="workspace-group-hint">
+                {t("workspaceGroup.sharedHint")}
+              </p>
+            ) : null}
             <div className="workspace-group-grid">
               <label>
                 {t("workspaceGroup.name")}
                 <input
+                  placeholder={t("workspaceGroup.namePlaceholder")}
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 />
@@ -593,6 +641,7 @@ function GroupEditor(props: Props & { onClose: () => void }) {
               <label>
                 {t("workspaceGroup.description")}
                 <input
+                  placeholder={t("workspaceGroup.descriptionPlaceholder")}
                   value={draft.description ?? ""}
                   onChange={(e) =>
                     setDraft({ ...draft, description: e.target.value })
@@ -601,7 +650,7 @@ function GroupEditor(props: Props & { onClose: () => void }) {
               </label>
             </div>
             <section className="workspace-group-folder">
-              <code>{props.path}</code>
+              <code>{path}</code>
               <AdvancedSettings>
                 {names.length ? (
                   <DependencyPicks
@@ -676,44 +725,48 @@ function GroupEditor(props: Props & { onClose: () => void }) {
           </p>
         ) : null}
         <footer className="workspace-modal-actions workspace-group-actions">
-          <div className="workspace-group-storage">
-            {storageActions.map(({ method, label, icon }) => (
-              <span key={method} className="chat-view-tip-host">
-                <button
-                  type="button"
-                  className="workspace-modal-btn"
-                  aria-label={t(label)}
-                  disabled={busy || (method === "PUT" && !valid)}
-                  onClick={() => void store(method)}
-                >
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                    fill="none"
-                    strokeWidth="1.7"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
+          {!editing ? (
+            <div className="workspace-group-storage">
+              {storageActions.map(({ method, label, icon }) => (
+                <span key={method} className="chat-view-tip-host">
+                  <button
+                    type="button"
+                    className="workspace-modal-btn"
+                    aria-label={t(label)}
+                    disabled={busy || (method === "PUT" && !valid)}
+                    onClick={() => void store(method)}
                   >
-                    <path d={icon} />
-                  </svg>
-                </button>
-                <span className="chat-view-tip" role="tooltip">
-                  {t(label)}
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      fill="none"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d={icon} />
+                    </svg>
+                  </button>
+                  <span className="chat-view-tip" role="tooltip">
+                    {t(label)}
+                  </span>
                 </span>
-              </span>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="workspace-modal-btn workspace-modal-btn--primary"
-            disabled={busy || !valid}
-            onClick={() => void store("APPLY")}
-          >
-            {t("workspaceGroup.apply")}
-          </button>
+              ))}
+            </div>
+          ) : null}
+          {path ? (
+            <button
+              type="button"
+              className="workspace-modal-btn workspace-modal-btn--primary"
+              disabled={busy || !valid}
+              onClick={() => void store(editing ? "PUT" : "APPLY")}
+            >
+              {t(editing ? "workspaceGroup.save" : "workspaceGroup.apply")}
+            </button>
+          ) : null}
         </footer>
       </div>
     </div>,

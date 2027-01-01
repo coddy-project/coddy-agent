@@ -2960,7 +2960,11 @@ export const messagesEn: Record<string, string> = {
   "workspaceGroup.title": "Project",
   "workspaceGroup.pick": "Project",
   "workspaceGroup.name": "Project name",
+  "workspaceGroup.namePlaceholder": "e.g. Storefront",
+  "workspaceGroup.sharedHint":
+    "Changes apply to all chats in this project starting with their next prompt.",
   "workspaceGroup.description": "Description (optional)",
+  "workspaceGroup.descriptionPlaceholder": "Product catalog and cart",
   "workspaceGroup.advanced": "Advanced settings",
   "workspaceGroup.noDependencies": "Add another folder to select dependencies.",
   "workspaceGroup.dependsOn": "Depends on",
@@ -2983,7 +2987,7 @@ export const messagesEn: Record<string, string> = {
   "workspaceGroup.addFolder": "Add folder",
   "workspaceGroup.removeFolder": "Remove {name}",
   "workspaceGroup.invalidNames":
-    "Name the project and add at least one folder.",
+    'Enter a project name. Folder names must be unique and cannot be "main".',
   "workspaceGroup.duplicatePath": "This folder is already in the project.",
   "workspaceGroup.apply": "Apply",
   "workspaceGroup.load": "Load saved project",

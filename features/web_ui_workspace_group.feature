@@ -28,3 +28,6 @@ Feature: Project groups in new chats and History
   Scenario: Start a project with just the primary folder
     Then a named project can be applied with just the primary folder
     And the first message saves and binds a project with only the primary folder
+
+  Scenario: Change project access from an existing chat
+    Then the project button edits saved folder permissions from an existing chat

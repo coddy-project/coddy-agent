@@ -15,7 +15,7 @@ import {
   subscribeWorkspaceBinding,
 } from "../extensions/workspace";
 import { WorkspaceChips } from "./WorkspaceChips";
-import { WorkspaceGroupSummary } from "./WorkspaceGroupControl";
+import { WorkspaceGroupControl } from "./WorkspaceGroupControl";
 
 export { middleTruncate } from "./workspaceContext";
 
@@ -69,7 +69,7 @@ export function WorkspaceBar(props: {
 
   return (
     <div
-      className={`workspace-bar${props.pick ? " workspace-bar--pick" : ""}`}
+      className={`workspace-bar${props.pick || props.onBrowseFiles ? " workspace-bar--pick" : ""}`}
       role="group"
       aria-label={t("workspaceBar.label")}
       data-testid="workspace-bar"
@@ -134,7 +134,11 @@ export function WorkspaceBar(props: {
       {props.pick ? (
         props.groupControl
       ) : ctx.group ? (
-        <WorkspaceGroupSummary path={ctx.path} group={ctx.group} />
+        <WorkspaceGroupControl
+          key={ctx.group.id || ctx.path}
+          path={ctx.path}
+          group={ctx.group}
+        />
       ) : null}
       {props.goal}
       {graphOpen ? (

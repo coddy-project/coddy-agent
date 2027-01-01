@@ -1916,6 +1916,47 @@ async function scenarioTouch(sid) {
     "the phone opens empty Tasks from More and closes them with one tap",
     !(await page.getByTestId("nav-chat-tasks").isVisible()),
   );
+  const fileSelector = '[data-testid="files-view"]';
+  const phoneHeader = await frameOf(page, ".chat-header");
+  const nav = await frameOf(page, ".rail-pill");
+  await page.getByTestId("workspace-bar-repo").tap();
+  const files = page.getByTestId("files-view");
+  await files.waitFor();
+  const normal = await frameOf(page, fileSelector);
+  check(
+    "on a phone Files aligns with the top and sides of the chat header",
+    ["top", "left", "right"].every(
+      (edge) => Math.abs(normal[edge] - phoneHeader[edge]) <= 1,
+    ),
+    JSON.stringify({ normal, phoneHeader }),
+  );
+  const expand = files.getByTestId("files-expand");
+  await expand.tap();
+  const expanded = await frameOf(page, fileSelector);
+  const coversNav = await files.evaluate(
+    (el, { left, right, top, bottom }) =>
+      el.contains(
+        document.elementFromPoint((left + right) / 2, (top + bottom) / 2),
+      ),
+    nav,
+  );
+  // The emulated viewport has no safe-area inset.
+  check(
+    "expanded phone Files reaches 8px from the top and covers the navigation bar",
+    Math.abs(expanded.top - 8) <= 1 && coversNav,
+    JSON.stringify({ expanded, nav, coversNav }),
+  );
+  await expand.tap();
+  const restored = await frameOf(page, fileSelector);
+  check(
+    "restoring phone Files returns it to its original inset",
+    ["top", "bottom", "left", "right"].every(
+      (edge) => Math.abs(restored[edge] - normal[edge]) <= 1,
+    ),
+    JSON.stringify({ restored, normal }),
+  );
+  await files.getByTestId("files-close").tap();
+  await files.waitFor({ state: "detached" });
   // The tablet keeps the empty Tasks button and its tooltip in the header.
   await page.setViewportSize({ width: 600, height: 844 });
   const tasks = page.getByTestId("chat-views-tasks");
@@ -1943,23 +1984,25 @@ async function scenarioTouch(sid) {
     (await tip()) === "0",
   );
   await page.setViewportSize({ width: 390, height: 844 });
-  // History keeps the band every drawer of the stacked shell keeps, the
-  // Scheduler's dock included: 10px from the sides, under the top strip, 14px
-  // from the foot. It used to stop 30% of the screen above the foot, to leave
-  // backdrop for a tap back to the conversation, and read as a panel that did
-  // not open all the way beside the Scheduler's. A folder's whole row folds
-  // it up to the folder actions, and its head's close control is the way back.
+  // On the compact phone, drawers leave 8px below the nav pill and at the
+  // sides and foot. History used to stop well above the foot, unlike the
+  // Scheduler's dock. A folder's whole row folds it up to the folder actions,
+  // and its head's close control is the way back.
   await page.getByTestId("nav-history").tap();
+  const navBox = await page.locator(".rail-pill").boundingBox();
   const drawer = page.locator(".sessions.drawer");
   await drawer.waitFor();
   await page.waitForTimeout(300);
   const box = await drawer.boundingBox();
   check(
-    "on a phone History keeps the drawers' band to the foot of the screen",
-    Math.abs(844 - (box.y + box.height) - 14) <= 1 &&
-      Math.abs(box.x - 10) <= 1 &&
-      Math.abs(390 - (box.x + box.width) - 10) <= 1,
-    JSON.stringify(box),
+    "on a phone History leaves an 8px gap below the nav and at the viewport edges",
+    !!navBox &&
+      !!box &&
+      Math.abs(box.y - (navBox.y + navBox.height) - 8) <= 1 &&
+      Math.abs(844 - (box.y + box.height) - 8) <= 1 &&
+      Math.abs(box.x - 8) <= 1 &&
+      Math.abs(390 - (box.x + box.width) - 8) <= 1,
+    JSON.stringify({ box, navBox }),
   );
   const folderMenuId = /^session-group-menu-cwd:/;
   const bar = drawer
@@ -2026,6 +2069,21 @@ async function scenarioTouch(sid) {
     3000,
   );
   check("the close control in the head goes back to the conversation", true);
+  const header = await page.locator(".chat-header").boundingBox();
+  await page.getByRole("button", { name: "Prompt history", exact: true }).tap();
+  const prompts = page.locator(".prompt-history[open]");
+  await prompts.waitFor();
+  const promptsBox = await prompts.boundingBox();
+  check(
+    "on a phone Prompt history covers the chat header without leaving a stripe",
+    !!header &&
+      !!promptsBox &&
+      Math.abs(promptsBox.y - header.y) <= 1 &&
+      Math.abs(promptsBox.x - header.x) <= 1 &&
+      Math.abs(promptsBox.x + promptsBox.width - (header.x + header.width)) <=
+        1,
+    JSON.stringify({ header, promptsBox }),
+  );
   await context.close();
 }
 

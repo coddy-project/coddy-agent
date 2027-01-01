@@ -22,7 +22,13 @@ The question mark next to **Project** opens this guide in a new tab without clos
 
 Choose **Apply** to select a project for this chat. Coddy saves a new project automatically when you send the first message. If the folder already has a saved project, Coddy asks before replacing it. Cancel to keep your message as a draft. To save before sending a message, click the floppy disk (**Save project**).
 
-To edit a project, choose **Load saved project**, make your changes and choose **Save project** or **Apply**. Both update the settings for all chats in the project. **Apply** also selects the project for this chat.
+In a new chat, choose **Load saved project** to edit an existing project. Both **Save project** and **Apply** update its settings. **Apply** also selects the project for this chat.
+
+In an existing chat, click the project name above the composer. To change an additional folder's permissions, open **Advanced settings** for that folder, choose **Folder access** and click **Save project**. If someone else changed the project, reopen the editor to get the latest settings. Clicking the main folder instead opens its file tree.
+
+![Editing folder access from a project chat](../assets/workspace-groups/workspace-groups-access-dark-1280.png)
+
+*The chat editor saves changes to the same project. It cannot switch the chat to a different project.*
 
 ![Project editor on a phone with the storage icons and Apply in one row](../assets/workspace-groups/workspace-groups-editor-dark-390.png)
 

@@ -84,7 +84,7 @@ Automated checks: `features/onboarding_status.feature` with `external/httpserver
 
 ## Session goal
 
-When the session has a goal, a target mark sits on the plate over the composer, left of git's `+A −D` count, in the colour of the goal's status (in work, paused, needs you, done, budget used up); pointing at it shows the status and the objective. It appears only once `/goal` has set a goal, and a chat outside a git repository then gets the plate too, naming the folder. It opens the goal menu: the whole objective, the status and its reason, the supervisor's last check with a **verified** mark when the read-only verifier confirmed it, the requirement checklist, the continuations, checks, active time and tokens, then the model that checks it (**Checked by**) with the reasoning level of the check beside it (**Reasoning**: the level `/goal -r` chose, else the model's default level; no Reasoning for a model without levels), and the actions as icons, named in their tips: **Pause**, **Resume**, **Edit** (sends `/goal <new objective>` with the same checker, which replaces the goal and starts work) and **Clear** (asks first). A bare `/goal` sent from the composer opens the same menu and sends nothing; with no goal it offers a field to set one. The turns the supervisor starts show as one-line goal rows, not as your messages, live and after a reload. **Settings → Session goal** edits the `supervisor` keys. See [Session goal and supervisor](../features/session-supervisor.md).
+When the session has a goal, a target mark sits on the plate over the composer, left of git's `+A −D` count, in the colour of the goal's status (in work, paused, needs you, done, budget used up); pointing at it shows the status and the objective. The folder plate is available even outside a Git repository and without a goal. The mark appears once `/goal` sets a goal. It opens the goal menu: the whole objective, the status and its reason, the supervisor's last check with a **verified** mark when the read-only verifier confirmed it, the requirement checklist, the continuations, checks, active time and tokens, then the model that checks it (**Checked by**) with the reasoning level of the check beside it (**Reasoning**: the level `/goal -r` chose, else the model's default level; no Reasoning for a model without levels), and the actions as icons, named in their tips: **Pause**, **Resume**, **Edit** (sends `/goal <new objective>` with the same checker, which replaces the goal and starts work) and **Clear** (asks first). A bare `/goal` sent from the composer opens the same menu and sends nothing; with no goal it offers a field to set one. The turns the supervisor starts show as one-line goal rows, not as your messages, live and after a reload. **Settings → Session goal** edits the `supervisor` keys. See [Session goal and supervisor](../features/session-supervisor.md).
 
 ## Settings: compaction model
 
@@ -1722,7 +1722,7 @@ A held project hooks file surfaces in the transcript as a **notice-level system 
 
 A chat has four views beside the conversation: **Files**, **Terminal**, **Tasks** and **Edits**. On tablets, desktops and in Telegram, the chat header has Files, Terminal and Tasks buttons. The Tasks button shows the running and total counts when tasks exist. Git's count on the [plate over the composer](#the-plate-over-the-composer) opens Edits.
 
-In the compact phone layout outside Telegram, tap the folder above the composer to browse files, even outside a Git repository. The title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. The compact layout has no terminal button.
+In the compact phone layout outside Telegram, the title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. The compact layout has no terminal button.
 
 ![A running chat: the view buttons Files and Tasks at the top, and the plate over the composer naming the repository, the branch and git's count](../assets/views-toolbar-dark-1280.png)
 
@@ -1802,7 +1802,7 @@ optional line, `#/s/<id>/files?path=notes/readme.md&line=15`, so a reload opens 
 there. Escape or the close button returns to the chat and gives the focus back to
 what opened the window; whatever the dock showed stays under it, on a phone or a
 tablet too, and a click beside the window closes it the same way. Reopened, the window
-shows the files it had open, each at its line, and the address names the one on show. In a nonempty phone chat outside Telegram, the folder above the composer opens the tree regardless of remembered tabs. Opening a file or canvas directly shows that file.
+shows the files it had open, each at its line, and the address names the one on show. Once a chat starts, click the main folder above the composer to open its Files tree at any width, even outside a Git repository and regardless of remembered tabs. Opening a file or canvas directly shows that file.
 
 A path an answer names opens the same way. Written as inline code (`internal/foo.go:12`), as the target of a link or in the prose (internal/foo.go), it becomes a link once the server says it is a file of the chat's workspace (**`POST /coddy/sessions/{id}/workspace/stat`**). The link opens the file in a tab, on the line when the path names one (`:12`, `#L12`), and its address is the window's own, so a middle click opens the file in a new browser tab. A path in prose needs a folder and an extension, since prose is full of words with a slash; inline code may be a name alone (`README.md`, `Makefile`). A folder, a path outside the workspace, a name the workspace does not have and every path of an answer still arriving keep their original form. Inline code stays ordinary text. Select inline-code text and use the browser's normal copy command to copy it. Paths are asked about only in a chat; the documentation and a canvas card show them as text.
 
@@ -1969,10 +1969,16 @@ folder. There is no worktree-exit button or leave dialog at any width. Return wi
 or ask the agent to use `worktree_exit` ([Git worktrees](../features/worktrees.md)).
 The plate reads where the chat works again as soon as the agent's `worktree_open` or
 `worktree_exit` has finished, while the turn still runs, and after every turn of the chat, so it
-follows those tools and the `/worktree` command without a reload. The plate is git's: a running chat in a folder that is in no git repository has
-no plate, and its composer card keeps its rounded top. The count's right edge is the
+follows those tools and the `/worktree` command without a reload. The count's right edge is the
 improve-prompt wand's under it, and on a phone or a touch screen the count keeps its slim
 look with an invisible 40px hit area laid over it.
+
+In a project chat, the button with the project name has no folder count. It opens
+the current saved settings for that project. To change an additional folder's
+permissions, open its **Advanced settings**. **Save project** saves those and
+other shared settings without changing the chat's project. The editor checks the
+project ID and saved revision, so a chat cannot save to a replaced or deleted
+project. Each chat in the project picks up the changes on its next request.
 
 ### The edits window
 

@@ -43,6 +43,13 @@ test("the editor offers three storage icons and Apply for the current chat", ({
   const fetchGroup = vi.fn();
   vi.stubGlobal("fetch", fetchGroup);
   fireEvent.click(open);
+  expect(screen.getByLabelText("Название проекта")).toHaveAttribute(
+    "placeholder",
+    "Например, Витрина",
+  );
+  expect(screen.getByPlaceholderText("Каталог товаров и корзина")).toHaveValue(
+    "",
+  );
   const footer = screen
     .getByRole("button", { name: "Сохранить проект" })
     .closest("footer")!;
@@ -195,32 +202,155 @@ test("folder browsing starts with safe defaults and storage does not select a gr
   expect(onChange).toHaveBeenCalledWith(group);
 });
 
-test("the locked workspace plate summarizes the group without an edit button", () => {
+function openChatProject() {
   render(
     <WorkspaceBar
       context={{
-        path,
+        path: "/linked/Store.Front",
         name: "Store.Front",
-        is_git_repo: false,
-        is_worktree: false,
-        group: {
-          name: "Product",
-          folders: [
-            {
-              name: "legacy-key",
-              path: extra,
-              access: "read_only",
-              instructions: "off",
-            },
-          ],
-        },
+        is_git_repo: true,
+        is_worktree: true,
+        group: { ...loadedGroup, revision: "old" },
       }}
     />,
   );
-  const summary = screen.getByTestId("workspace-group-summary");
-  expect(summary).toHaveTextContent("Product+1");
-  expect(summary).toHaveAttribute("title", "api (Read-only session)");
-  expect(screen.queryByRole("button")).toBeNull();
+  const project = screen.getByTestId("workspace-group-summary");
+  expect(project).toHaveTextContent(/^Product$/);
+  expect(project).toHaveRole("button");
+  fireEvent.click(project);
+  return project;
+}
+
+test("the project button edits saved folder permissions from an existing chat", async () => {
+  const current = { ...loadedGroup, name: "Current", revision: "r2" };
+  const request = vi.fn(async (_url: string, init?: RequestInit) =>
+    Response.json(
+      init?.method === "PUT"
+        ? { ...JSON.parse(String(init.body)), revision: "r3" }
+        : { projectId: current.id, path, group: current },
+    ),
+  );
+  vi.stubGlobal("fetch", request);
+  const project = openChatProject();
+  await screen.findByDisplayValue("Current");
+  expect(screen.getByText(/all chats in this project/)).toBeVisible();
+  expect(screen.getByText(path)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: /Apply|Forget|Load saved/ }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getAllByRole("button", { name: "Advanced settings" })[1]!,
+  );
+  fireEvent.change(screen.getByLabelText("Folder access"), {
+    target: { value: "instructions" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save project" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(project).toHaveFocus();
+  expect(project).toHaveTextContent(/^Current$/);
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/coddy/workspace/group?path=%2Flinked%2FStore.Front&projectId=p1",
+    `${endpoint}&expectedRevision=r2`,
+  ]);
+  expect(JSON.parse(String(request.mock.lastCall?.[1]?.body))).toMatchObject({
+    id: current.id,
+    revision: "r2",
+    folders: [{ path: extra, access: "instructions" }],
+  });
+});
+
+test("refreshing the chat keeps the project draft until the project changes", async () => {
+  const group = { id: "p1", name: "Catalog", revision: "r2" };
+  const request = vi.fn(async () =>
+    Response.json({ projectId: group.id, path, group }),
+  );
+  vi.stubGlobal("fetch", request);
+  const plate = (snapshot: WorkspaceGroup, cwd = path) => (
+    <WorkspaceBar
+      context={{
+        path: cwd,
+        name: "Store.Front",
+        is_git_repo: true,
+        is_worktree: cwd !== path,
+        group: snapshot,
+      }}
+    />
+  );
+  const { rerender } = render(plate({ ...group, revision: "r1" }));
+  fireEvent.click(screen.getByTestId("workspace-group-summary"));
+  fireEvent.change(await screen.findByDisplayValue("Catalog"), {
+    target: { value: "Edited" },
+  });
+  rerender(plate(group));
+  expect(screen.getByDisplayValue("Edited")).toBeVisible();
+  rerender(plate(group, "/linked/Store.Front"));
+  expect(screen.getByDisplayValue("Edited")).toBeVisible();
+  expect(request).toHaveBeenCalledOnce();
+  rerender(plate({ ...group, id: "p2" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a missing project shows a localized error and no save action", async ({
+  onTestFinished,
+}) => {
+  const locale = getLocale();
+  onTestFinished(() => initLocale(locale));
+  initLocale("ru");
+  const request = vi.fn(async () =>
+    Response.json(
+      { error: { message: "workspace project not found" } },
+      { status: 404 },
+    ),
+  );
+  vi.stubGlobal("fetch", request);
+  openChatProject();
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Проект на сервере изменили или удалили",
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Сохранить проект" })).toBeNull();
+  expect(request).toHaveBeenCalledOnce();
+});
+
+test("a replaced project cannot be edited from a previous chat", async () => {
+  const request = vi.fn(async () =>
+    Response.json({
+      projectId: "another",
+      path,
+      group: { ...loadedGroup, id: "another" },
+    }),
+  );
+  vi.stubGlobal("fetch", request);
+  openChatProject();
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "Project name" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save project" })).toBeNull();
+  expect(request).toHaveBeenCalledOnce();
+});
+
+test("a project changed during editing cannot be overwritten from a chat", async () => {
+  const group = { id: "p1", name: "Catalog", revision: "r1" };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ projectId: group.id, path, group }))
+    .mockResolvedValueOnce(
+      Response.json(
+        { current: { ...group, id: "other", revision: "r2" } },
+        { status: 409 },
+      ),
+    );
+  vi.stubGlobal("fetch", request);
+  openChatProject();
+  fireEvent.change(await screen.findByDisplayValue("Catalog"), {
+    target: { value: "Edited" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save project" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The saved project changed",
+  );
+  expect(screen.getByDisplayValue("Edited")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Replace" })).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 const groupWithMcpTools = {
@@ -368,6 +498,11 @@ test("a named project can be applied with just the primary folder", () => {
   );
   fireEvent.click(screen.getByTestId("workspace-group-control"));
   const name = screen.getByLabelText("Project name");
+  expect(name).toHaveAttribute("placeholder", "e.g. Storefront");
+  expect(name).toHaveValue("");
+  expect(screen.getByPlaceholderText("Product catalog and cart")).toHaveValue(
+    "",
+  );
   const apply = screen.getByRole("button", { name: "Apply" });
   const save = screen.getByRole("button", { name: "Save project" });
   fireEvent.change(name, { target: { value: "   " } });
