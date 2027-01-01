@@ -16,11 +16,15 @@ import { Composer } from "./Composer";
  * minimum of the docked field) and a text as tall as the test says.
  */
 let contentPx = 76;
+let floorPx = 76;
+let borderY = 0;
 let style: HTMLStyleElement;
 const spies: { mockRestore: () => void }[] = [];
 
 beforeEach(() => {
   contentPx = 76;
+  floorPx = 76;
+  borderY = 0;
   room = 500;
   style = document.createElement("style");
   style.textContent =
@@ -30,7 +34,7 @@ beforeEach(() => {
     vi
       .spyOn(HTMLTextAreaElement.prototype, "scrollHeight", "get")
       .mockImplementation(function (this: HTMLTextAreaElement) {
-        return Math.max(contentPx, fieldHeight(this));
+        return Math.max(contentPx, fieldHeight(this)) - borderY;
       }),
   );
   spies.push(
@@ -61,7 +65,7 @@ afterEach(() => {
 
 function fieldHeight(el: HTMLTextAreaElement): number {
   const set = parseFloat(el.style.height);
-  return Number.isFinite(set) ? set : 76;
+  return Number.isFinite(set) ? set : floorPx;
 }
 
 /**
@@ -134,6 +138,28 @@ test("the composer field grows with its text up to a ceiling and scrolls past it
   contentPx = 41.5;
   rerender(docked(""));
   expect(field().style.height).toBe("76px");
+});
+
+test("the phone composer grows to two lines before scrolling", () => {
+  floorPx = contentPx = 44;
+  borderY = 18;
+  style.textContent +=
+    "textarea#composer { --coddy-composer-auto-lines: 2; line-height: 24px; padding: 0; border: 9px solid transparent; }";
+  const { rerender } = render(docked("one"));
+  expect(field().style.height).toBe("44px");
+  contentPx = 66;
+  rerender(docked("one\ntwo"));
+  expect(field().style.height).toBe("66px");
+  contentPx = 90;
+  rerender(docked("one\ntwo\nthree"));
+  expect(field().style.height).toBe("66px");
+  fireEvent.click(screen.getByTestId("composer-expand"));
+  expect(field().style.height).toBe("544px");
+  fireEvent.click(screen.getByTestId("composer-expand"));
+  expect(field().style.height).toBe("66px");
+  contentPx = 44;
+  rerender(docked("one"));
+  expect(field().style.height).toBe("44px");
 });
 
 test("the expand control gives the field the chat under its header, and a send folds it back", () => {

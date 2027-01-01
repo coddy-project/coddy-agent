@@ -61,6 +61,8 @@ export function useComposerFieldHeight(o: {
     const paddingY = px(cs.paddingTop) + px(cs.paddingBottom);
     const { expanded, roomAbove } = latest.current;
     const m: ComposerFieldMetrics = {
+      autoLines:
+        px(cs.getPropertyValue("--coddy-composer-auto-lines")) || undefined,
       floorPx,
       contentPx: ta.scrollHeight + borderY,
       lineHeightPx: px(cs.lineHeight) || FALLBACK_LINE_HEIGHT_PX,

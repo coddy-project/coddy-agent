@@ -43,7 +43,7 @@ export const NAV_MENU_ORDER: readonly NavItemId[] = [
  * More. An item outside both lists, such as the anchor slot, stays wherever
  * the caller renders it.
  *
- * In a nonempty phone chat the scheduler sits beside History.
+ * The phone's start screen and chat both keep Scheduler beside History.
  */
 export function splitNavItems(
   present: readonly NavItemId[],

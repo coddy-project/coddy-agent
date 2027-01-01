@@ -270,6 +270,7 @@ describe("phone inner chat scroll", () => {
     }
     const messages = declarations(phone, `${scope} #messages.chat-scroll`);
     expectDecl(messages, "flex", /^1 1 0$/);
+    expectDecl(messages, "overflow-x", /^hidden !important$/);
     expectDecl(messages, "overflow-y", /^auto !important$/);
     expectDecl(messages, "overscroll-behavior-y", /^contain$/);
     expectDecl(messages, "padding-bottom", /^0$/);

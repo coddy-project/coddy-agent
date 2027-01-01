@@ -41,7 +41,7 @@ textarea#composer::placeholder {
 
 /* The field follows its text (chat/useComposerFieldHeight.ts): the script sets
    its height between the floor these rows and this minimum give it and a
-   ceiling of eight lines or 40% of the visible viewport, or, expanded, to the
+   line or viewport limit for this layout, or, expanded, to the
    whole chat under its header. No max-height here: a cap in the stylesheet
    would cut the expanded field short. */
 textarea#composer {

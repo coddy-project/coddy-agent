@@ -8,6 +8,24 @@ import {
 import { Chevron } from "../components/Chevron";
 import { useT } from "../i18n/I18nProvider";
 
+const TITLE_HIDDEN_COOKIE = "coddy_phone_title_hidden";
+const YEAR_SECONDS = 365 * 24 * 60 * 60;
+
+export function readPhoneTitleHidden(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.cookie
+      .split(";")
+      .some((part) => part.trim() === `${TITLE_HIDDEN_COOKIE}=1`)
+  );
+}
+
+export function writePhoneTitleHidden(hidden: boolean): void {
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  const value = hidden ? `1; Max-Age=${YEAR_SECONDS}` : "; Max-Age=0";
+  document.cookie = `${TITLE_HIDDEN_COOKIE}=${value}; Path=/; SameSite=Lax${secure}`;
+}
+
 type PhoneTools = {
   restore: (() => void) | undefined;
   canvas: string | undefined;
