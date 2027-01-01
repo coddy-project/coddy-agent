@@ -181,6 +181,20 @@ func (x *projectExport) portableGroup(g workspace.Group) workspace.Group {
 	return result
 }
 
+func projectEntryInfo(root *os.Root, name string, d fs.DirEntry) (os.FileInfo, error) {
+	listed, err := d.Info()
+	if err != nil || !d.IsDir() || name == "" {
+		return listed, err
+	}
+	// NTFS can cache an older last-write time in the parent directory's
+	// listing. Pin the current metadata before walking the same directory.
+	current, err := root.Lstat(filepath.FromSlash(name))
+	if err != nil || !current.IsDir() || !os.SameFile(listed, current) {
+		return nil, ErrProjectConflict
+	}
+	return current, nil
+}
+
 func (x *projectExport) folder(ctx context.Context, index int, r ProjectArchiveRoot) error {
 	root, err := os.OpenRoot(r.Path)
 	if err != nil {
@@ -235,7 +249,7 @@ func (x *projectExport) folder(ctx context.Context, index int, r ProjectArchiveR
 		if err := x.names.add(path, d.IsDir()); err != nil {
 			return err
 		}
-		fi, err := d.Info()
+		fi, err := projectEntryInfo(root, name, d)
 		if err != nil {
 			return err
 		}

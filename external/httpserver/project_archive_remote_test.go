@@ -123,7 +123,8 @@ func TestProjectArchiveRemoteRoundTrip(t *testing.T) {
 			if err != nil || !bytes.Equal(payload, []byte{0, 255, 1, 2, 3}) {
 				t.Fatalf("binary payload: %v (%v)", payload, err)
 			}
-			if rel, err := filepath.Rel(fixture.mgr.Cfg().Paths.Home, info.CWD); err != nil || !filepath.IsLocal(rel) {
+			copies := filepath.Join(fixture.mgr.Cfg().Paths.Home, "project-copies")
+			if filepath.Base(info.CWD) != "main" || !session.SameWorkspacePath(filepath.Dir(filepath.Dir(info.CWD)), copies) {
 				t.Fatalf("import not on node: %q", info.CWD)
 			}
 			request(http.MethodGet, "missing/export?preview=1", "", nil, 404)

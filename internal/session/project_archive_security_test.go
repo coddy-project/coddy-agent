@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/workspace"
 )
@@ -277,5 +279,44 @@ func TestProjectArchiveGitSourceComment(t *testing.T) {
 		if _, err := m.ImportProjectArchive(t.Context(), bytes.NewReader(invalid), ProjectImportOptions{}); !errors.Is(err, ErrArchiveInvalid) {
 			t.Fatalf("inconsistent ZIP comment accepted: %v", err)
 		}
+	}
+}
+
+func TestProjectArchiveDirectoryObservation(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "assets")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	cached, err := root.Lstat("assets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := fs.FileInfoToDirEntry(cached)
+	// NTFS can return an older last-write time in a parent directory listing.
+	when := cached.ModTime().Add(-time.Hour)
+	if err := os.Chtimes(dir, when, when); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := projectEntryInfo(root, "assets", entry); err != nil || !got.ModTime().Equal(current.ModTime()) {
+		t.Errorf("stale directory observation: %v, want %v (%v)", got, current, err)
+	}
+	if err := os.Rename(dir, dir+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projectEntryInfo(root, "assets", entry); !errors.Is(err, ErrProjectConflict) {
+		t.Errorf("accepted a different directory: %v", err)
 	}
 }
