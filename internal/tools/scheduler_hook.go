@@ -13,3 +13,7 @@ func registerSchedulerTools(r *Registry, cfg *config.Config) {
 	}
 	schedtools.RegisterTools(r.Register, cfg)
 }
+
+func UseUnattendedSchedulerEditors(r *Registry, cfg *config.Config) {
+	schedtools.UseUnattendedEditors(r, cfg)
+}

@@ -12,7 +12,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
-import { savedProjectsChanged } from "../chat/workspaceGroup";
+import { useSavedProjects } from "./useSavedProjects";
 import { PanelHelp } from "../PanelHelp";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import {
@@ -23,7 +23,6 @@ import {
 import {
   applyProjectFilter,
   historyProjects,
-  type HistoryProject,
   DEFAULT_PROJECT_FILTER,
   type SessionProjectFilter,
 } from "./projectFilter";
@@ -360,46 +359,18 @@ export function SessionsSidebar(props: {
     if (archiveScope !== undefined)
       setArchiveSelection({ intent, scope: archiveScope });
   };
-  const [savedProjects, setSavedProjects] = useState<HistoryProject[]>();
   useEffect(() => {
     setActions(null);
     setArchiveSelection(undefined);
-    setSavedProjects(undefined);
   }, [archiveScope]);
-  const [projectsFailed, setProjectsFailed] = useState(false);
   const needsProjects =
     groupMode === "project" ||
     archiveIntent?.kind === "import" ||
     (filtersOpen && !!props.onProjectFilterChange);
-  useEffect(() => {
-    if (!isOpen || !needsProjects) return;
-    let pending: AbortController | undefined;
-    async function readProjects() {
-      pending?.abort();
-      const controller = new AbortController();
-      pending = controller;
-      try {
-        const response = await fetch("/coddy/workspace/groups", {
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error(String(response.status));
-        const { groups } = await response.json();
-        if (!Array.isArray(groups)) throw new Error("Invalid project list");
-        if (!controller.signal.aborted) {
-          setSavedProjects(groups);
-          setProjectsFailed(false);
-        }
-      } catch {
-        if (!controller.signal.aborted) setProjectsFailed(true);
-      }
-    }
-    void readProjects();
-    window.addEventListener(savedProjectsChanged, readProjects);
-    return () => {
-      pending?.abort();
-      window.removeEventListener(savedProjectsChanged, readProjects);
-    };
-  }, [isOpen, needsProjects, archiveScope]);
+  const { projects: savedProjects, failed: projectsFailed } = useSavedProjects(
+    isOpen && needsProjects,
+    archiveScope,
+  );
   const extensionFilters = useExtensionSessionFilters();
   // An extension predicate needs the actual row, not just its grouping fields.
   const hints = extensionFilters.some((f) => f.filter)

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ProjectFolderSelect } from "../sessions/ProjectFolderSelect";
+import type { HistoryProject } from "../sessions/projectFilter";
 import { useConfirm } from "../components/useConfirm";
 import { useT } from "../i18n/I18nProvider";
 import { t as translate } from "../i18n/i18n";
@@ -134,6 +136,13 @@ export function SchedulerJobEditorSheet(props: {
   jobId: string | null;
   availableModels: string[];
   currentCwd: string;
+  projects?: readonly HistoryProject[] | undefined;
+  projectsFailed?: boolean;
+  projectSource?: string;
+  resolveProject?: (
+    id: string,
+    signal: AbortSignal,
+  ) => Promise<string | undefined>;
   onClose: () => void;
   onSaved: (createdJobId?: string) => void;
   onDeleted: () => void;
@@ -159,6 +168,48 @@ export function SchedulerJobEditorSheet(props: {
   const [description, setDescription] = useState("");
   const [schedule, setSchedule] = useState("0 * * * *");
   const [cwd, setCwd] = useState("");
+  const [cwdProject, setCwdProject] = useState("");
+  const [cwdLookup, setCwdLookup] = useState<
+    "idle" | "pending" | "unavailable"
+  >("idle");
+  const cwdRequest = useRef<AbortController | null>(null);
+
+  function resetCwdPicker() {
+    cwdRequest.current?.abort();
+    cwdRequest.current = null;
+    setCwdProject("");
+    setCwdLookup("idle");
+  }
+
+  useEffect(() => {
+    resetCwdPicker();
+    return () => cwdRequest.current?.abort();
+  }, [props.open, props.mode, props.jobId, props.projectSource]);
+
+  async function selectCwdProject(id: string) {
+    resetCwdPicker();
+    if (!id || !props.resolveProject) return;
+    setCwdProject(id);
+    const request = new AbortController();
+    cwdRequest.current = request;
+    window.clearTimeout(flushTimerRef.current);
+    setCwdLookup("pending");
+    let folder: string | undefined;
+    try {
+      folder = (await props.resolveProject(id, request.signal))?.trim();
+    } catch {
+      folder = undefined;
+    }
+    if (request.signal.aborted) return;
+    cwdRequest.current = null;
+    if (folder) {
+      setCwd(folder);
+      setCwdLookup("idle");
+    } else {
+      setCwdProject("");
+      setCwdLookup("unavailable");
+    }
+  }
   const [model, setModel] = useState("");
   const [modeField, setModeField] = useState("agent");
   const [agent, setAgent] = useState("");
@@ -520,7 +571,10 @@ export function SchedulerJobEditorSheet(props: {
     if (!jid || lastCommittedRef.current === null) {
       return;
     }
-    if (snapshotFromForm(formRef.current) === lastCommittedRef.current) {
+    if (
+      cwdLookup === "pending" ||
+      snapshotFromForm(formRef.current) === lastCommittedRef.current
+    ) {
       return;
     }
     window.clearTimeout(flushTimerRef.current);
@@ -539,6 +593,7 @@ export function SchedulerJobEditorSheet(props: {
     schedule,
     body,
     cwd,
+    cwdLookup,
     model,
     modeField,
     agent,
@@ -549,7 +604,12 @@ export function SchedulerJobEditorSheet(props: {
   ]);
 
   useEffect(() => {
-    if (!props.open || props.mode !== "create" || createdOnceRef.current) {
+    if (
+      !props.open ||
+      props.mode !== "create" ||
+      createdOnceRef.current ||
+      cwdLookup === "pending"
+    ) {
       return;
     }
     window.clearTimeout(flushTimerRef.current);
@@ -565,6 +625,7 @@ export function SchedulerJobEditorSheet(props: {
     schedule,
     body,
     cwd,
+    cwdLookup,
     model,
     modeField,
     agent,
@@ -746,6 +807,7 @@ export function SchedulerJobEditorSheet(props: {
                         value="user"
                         checked={scopeField === "user"}
                         onChange={() => {
+                          resetCwdPicker();
                           setScopeField("user");
                           setCwd(props.currentCwd || "");
                         }}
@@ -761,8 +823,8 @@ export function SchedulerJobEditorSheet(props: {
                         checked={scopeField === "project"}
                         disabled={!(props.workspacePath || "").trim()}
                         onChange={() => {
-                          // A project job works in its workspace; an
-                          // absolute cwd would be refused, so it starts empty.
+                          // The default for project storage is its own workspace.
+                          resetCwdPicker();
                           setScopeField("project");
                           setCwd("");
                         }}
@@ -855,6 +917,32 @@ export function SchedulerJobEditorSheet(props: {
               >
                 {cronHint.ok ? cronHint.text : cronHint.error}
               </div>
+              {props.resolveProject && (
+                <ProjectFolderSelect
+                  projects={props.projects}
+                  value={cwdProject}
+                  onChange={(id) => void selectCwdProject(id)}
+                  label={t("sessions.archive.projectFolder")}
+                  emptyLabel={t("scheduler.field.cwdManual")}
+                  labelClassName="scheduler-field"
+                  labelTextClassName="scheduler-field-label"
+                  inputClassName="scheduler-field-input"
+                />
+              )}
+              {cwdLookup === "pending" && (
+                <div role="status" className="scheduler-field-help">
+                  {t("scheduler.field.cwdResolving")}
+                </div>
+              )}
+              {(cwdLookup === "unavailable" || props.projectsFailed) && (
+                <div role="status" className="scheduler-field-help">
+                  {t(
+                    cwdLookup === "unavailable"
+                      ? "scheduler.field.cwdUnavailable"
+                      : "scheduler.field.cwdProjectsFailed",
+                  )}
+                </div>
+              )}
               <label className="scheduler-field">
                 <span className="scheduler-field-label">
                   {t("scheduler.field.cwd")}
@@ -865,8 +953,14 @@ export function SchedulerJobEditorSheet(props: {
                 <input
                   className="scheduler-field-input"
                   value={cwd}
-                  onChange={(ev) => setCwd(ev.target.value)}
-                  placeholder={props.currentCwd || ""}
+                  onChange={(ev) => {
+                    resetCwdPicker();
+                    setCwd(ev.target.value);
+                  }}
+                  placeholder={
+                    projectView?.workspace ||
+                    (scopeField === "project" ? props.workspacePath : "")
+                  }
                 />
               </label>
               <label className="scheduler-field">

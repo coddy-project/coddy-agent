@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	schedservice "github.com/EvilFreelancer/coddy-agent/external/scheduler/service"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
@@ -24,6 +25,8 @@ func TestEverySchedulerToolIsNamedInTheWebUI(t *testing.T) {
 	if len(names) == 0 {
 		t.Fatal("no scheduler tools registered")
 	}
+	// This tool is registered only for a run with a chat grant.
+	names = append(names, ChatHandoffTool(schedservice.ChatGrant{Create: true}, nil).Definition.Name)
 	for _, locale := range []string{"en", "ru"} {
 		path := filepath.Join("..", "..", "ui", "src", "ui", "i18n", "messages", locale+".ts")
 		raw, err := os.ReadFile(path)

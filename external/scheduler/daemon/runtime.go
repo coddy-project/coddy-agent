@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -85,37 +83,6 @@ func NewRuntime(ctx context.Context, cfg func() *config.Config, mgr *session.Man
 }
 
 var _ schedservice.Runtime = (*Runtime)(nil)
-
-// jobCWD is where a run of the job works: a project job inside its
-// workspace (an escape refused), a user job against the process cwd.
-func jobCWD(processCWD string, snap storage.JobSnapshot) (string, error) {
-	if snap.Ref.IsProject() {
-		return storage.ProjectCWD(snap.Ref.Workspace, snap.FM.CWD)
-	}
-	return resolveJobCWD(processCWD, snap.FM)
-}
-
-func resolveJobCWD(processCWD string, fm *storage.JobFrontmatter) (string, error) {
-	base := strings.TrimSpace(processCWD)
-	if base == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			return "", err
-		}
-		base = wd
-	}
-	raw := ""
-	if fm != nil {
-		raw = strings.TrimSpace(fm.CWD)
-	}
-	if raw == "" {
-		return filepath.Clean(base), nil
-	}
-	if filepath.IsAbs(raw) {
-		return filepath.Clean(raw), nil
-	}
-	return filepath.Clean(filepath.Join(base, raw)), nil
-}
 
 // runLabel names a run by its job and how it started, the way the Tasks panel
 // and the run session's title show it.
@@ -194,7 +161,7 @@ func (r *Runtime) StartRun(_ context.Context, req schedservice.RunRequest) (sche
 	ref := snap.Ref
 	key := ref.Key()
 	jobID := ref.ID
-	cwd, err := jobCWD(r.processCWD, snap)
+	cwd, err := schedservice.JobCWD(r.processCWD, snap)
 	if err != nil {
 		return schedservice.RunRef{}, fmt.Errorf("scheduler run cwd: %w", err)
 	}
@@ -274,6 +241,7 @@ func (r *Runtime) StartRun(_ context.Context, req schedservice.RunRequest) (sche
 		TimeoutSeconds: int(timeout / time.Second),
 		Definition:     def,
 		MCPServerNames: mcpServerNames(cfg, cwd, r.log),
+		ChatTools:      r.chatTools(snap, cwd, runID),
 	}
 	task, err := agent.RunScheduledJob(r.ctx, cfg, r.mgr, r.pool, r.log, spec)
 	if err != nil {

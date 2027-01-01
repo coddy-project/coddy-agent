@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +71,16 @@ type ScheduledRunSpec struct {
 	// MCPServerNames are the configured MCP servers the trust gate admits for
 	// CWD; they decide whether the run dials MCP at all under a definition.
 	MCPServerNames []string
+	// ChatTools binds an operator grant to this run and its progress log.
+	// The tools participate in the usual mode, definition and model filters.
+	ChatTools func(io.Writer) []*tools.Tool
+}
+
+type scheduledToolsKey struct{}
+
+type scheduledTools struct {
+	runID string
+	tools []*tools.Tool
 }
 
 // RunScheduledJob starts one run of a scheduler job as a background task of
@@ -169,6 +180,9 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	// like a spawned child's (toolsets.go); a toolset that leaves the run
 	// nothing is refused here, as a definition that does is.
 	registryNames := registryToolNamesForMode(cfg, mode)
+	// The general search needs a web client. Only an explicit run grant
+	// can offer the scoped replacement, and not every grant allows search.
+	registryNames = slices.DeleteFunc(registryNames, func(name string) bool { return name == tools.ToolSessionSearch })
 	runToolset := cfg.ResolveToolset(runModel, "")
 	resolve := func(mcpTools []string) []string {
 		all := append(append([]string(nil), registryNames...), mcpTools...)
@@ -228,6 +242,13 @@ func RunScheduledJob(ctx context.Context, cfg *config.Config, rt SubagentRuntime
 	}
 	snap, err := pool.Launch(taskSpec, func(taskID string, out io.Writer) (bgtask.Handle, error) {
 		run.taskID = taskID
+		if spec.ChatTools != nil && mode == string(session.ModeAgent) {
+			granted := spec.ChatTools(out)
+			for _, tool := range granted {
+				registryNames = append(registryNames, tool.Definition.Name)
+			}
+			runCtx = context.WithValue(runCtx, scheduledToolsKey{}, scheduledTools{runID, granted})
+		}
 		// No relay: the scheduler has no parent chat to forward a prompt to,
 		// so a request the gate raises under ask or accept_edits is denied.
 		run.sender = newSubagentSender(out, nil)

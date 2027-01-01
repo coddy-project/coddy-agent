@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>From a scheduled check to a chat in History</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .route { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 48px; }
+      .stack { display: grid; gap: 14px; align-content: start; }
+      .box { padding: 14px; }
+    </style>
+  </head>
+  <body>
+    <h1>From a scheduled check to a chat in History</h1>
+    <p class="lead">The operator approves one job revision, the run folder and which chats the job can reach.</p>
+    <div class="route">
+      <div class="stack">
+        <h2>1. Cron or manual run</h2>
+        <div class="box amber" id="job">Check CI for a failed build
+          <span class="sub">The job runs under its own session. Project jobs still need project trust.</span>
+        </div>
+        <div class="box core">No failure
+          <span class="sub">Finish the check without opening a chat.</span>
+        </div>
+      </div>
+      <div class="stack">
+        <h2>2. Authorized handoff</h2>
+        <div class="box blue" id="access">Check the job, digest and folder
+          <span class="sub">Return to the approving chat, choose an exact ID from metadata search or open a new chat, as permitted.</span>
+        </div>
+        <div class="box red">Refused or stale target
+          <span class="sub">Report the error. Never choose a different chat as a fallback.</span>
+        </div>
+        <div class="box purple" id="receipt">Receipt in the run log
+          <span class="sub">Session ID and <code>started</code> or <code>queued</code>. A retry with the same request ID and arguments gets the same receipt.</span>
+        </div>
+      </div>
+      <div class="stack">
+        <h2>3. Independent chat</h2>
+        <div class="box green" id="start">Idle or new chat
+          <span class="sub">Start a turn under the chat's own settings and permissions.</span>
+        </div>
+        <div class="box green" id="steer">Busy chat
+          <span class="sub">Add one literal message to the current turn's steer queue.</span>
+        </div>
+        <div class="box core">Answer in History
+          <span class="sub">The chat records the job and run with the task. The answer can arrive after the run ends.</span>
+        </div>
+      </div>
+    </div>
+    <div class="footer"><p>Clearing a job's run history removes its run records. The receiving chat stays in History for follow-up.</p></div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#job", to: "#access", color: "amber" },
+        { from: "#access", to: "#start", color: "green", fromShift: -0.2 },
+        { from: "#access", to: "#steer", color: "green", fromShift: 0.2 },
+      ]);
+    </script>
+  </body>
+</html>

@@ -215,6 +215,11 @@ func (s *State) QueueVersion() uint64 {
 // A new turn accepts follow-ups. Unread steer messages from an earlier turn
 // are dropped; after_turn messages retained by Stop remain waiting.
 func (s *State) OpenMessageQueue() {
+	s.openMessageQueue()
+	s.notifyQueue()
+}
+
+func (s *State) openMessageQueue() {
 	s.queueMu.Lock()
 	// Reopening an already-open queue drops old steer work. A closed queue can
 	// hold a message retained by Stop whose mode was changed while idle; keep
@@ -226,7 +231,6 @@ func (s *State) OpenMessageQueue() {
 	s.queueRetained = nil
 	s.bumpQueueLocked()
 	s.queueMu.Unlock()
-	s.notifyQueue()
 }
 
 // CloseMessageQueue refuses follow-ups and returns unread steer messages.
@@ -288,6 +292,12 @@ func (s *State) enqueueGoalCommand(cmd GoalCommand, text string) (QueuedMessage,
 }
 
 func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePartRef, literal bool, goal *GoalCommand) (msg QueuedMessage, err error) {
+	return s.enqueueMessageChecked(text, mode, parts, literal, goal, nil)
+}
+
+// enqueueMessageChecked allows a manager admission check to guard the append
+// without holding its locks across the queue's observer notification.
+func (s *State) enqueueMessageChecked(text string, mode QueueMode, parts []acp.ImagePartRef, literal bool, goal *GoalCommand, check func(func() error) error) (msg QueuedMessage, err error) {
 	body := strings.TrimSpace(text)
 	if !ValidQueueMode(mode) {
 		return QueuedMessage{}, fmt.Errorf("invalid queue mode %q", mode)
@@ -295,41 +305,48 @@ func (s *State) enqueueMessage(text string, mode QueueMode, parts []acp.ImagePar
 	if body == "" && len(parts) == 0 {
 		return QueuedMessage{}, fmt.Errorf("queued message is empty")
 	}
-	s.queueMu.Lock()
-	queued := false
-	defer func() {
-		s.queueMu.Unlock()
-		if queued {
-			s.notifyQueue()
+	appendMessage := func() error {
+		s.queueMu.Lock()
+		defer s.queueMu.Unlock()
+		if !s.queueOpen {
+			return ErrNoActiveTurn
 		}
-	}()
-	if !s.queueOpen {
-		return QueuedMessage{}, ErrNoActiveTurn
+		if check != nil && s.IsUserCancelledTurn() {
+			return ErrSessionTurnBusy
+		}
+		waiting := len(s.queue)
+		if c := s.queueInterrupt; c != nil && c.pending != nil {
+			waiting += len(c.pending.rows)
+		}
+		if waiting >= MaxQueuedMessages {
+			return ErrQueueFull
+		}
+		if goal != nil {
+			copy := *goal
+			goal = &copy
+		}
+		msg = QueuedMessage{
+			ID:         fmt.Sprintf("q_%d", queuedMessageSeq.Add(1)),
+			Text:       body,
+			Literal:    literal,
+			Mode:       mode,
+			ImageParts: append([]acp.ImagePartRef(nil), parts...),
+			Goal:       goal,
+			CreatedAt:  time.Now().UTC().Format(time.RFC3339),
+		}
+		s.queue = append(s.queue, msg)
+		s.bumpQueueLocked()
+		return nil
 	}
-	waiting := len(s.queue)
-	if c := s.queueInterrupt; c != nil && c.pending != nil {
-		waiting += len(c.pending.rows)
+	if check != nil {
+		err = check(appendMessage)
+	} else {
+		err = appendMessage()
 	}
-	if waiting >= MaxQueuedMessages {
-		return QueuedMessage{}, ErrQueueFull
+	if err == nil {
+		s.notifyQueue()
 	}
-	if goal != nil {
-		copy := *goal
-		goal = &copy
-	}
-	msg = QueuedMessage{
-		ID:         fmt.Sprintf("q_%d", queuedMessageSeq.Add(1)),
-		Text:       body,
-		Literal:    literal,
-		Mode:       mode,
-		ImageParts: append([]acp.ImagePartRef(nil), parts...),
-		Goal:       goal,
-		CreatedAt:  time.Now().UTC().Format(time.RFC3339),
-	}
-	s.queue = append(s.queue, msg)
-	s.bumpQueueLocked()
-	queued = true
-	return msg, nil
+	return msg, err
 }
 
 // QueuedMessages returns a copy of what is waiting.

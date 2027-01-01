@@ -10,6 +10,7 @@ import {
   type ArchiveRequest,
   type ArchiveSummary,
 } from "./sessionArchive";
+import { ProjectFolderSelect } from "./ProjectFolderSelect";
 import type { HistoryProject } from "./projectFilter";
 
 export type ArchiveIntent =
@@ -457,24 +458,13 @@ export function SessionArchiveDialog({
             disabled={busy}
           >
             <legend>{t("sessions.archive.destination")}</legend>
-            <label className="settings-field settings-label">
-              {t("sessions.archive.project")}
-              <select
-                className="settings-input"
-                value={projectId}
-                onChange={(event) => void selectProject(event.target.value)}
-              >
-                <option value="">{t("sessions.archive.noProject")}</option>
-                {projectUnresolved && (
-                  <option value={projectId}>{projectId}</option>
-                )}
-                {projects?.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <ProjectFolderSelect
+              projects={projects}
+              value={projectId}
+              onChange={(id) => void selectProject(id)}
+              labelClassName="settings-field settings-label"
+              inputClassName="settings-input"
+            />
             {projectUnresolved &&
               (projectsFailed || projects ? (
                 <p role="alert">

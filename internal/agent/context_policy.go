@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
 
 // ContextPolicy is the validated, per-submission view of the tool registry.
@@ -53,8 +54,21 @@ type turnCatalog struct {
 }
 
 func (a *Agent) startCatalog(ctx context.Context) {
+	if a.subagent != nil {
+		tools.UseUnattendedSchedulerEditors(a.registry, a.cfg)
+		if a.subagent.Scheduler == nil {
+			return
+		}
+		// A spawned child can inherit the context, never the grant.
+		if grant, ok := ctx.Value(scheduledToolsKey{}).(scheduledTools); ok && grant.runID == a.state.GetID() {
+			for _, tool := range grant.tools {
+				a.registry.Register(tool)
+			}
+		}
+		return
+	}
 	p, ok := ctx.Value(policyKey{}).(turnPolicy)
-	if !ok || a.subagent != nil || p.sessionID != a.state.GetID() {
+	if !ok || p.sessionID != a.state.GetID() {
 		return
 	}
 	a.catalog = &turnCatalog{ContextPolicy: p.policy, loaded: make(map[string]bool)}
