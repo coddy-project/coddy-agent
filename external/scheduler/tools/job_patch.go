@@ -45,6 +45,7 @@ func jobPatchTool(cfg *config.Config) *tooling.Tool {
 			type patchIn struct {
 				JobID          string          `json:"job_id"`
 				Scope          string          `json:"scope"`
+				ChatHandoff    json.RawMessage `json:"chat_handoff"`
 				NewJobID       json.RawMessage `json:"new_job_id"`
 				Description    json.RawMessage `json:"description"`
 				Schedule       json.RawMessage `json:"schedule"`
@@ -59,6 +60,9 @@ func jobPatchTool(cfg *config.Config) *tooling.Tool {
 			var wrap patchIn
 			if err := json.Unmarshal([]byte(argsJSON), &wrap); err != nil {
 				return "", err
+			}
+			if wrap.ChatHandoff != nil {
+				return setChatHandoff(ctx, argsJSON, cfg, env)
 			}
 			p := schedservice.SchedulerJobPatch{}
 			if wrap.Description != nil {

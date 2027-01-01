@@ -2986,9 +2986,15 @@ export const messagesRu: Record<string, string> = {
   "scheduler.field.description": "description",
   "scheduler.field.schedule": "schedule (UTC, 5 полей)",
   "scheduler.field.schedulePlaceholder": "0 * * * *",
-  "scheduler.field.cwd": "cwd (необязательно)",
+  "scheduler.field.cwd": "Рабочая папка (необязательно)",
   "scheduler.field.cwdHelp":
-    "По умолчанию рабочая директория агента этого экземпляра; у проектного задания cwd задаётся относительно его рабочей папки.",
+    "Выберите папку проекта выше или введите путь. Если оставить поле пустым, задание запустится в рабочей папке сервера. Задание, сохранённое в проекте, запускается только внутри него, по умолчанию в корне.",
+  "scheduler.field.cwdManual": "Указать папку вручную",
+  "scheduler.field.cwdResolving": "Ищем папку проекта…",
+  "scheduler.field.cwdUnavailable":
+    "Не удалось найти папку проекта. Укажите её вручную или выберите другой проект.",
+  "scheduler.field.cwdProjectsFailed":
+    "Не удалось загрузить проекты. Папку можно указать вручную.",
   "scheduler.field.mode": "mode",
   "scheduler.mode.agent": "agent",
   "scheduler.mode.ask": "ask",
@@ -3454,6 +3460,7 @@ export const messagesRu: Record<string, string> = {
   "tool.name.coddy_scheduler_job_cancel": "отменяю задание планировщика",
   "tool.name.coddy_scheduler_job_run": "запускаю задание планировщика",
   "tool.name.coddy_scheduler_job_runs": "смотрю запуски задания планировщика",
+  "tool.name.coddy_scheduler_chat_handoff": "передаю задачу в чат",
   // Любой инструмент MCP-сервера: строка называет сервер и сам инструмент,
   // а не идентификатор вида `server__tool` из реестра.
   "tool.name.mcp": "запускаю {tool} на MCP-сервере {server}",

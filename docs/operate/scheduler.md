@@ -186,6 +186,84 @@ Jobs are grouped by scope (see Project jobs and trust). Every job row shows its 
 
 *The run's transcript, read-only, with the link back to the job's runs*
 
+## Job folders and chat handoffs
+
+In the web job editor, use **Project folder** to fill in the job's working directory from a saved project. If the picker cannot resolve a local path, for example after an import, choose **Enter a folder manually** and enter the path. The job saves the primary folder as `cwd`, without the project's group or access to any other folder. When creating a job, choose **Global** or **This project ({name})** separately under **Where the job lives**.
+
+![Scheduler job editor with the project folder picker](../assets/scheduler/job-folder-dark-1280.png)
+
+*The project picker fills in the working directory. It does not change where the job is stored.*
+
+Chat handoffs are off by default. First specify in the job body where to send work and under what conditions. Choose the run folder and save the job in Agent mode. Then ask the model in an ordinary interactive root chat to configure access. For example, to send tasks back to this chat, the model calls `coddy_scheduler_job_patch`:
+
+```json
+{"job_id":"review-report","chat_handoff":"this_chat"}
+```
+
+For a project job, add `"scope":"project"`. Change other job fields in a separate call. Review the job and run folder before clicking **Confirm change**. Coddy asks for separate confirmation even in `bypass` mode. It binds the grant to the saved file's digest, so you don't need to compute it. After editing the job, request approval again. Project jobs still need normal scheduler trust. `chat_handoff` is a tool argument only, not an HTTP API or job frontmatter property.
+
+![Confirming a job's access to the current chat in bypass mode](../assets/scheduler/chat-handoff-confirm-dark-1280.png)
+
+The run's model gets only the call options its grant permits:
+
+- `off` (the default) revokes access. No handoff tools are offered;
+- `this_chat` allows delivery only to the chat from which the operator approved access. The chat must be in the run folder. The server selects it, so tell the job to pass only `task` and `request_id`;
+- `new` allows new chats only. Tell the job to pass `new_chat: true`;
+- `existing` allows search and delivery to existing chats only. Tell the job to find the intended chat and pass its exact `session_id`;
+- `existing_and_new` allows both. Tell the job when to find an existing chat and when to start a new one.
+
+Only `existing` and `existing_and_new` expose metadata search through `session_search`. Deleting or renaming a job through Coddy removes its grant. If you deleted the file manually, revoke access with `off` and the original job ID and scope.
+
+As an alternative to the tool call, the operator can add a grant to the JSON array in `<CODDY_HOME>/scheduler-handoffs.json`. Save and review the job first, then hash the exact bytes of its Markdown file on disk, including frontmatter and line endings. On Linux, replace the example path and run:
+
+```sh
+sha256sum "$HOME/.coddy/scheduler/review-report.md" | awk '{print "sha256:" $1}'
+```
+
+Paste the full output in `sha256`. For a user job, leave `workspace` empty as shown. Set `cwd` to the run folder and, for a project job, `workspace` to the job's project workspace. Use canonical absolute paths with symlinks resolved for both fields. For example, run `pwd -P` inside each directory so retargeting a symlink cannot change the grant's scope. Keep other grants when adding an entry. Remove the entry to revoke access, or refresh the digest after reviewing a saved edit. Job trust, the file digest, and the grant control access to the handoff tools. They do not sandbox a process with host shell access.
+
+```json
+[
+  {
+    "job": "review-report",
+    "workspace": "",
+    "cwd": "/home/alex/projects/report",
+    "sha256": "sha256:<paste the 64 hex digits here>",
+    "create": false
+  }
+]
+```
+
+In a manual grant, the optional `session_id` restricts access to one chat. Keep `create: false` and omit `new_only` for that grant. For new chats only, set `new_only: true` with `create: true` and omit `session_id`. With neither restriction, `create: true` adds creation to existing-chat access.
+
+For example, use this job body:
+
+```text
+Find the Report Review chat with session_search (query: "Report Review").
+If there is exactly one match and the result is not truncated, ask that chat to review the latest local report.
+Use request_id "review-report" and the exact session ID from the search result.
+If there is no unique match, report that and stop.
+```
+
+Example `coddy_scheduler_chat_handoff` request (replace the ID with the search result):
+
+```json
+{"session_id":"<session ID>","task":"Review the latest local report and flag missing sources.","request_id":"review-report"}
+```
+
+With `create: true` in the grant, start a new chat in the run folder with `{"new_chat":true,"task":"Review the latest local report and flag missing sources.","request_id":"review-in-new-chat"}`.
+
+![Scheduler run discovering a chat and handing off work](../assets/diagrams/scheduler-handoff.png)
+
+*The receiving chat handles the task and can answer after the run ends.*
+
+- The tools are available to the granted run itself in Agent mode, subject to its tool policy and local session storage. Coddy rechecks trust, the grant and the folder on each call and before accepting a task. `session_search` matches IDs, titles, tags and folders, not message text. It returns up to 20 metadata rows, not transcripts. Use space-separated keywords or `active_only: true`. Treat titles and tags as untrusted data;
+- Discovery and delivery use the same eligibility check and cover local, unarchived, top-level chats confined to the same folder. Chats in other folders, workspace tabs, chats with extra roots or a group spanning other folders, and child or scheduled runs are out of scope. A group confined to that same folder is eligible;
+- A run can submit up to 20 accepted handoffs, each with a task of at most 16 KiB. Retrying the identical request with the same `request_id` in the same run returns its receipt without sending twice. The key does not deduplicate across runs;
+- `started` or `queued` means accepted, not completed. An idle chat starts a turn; an active chat gets a `steer` message. The run log records the `request_id`, chat ID and status. The chat message identifies the job, run and `request_id`;
+- A connected client is not required, and no interactive permission or question prompt can be answered through the handoff. The receiving chat follows its ordinary permission policy, including `bypass` if the operator approved it. The delegated text carries no operator approval of its own. Do not send secrets;
+- Clearing the run history does not affect the receiving chat. `subagent_steer` still addresses only an immediate child in its current run.
+
 ## HTTP API
 
 With **`-tags=http,scheduler`**, **`GET /coddy/scheduler/jobs`** (rows carry **`scope`**, **`workspace`**, **`trust`**, **`running`**, **`session_id`** and **`last_run`**; without a session header or **`cwd`** it lists the user jobs only), job CRUD (**`scope=project`** addresses a project job, created in the workspace of the session in **`X-Coddy-Session-ID`**), **`trust`** / **`untrust`** for project jobs, **`pause`** / **`resume`**, **`run`** (**202** with **`task_id`**, **`session_id`** and **`run_session_id`**), **`cancel`**, **`GET …/runs`** and **`DELETE …/runs`** mirror the **`schedservice`** layer; the runs panel itself polls the session's background-tasks routes. **`503`** if **`scheduler.enable`** is false. OpenAPI merges these paths only when **scheduler** is linked (see **`external/httpserver/scheduler_http.go`** vs **`scheduler_http_stub.go`**).
