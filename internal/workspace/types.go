@@ -1,5 +1,7 @@
 package workspace
 
+import "strings"
+
 // Group describes a primary project and its additional folders.
 type Group struct {
 	ID          string   `json:"id,omitempty" yaml:"-"`
@@ -8,6 +10,12 @@ type Group struct {
 	Description string   `json:"description,omitempty" yaml:"description,omitempty"`
 	DependsOn   []string `json:"dependsOn,omitempty" yaml:"dependsOn,omitempty"`
 	Folders     []Folder `json:"folders,omitempty" yaml:"folders,omitempty"`
+}
+
+// IsBound reports whether a session snapshot identifies a project. Legacy
+// multi-folder snapshots can predate IDs; a primary-only binding has both.
+func (g Group) IsBound() bool {
+	return len(g.Folders) > 0 || (g.ID != "" && strings.TrimSpace(g.Name) != "")
 }
 
 // Folder describes an additional project folder.

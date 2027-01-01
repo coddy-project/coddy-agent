@@ -1,6 +1,6 @@
-# Multi-folder projects
+# Projects and folders
 
-A project brings several folders together. All its chats share the same settings. If you rename the project, old and new chats stay under one heading in History.
+A project needs only a name and a primary folder. All its chats share the same settings. If you rename the project, old and new chats stay under one heading in History.
 
 ![Project editor with catalog-api and handbook folders](../assets/workspace-groups/workspace-groups-editor-dark-1280.png)
 
@@ -12,7 +12,13 @@ Each chat picks up changes before its next prompt. A running task keeps the sett
 
 ## Save and use a project
 
-In a new chat, select the primary folder, open **Project** and add folders. The question mark next to **Project** opens this guide in a new tab without closing the editor. Hover over a button at the bottom left or focus it to see its action.
+In a new chat, select the primary folder, open **Project** and enter a **Project name**. You can add other folders later. Removing the last additional folder keeps the project and its chats together in History.
+
+![Project editor with just the primary folder](../assets/workspace-groups/workspace-groups-primary-dark-1280.png)
+
+*Choose **Apply** to use the project in this chat or **Save project** to keep it for later.*
+
+The question mark next to **Project** opens this guide in a new tab without closing the editor. Hover over a button at the bottom left or focus it to see its action.
 
 Choose **Apply** to select a project for this chat. Coddy saves a new project automatically when you send the first message. If the folder already has a saved project, Coddy asks before replacing it. Cancel to keep your message as a draft. To save before sending a message, click the floppy disk (**Save project**).
 
@@ -24,7 +30,7 @@ To edit a project, choose **Load saved project**, make your changes and choose *
 
 ![Coddy asks before replacing a saved project](../assets/workspace-groups/workspace-groups-replace-dark-1280.png)
 
-The [example definition](../../examples/workspace/group.json) assumes sibling directories `storefront`, `catalog-api` and `handbook`. Adjust the paths and branch to match your machine. From the repository containing the example, run:
+For a single folder, the JSON file for `coddy workspace set` can contain just `{"name":"Catalog"}`. The [example definition](../../examples/workspace/group.json) assumes sibling directories `storefront`, `catalog-api` and `handbook`. Adjust the paths and branch to match your machine. From the repository containing the example, run:
 
 ```bash
 coddy workspace set --cwd /projects/commerce/storefront --file examples/workspace/group.json
@@ -44,7 +50,7 @@ When you group History by project, you can press **+** next to a project name as
 
 ## Folders and instructions
 
-Each folder has a unique `name`, a `path`, and optional `description`, `branch`, `access`, `instructions`, `dependsOn` and `mcpTools`. Paths can be relative to the primary directory and must exist. Folders cannot overlap each other or the primary directory. `main` names the primary project in dependency lists; dependencies must name members and cannot form cycles. They describe relationships, not execution order.
+Each additional folder has a unique `name`, a `path`, and optional `description`, `branch`, `access`, `instructions`, `dependsOn` and `mcpTools`. Paths can be relative to the primary directory and must exist. Folders cannot overlap each other or the primary directory. `main` names the primary project in dependency lists; dependencies must name members and cannot form cycles. They describe relationships, not execution order.
 
 `access` defaults to `instructions`. This adds instructions without granting file permissions. With `workspace`, you can delegate to the project. Its files count as workspace files, so `accept_edits` can approve edits there without asking. `read_only` narrows the entire parent agent session to `read`, `glob`, `grep` and `print_tree`, subject to narrower restrictions; commands, writes and delegation are unavailable. This restriction is not an operating-system sandbox.
 

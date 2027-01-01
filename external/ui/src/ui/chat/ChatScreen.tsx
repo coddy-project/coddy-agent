@@ -1151,7 +1151,7 @@ export function ChatScreen(props: {
     (browseFolder ||
       workspaceCtx.is_git_repo ||
       (props.goalActions && props.goal) ||
-      workspaceCtx.group?.folders?.length)
+      workspaceCtx.group)
       ? (goalMark: ReactNode) => (
           <WorkspaceBar
             context={workspaceCtx}

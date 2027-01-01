@@ -24,3 +24,7 @@ Feature: Project groups in new chats and History
   Scenario: Browse long groups without expanding the whole history
     Then History reveals ten more chats in just the chosen group
     And Folder shows off-page paths before scrolling and opens them on demand
+
+  Scenario: Start a project with just the primary folder
+    Then a named project can be applied with just the primary folder
+    And the first message saves and binds a project with only the primary folder

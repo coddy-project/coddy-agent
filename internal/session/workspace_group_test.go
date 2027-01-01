@@ -21,6 +21,26 @@ func TestWorkspaceGroupSessionFeature(t *testing.T) {
 	var id string
 	ctx := t.Context()
 	suite := godog.TestSuite{Name: "group-session", Options: &godog.Options{TestingT: t, Paths: []string{"../../features/workspace_group_session.feature"}, Format: "progress"}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
+		sc.Step(`^a saved project named Catalog with no additional folders$`, func() error {
+			return workspace.Save(home, l.root, workspace.Group{Name: "Catalog", Description: "Products"})
+		})
+		sc.Step(`^the operator starts a session with just the saved project$`, func() error {
+			l.mgr.UseSavedWorkspaceGroup(true)
+			res, err := l.mgr.HandleSessionNew(ctx, acp.SessionNewParams{CWD: l.root})
+			if err != nil {
+				return err
+			}
+			id = res.SessionID
+			return nil
+		})
+		sc.Step(`^the session keeps Catalog without additional access$`, func() error {
+			st := l.mgr.SessionByID(id)
+			g := st.WorkspaceGroup()
+			if g.ID != workspace.Identity(l.root, "Catalog") || g.Name != "Catalog" || g.Description != "Products" || len(g.Folders) != 0 || len(st.GetAdditionalDirectories()) != 0 {
+				return fmt.Errorf("unexpected project or roots: %+v, %q", g, st.GetAdditionalDirectories())
+			}
+			return nil
+		})
 		sc.Step(`^a saved workspace group with instructions and a writable repository$`, func() error {
 			return workspace.Save(home, l.root, workspace.Group{Name: "suite", Folders: []workspace.Folder{{Name: "api", Path: repo, Access: "workspace", DependsOn: []string{"docs"}}, {Name: "docs", Path: docs, Instructions: "startup"}}})
 		})

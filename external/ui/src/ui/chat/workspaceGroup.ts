@@ -22,7 +22,7 @@ export type WorkspaceGroup = {
   name: string;
   description?: string;
   dependsOn?: string[];
-  folders: WorkspaceGroupFolder[];
+  folders?: WorkspaceGroupFolder[];
 };
 
 export const savedProjectsChanged = "coddy:saved-projects-changed";

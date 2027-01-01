@@ -117,7 +117,7 @@ func addSessionWorkspaceGroup(payload map[string]interface{}, st *session.State)
 		if tab := st.WorkspaceTab(); tab != nil {
 			payload["workspaceTab"] = tab.Key
 		}
-		if group := st.WorkspaceGroup(); len(group.Folders) != 0 {
+		if group := st.WorkspaceGroup(); group.IsBound() {
 			payload["group"] = group
 		}
 	}

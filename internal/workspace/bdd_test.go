@@ -15,6 +15,33 @@ func TestWorkspaceGroupFeature(t *testing.T) {
 	var home, primary, other string
 	var saved, resolved Group
 	suite := godog.TestSuite{Name: "workspace_group", Options: &godog.Options{Format: "progress", Paths: []string{"../../features/workspace_group.feature"}, TestingT: t}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
+		var initial Group
+		sc.Step(`^a saved project with just the primary folder$`, func() error {
+			home, primary, other = t.TempDir(), t.TempDir(), t.TempDir()
+			var err error
+			initial, err = SaveGuarded(home, primary, Group{Name: "Catalog", Description: "Products"}, "", false)
+			return err
+		})
+		sc.Step(`^I add and then remove a second folder$`, func() error {
+			g := initial
+			g.Folders = []Folder{{Name: "docs", Path: other}}
+			g, err := SaveGuarded(home, primary, g, g.Revision, false)
+			if err != nil {
+				return err
+			}
+			if g.ID != initial.ID || len(g.Folders) != 1 {
+				return fmt.Errorf("unexpected expanded project: %+v", g)
+			}
+			g.Folders = nil
+			_, err = SaveGuarded(home, primary, g, g.Revision, false)
+			return err
+		})
+		sc.Step(`^the primary folder alone keeps the project identity and description$`, func() error {
+			if initial.ID == "" || resolved.ID != initial.ID || resolved.Name != initial.Name || resolved.Description != initial.Description || len(resolved.Folders) != 0 {
+				return fmt.Errorf("unexpected resolved project: %+v", resolved)
+			}
+			return nil
+		})
 		sc.Step(`^a primary project and another git repository$`, func() error {
 			root := t.TempDir()
 			home = filepath.Join(root, "home")

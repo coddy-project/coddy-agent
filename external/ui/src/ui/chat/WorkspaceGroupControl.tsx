@@ -99,8 +99,9 @@ export function WorkspaceGroupSummary({
   path: string;
 }) {
   const { t } = useT();
-  const labels = folderLabels(path, group.folders);
-  const description = group.folders
+  const { folders = [] } = group;
+  const labels = folderLabels(path, folders);
+  const description = folders
     .map(
       (folder) =>
         `${labels.get(folder.name) || folder.path} (${t(`workspaceGroup.access.${folder.access}`)})`,
@@ -114,7 +115,9 @@ export function WorkspaceGroupSummary({
     >
       <GroupIcon />
       <span>{group.name || pathBasename(path)}</span>
-      <span className="workspace-group-count">+{group.folders.length}</span>
+      {folders.length > 0 ? (
+        <span className="workspace-group-count">+{folders.length}</span>
+      ) : null}
     </span>
   );
 }
@@ -174,9 +177,8 @@ type FolderDraft = Omit<WorkspaceGroupFolder, "mcpTools"> & {
 type GroupDraft = Omit<WorkspaceGroup, "folders"> & { folders: FolderDraft[] };
 
 function groupDraft(group: WorkspaceGroup): GroupDraft {
-  const names = new Map(
-    group.folders.map(({ name }) => [name.toLowerCase(), name]),
-  );
+  const { folders = [] } = group;
+  const names = new Map(folders.map(({ name }) => [name.toLowerCase(), name]));
   names.set("main", "main");
   const dependencies = (items?: string[]) =>
     items
@@ -187,7 +189,7 @@ function groupDraft(group: WorkspaceGroup): GroupDraft {
   return {
     ...group,
     ...dependencies(group.dependsOn),
-    folders: group.folders.map(({ mcpTools, ...folder }) => ({
+    folders: folders.map(({ mcpTools, ...folder }) => ({
       ...folder,
       ...dependencies(folder.dependsOn),
       ...(folder.access === "workspace" && mcpTools?.length
@@ -399,7 +401,6 @@ function GroupEditor(props: Props & { onClose: () => void }) {
   const names = draft.folders.map((folder) => folder.name.trim());
   const labels = folderLabels(props.path, draft.folders);
   const validNames =
-    draft.folders.length > 0 &&
     !!draft.name.trim() &&
     names.every(
       (name) =>

@@ -86,9 +86,9 @@ test("the project title links to the project guide without leaving the editor", 
   fireEvent.click(help);
   expect(screen.getByRole("dialog")).toBeVisible();
   expect(name).toHaveValue("Unsaved draft");
-  const forget = screen.getByRole("button", { name: "Forget saved project" });
-  forget.focus();
-  fireEvent.keyDown(forget, { key: "Tab" });
+  const apply = screen.getByRole("button", { name: "Apply" });
+  apply.focus();
+  fireEvent.keyDown(apply, { key: "Tab" });
   expect(help).toHaveFocus();
 });
 
@@ -359,16 +359,62 @@ test("loaded dependencies match folder names regardless of case", () => {
   expect(onChange.mock.lastCall?.[0].dependsOn).toEqual(["api"]);
 });
 
-test("a saved draft without folders keeps its name and cannot be applied yet", async () => {
-  vi.stubGlobal("fetch", async () =>
-    Response.json({ id: "p1", revision: "r1", name: "Next release" }),
+test("a named project can be applied with just the primary folder", () => {
+  const onChange = vi.fn();
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  render(
+    <WorkspaceGroupControl path={path} group={null} onChange={onChange} />,
   );
-  render(<WorkspaceGroupControl path={path} group={null} onChange={vi.fn()} />);
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  const name = screen.getByLabelText("Project name");
+  const apply = screen.getByRole("button", { name: "Apply" });
+  const save = screen.getByRole("button", { name: "Save project" });
+  fireEvent.change(name, { target: { value: "   " } });
+  expect(apply).toBeDisabled();
+  expect(save).toBeDisabled();
+  fireEvent.change(name, { target: { value: " Catalog " } });
+  expect(save).toBeEnabled();
+  fireEvent.click(apply);
+  expect(onChange).toHaveBeenCalledWith({ name: "Catalog", folders: [] });
+  expect(request).not.toHaveBeenCalled();
+});
+
+test("a saved project with omitted folders can be applied without rewriting it", async () => {
+  const group = { id: "p1", revision: "r1", name: "Next release" };
+  const request = vi.fn(async () => Response.json(group));
+  vi.stubGlobal("fetch", request);
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl path={path} group={null} onChange={onChange} />,
+  );
   fireEvent.click(screen.getByTestId("workspace-group-control"));
   fireEvent.click(screen.getByRole("button", { name: "Load saved project" }));
-  await screen.findByDisplayValue("Next release");
-  expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  await screen.findByDisplayValue(group.name);
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(onChange).toHaveBeenCalledWith({ ...group, folders: [] });
+  expect(request).toHaveBeenCalledOnce();
 });
+
+test.each([{ name: "Product" }, { name: "Product", folders: [] }])(
+  "the locked workspace shows the project name without a zero badge for %j",
+  (group) => {
+    render(
+      <WorkspaceBar
+        context={{
+          path,
+          name: "Store.Front",
+          is_git_repo: false,
+          is_worktree: false,
+          group,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("workspace-group-summary")).toHaveTextContent(
+      /^Product$/,
+    );
+  },
+);
 
 const loadedGroup: WorkspaceGroup = {
   id: "p1",
@@ -490,4 +536,28 @@ test("a failed Apply keeps the edited project available for retry", async () => 
   expect(await screen.findByRole("alert")).toHaveTextContent("Write failed");
   expect(screen.getByDisplayValue("Release")).toBeEnabled();
   expect(onChange).not.toHaveBeenCalled();
+});
+
+test("removing the last extra folder saves the same project without dangling dependencies", async () => {
+  const group = { ...loadedGroup, dependsOn: ["api"] };
+  const saved = { id: group.id, name: group.name, revision: "r2" };
+  const request = vi.fn(async () => Response.json(saved));
+  vi.stubGlobal("fetch", request);
+  const onChange = vi.fn();
+  render(
+    <WorkspaceGroupControl path={path} group={group} onChange={onChange} />,
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  fireEvent.click(screen.getByRole("button", { name: "Remove api" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save project" }));
+  expect(request).toHaveBeenCalledWith(
+    `${endpoint}&expectedRevision=r1`,
+    expect.objectContaining({
+      method: "PUT",
+      body: JSON.stringify({ ...group, folders: [], dependsOn: [] }),
+    }),
+  );
+  await waitFor(() =>
+    expect(onChange).toHaveBeenCalledWith({ ...saved, folders: [] }),
+  );
 });

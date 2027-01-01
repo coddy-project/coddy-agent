@@ -51,7 +51,7 @@ What the agent can do and how each capability is configured.
 - [Codex Persistent mode](features/codex-persistent.md) - Choose ∞ Persistent with ChatGPT, answer a question during a turn, interrupt a wait and set time limits.
 - [Session goal and supervisor](features/session-supervisor.md) - /goal keeps the agent working until a second model, judging the evidence, finds the objective met and a read-only verifier confirms it; continuations, budgets, the watchdog for stalls and loops, the risk gate that blocks docker and migration changes.
 - [Sessions](features/sessions.md) - Session bundles on disk, resuming, history rewind on message edit, todo lists, the sessions CLI.
-- [Multi-folder projects](features/workspace-groups.md) - Additional project folders, instruction policies, session snapshots and delegated project trust.
+- [Projects and folders](features/workspace-groups.md) - Group chats by project, add optional folders and control access to them.
 - [Git worktrees](features/worktrees.md) - Fresh feature branches from origin, session moves, the web composer and project grouping.
 - [Rules and instructions](features/rules.md) - Rules from the .coddy, .agents, .cursor, .claude and .codex folders, AGENTS.md and DESIGN.md of a folder the agent enters, your own pair and rules in the agent home, instruction files, dialects by extension, activation.
 - [Skills](features/skills.md) - SKILL.md packs as slash commands, skills.dirs, the registries and the plugin command.

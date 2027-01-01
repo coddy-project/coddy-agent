@@ -103,7 +103,8 @@ The composer card has no chip row: before the chat starts, the folder, the branc
 
 **Project** - the Project pick opens an editor for a new chat. The question mark
 beside the title opens `features/workspace-groups` in a new tab so the draft
-stays open. The primary folder comes first. Dependency picks show actual folder names, or paths
+stays open. A nonblank project name and the primary folder suffice for Save project
+and Apply. Removing the last additional folder preserves the project ID. The primary folder comes first. Dependency picks show actual folder names, or paths
 for duplicate names. Every folder has a collapsed Advanced settings section for dependencies.
 Extra folders also offer access, instruction loading, branch and MCP tools. The read-only
 session warning stays visible. The three storage icons sit at the start
@@ -126,8 +127,8 @@ Apply selects the project for this chat. For an unsaved draft the first send
 saves it after selecting the folder and branch but before describing or sending
 the prompt. Confirm before replacing another saved project. A refusal or a
 workspace error keeps the draft and sends no prompt. Once the chat starts, the
-plate shows the project's name and additional folder count in place of its
-editor. The editor uses the shared glass panel tokens at every width and
+plate shows the project's name in place of its editor, with a count only when
+the project has additional folders. The editor uses the shared glass panel tokens at every width and
 stacks its fields in one scrollable column on a phone. At every width the three storage
 icons and **Apply** share one row. The header close button and Escape
 dismiss the editor without applying the draft.

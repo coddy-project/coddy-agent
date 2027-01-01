@@ -133,7 +133,7 @@ export function WorkspaceBar(props: {
       )}
       {props.pick ? (
         props.groupControl
-      ) : ctx.group?.folders?.length ? (
+      ) : ctx.group ? (
         <WorkspaceGroupSummary path={ctx.path} group={ctx.group} />
       ) : null}
       {props.goal}
