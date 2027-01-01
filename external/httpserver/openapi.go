@@ -385,7 +385,7 @@ func openAPISpec() map[string]interface{} {
 												"type": "object",
 												"properties": map[string]interface{}{
 													"workspaceTab":       map[string]string{"type": "string", "description": "Extension ID/tab ID."},
-													"workspaceGroupName": map[string]interface{}{"type": "string", "description": "Name of the session's workspace group snapshot, present only for a group with extra folders."},
+													"workspaceGroupName": map[string]interface{}{"type": "string", "description": "Name of the session project, including a project with only the primary folder."},
 													"workspaceGroupId":   map[string]interface{}{"type": "string", "description": "Stable identity of the session's workspace group snapshot."},
 													"tokenUsage": map[string]interface{}{
 														"type": "object", "nullable": true,
@@ -3163,7 +3163,7 @@ func openAPISpec() map[string]interface{} {
 						"Body **`{\"branch\": b}`** checks the branch out in place and runs the same workspace-scoped reload; when the branch is already checked out in another worktree (including the main one) the session cwd jumps there instead. " +
 						"Body **`{\"branch\": b, \"worktree\": true}`** ensures a dedicated worktree for the branch (created on demand under **`<repo>/.coddy/worktrees/<branch>/`**, below a self-ignoring folder) and moves the session cwd into it. " +
 						"A **`b`** that exists only on a remote (an entry of **`remote_branches`**) creates the local branch tracking the remote one, **origin**'s when origin has it, else that of the first remote by name. A **`b`** written as a remote-tracking branch (`<remote>/<branch>`) with no local branch of that name means the local **`<branch>`** tracking that remote: created when it does not exist, the existing one when it already tracks that remote branch, and **409** when an unrelated local **`<branch>`** is in the way. Either way the same in-place or worktree rules apply to that local branch. " +
-						"Body **`{\"group\": Group}`** applies a workspace group to a standalone session before its first prompt. Send it separately, after any folder or branch change, without `path`, `branch`, `worktree`, or `create`. A group with no folders clears the session group. This operation does not edit the saved definition. " +
+						"Body **`{\"group\": Group}`** applies a workspace group to a standalone session before its first prompt. Send it separately, after any folder or branch change, without `path`, `branch`, `worktree`, or `create`. A group with a nonblank name and omitted or empty `folders` uses only the primary folder. Send `{\"group\":{}}` to clear the selection. This operation does not edit the saved definition. " +
 						"The workspace is chosen **once per session**: as soon as the conversation has messages, or a turn is in flight, switching yields **409** (`workspace is locked once the conversation starts` / `while a turn is running`). " +
 						"A missing folder or a branch switch outside a git repository yields **400**; git checkout/worktree failures yield **409**. The session is created on demand (draft flow). Responds with the fresh workspace context.",
 					"operationId": "coddySessionWorkspacePost",
@@ -6594,8 +6594,9 @@ func workspaceGroupSchema() map[string]interface{} {
 			"description": map[string]string{"type": "string"},
 			"dependsOn":   stringsSchema,
 			"folders": map[string]interface{}{
-				"type":     "array",
-				"maxItems": 64,
+				"description": "Additional folders only. Omitted or empty for a project with just the primary folder.",
+				"type":        "array",
+				"maxItems":    64,
 				"items": map[string]interface{}{
 					"type":     "object",
 					"required": []string{"name", "path"},

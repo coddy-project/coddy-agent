@@ -46,6 +46,57 @@ func (s *wsFeatureState) checkGroupFolder(payload map[string]interface{}, name s
 }
 
 func registerWorkspaceGroupSteps(sc *godog.ScenarioContext, s *wsFeatureState) {
+	sc.Step(`^I apply a named project with only the primary folder$`, func() error {
+		return s.postWorkspace(map[string]any{"group": workspace.Group{Name: "Catalog", Description: "Products"}})
+	})
+	sc.Step(`^I apply the project with an explicit empty folder list$`, func() error {
+		return s.postWorkspace(map[string]any{"group": map[string]any{"name": "Catalog", "description": "Products", "folders": []any{}}})
+	})
+	sc.Step(`^I clear the project selection$`, func() error {
+		return s.postWorkspace(map[string]any{"group": map[string]any{"folders": []any{}}})
+	})
+	sc.Step(`^I save a message and restart the server$`, func() error {
+		if err := s.sessionHasUserMessage(); err != nil {
+			return err
+		}
+		store := &session.FileStore{Root: s.sessRoot}
+		if err := store.Save(s.mgr.SessionByID(s.sessionID)); err != nil {
+			return err
+		}
+		s.mgr.ForgetLiveSession(s.sessionID)
+		s.ts.Close()
+		s.srv.Drain()
+		if err := s.startServer(); err != nil {
+			return err
+		}
+		return s.requestContext()
+	})
+	sc.Step(`^the workspace context identifies the single-folder project$`, func() error {
+		group, _ := s.body["group"].(map[string]any)
+		folders, _ := group["folders"].([]any)
+		if s.status != http.StatusOK || group["id"] != workspace.Identity(s.folders["primary"], "Catalog") || group["name"] != "Catalog" || group["description"] != "Products" || len(folders) != 0 {
+			return fmt.Errorf("unexpected project context %d: %v", s.status, s.body)
+		}
+		return nil
+	})
+	sc.Step(`^History identifies the single-folder project$`, func() error {
+		req, err := http.NewRequest(http.MethodGet, s.ts.URL+"/coddy/sessions", nil)
+		if err != nil {
+			return err
+		}
+		if err := s.do(req); err != nil {
+			return err
+		}
+		rows, _ := s.body["sessions"].([]any)
+		if s.status != http.StatusOK || len(rows) != 1 {
+			return fmt.Errorf("unexpected History %d: %v", s.status, s.body)
+		}
+		row, _ := rows[0].(map[string]any)
+		if row["id"] != s.sessionID || row["workspaceGroupId"] != workspace.Identity(s.folders["primary"], "Catalog") || row["workspaceGroupName"] != "Catalog" {
+			return fmt.Errorf("unexpected History row: %v", row)
+		}
+		return nil
+	})
 	sc.Step(`^I list saved workspace groups$`, func() error {
 		req, err := http.NewRequest(http.MethodGet, s.ts.URL+"/coddy/workspace/groups", nil)
 		if err != nil {
@@ -146,6 +197,8 @@ func TestWorkspaceGroupHTTPBadRequests(t *testing.T) {
 		{"trailing JSON", http.MethodPut, groupURL, `{} {}`},
 		{"session trailing JSON", http.MethodPost, sessionURL, `{"group":{}} {}`},
 		{"session trailing garbage", http.MethodPost, sessionURL, `{"group":{}} garbage`},
+		{"blank project name on save", http.MethodPut, groupURL + "&expectedRevision=", `{"name":"  ","folders":[]}`},
+		{"blank project name on apply", http.MethodPost, sessionURL, `{"group":{"name":"  "}}`},
 		{"invalid saved folder", http.MethodPut, groupURL, `{"folders":[{"name":"bad","path":"."}]}`},
 		{"invalid session folder", http.MethodPost, sessionURL, `{"group":{"folders":[{"name":"bad","path":"."}]}}`},
 		{"null group", http.MethodPost, sessionURL, `{"group":null}`},

@@ -17,11 +17,15 @@ func TestWorkspaceGroupCLIFeature(t *testing.T) {
 	t.Setenv("CODDY_HOME", home)
 	var project, file string
 	suite := godog.TestSuite{ScenarioInitializer: func(sc *godog.ScenarioContext) {
-		sc.Step(`^a project and a JSON workspace group$`, func() error {
+		var group workspace.Group
+		sc.Step(`^a project and a JSON workspace group( with only a name)?$`, func(onlyName string) error {
 			project = t.TempDir()
-			other := t.TempDir()
+			group = workspace.Group{Name: "example"}
+			if onlyName == "" {
+				group.Folders = []workspace.Folder{{Name: "other", Path: t.TempDir()}}
+			}
 			file = filepath.Join(t.TempDir(), "group.json")
-			data, err := json.Marshal(workspace.Group{Name: "example", Folders: []workspace.Folder{{Name: "other", Path: other}}})
+			data, err := json.Marshal(group)
 			if err != nil {
 				return err
 			}
@@ -47,7 +51,7 @@ func TestWorkspaceGroupCLIFeature(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &g); err != nil {
 				return err
 			}
-			if len(g.Folders) != 1 || g.Folders[0].Name != "other" {
+			if g.Name != group.Name || len(g.Folders) != len(group.Folders) || (len(g.Folders) > 0 && g.Folders[0].Name != "other") {
 				return fmt.Errorf("unexpected JSON: %s", &out)
 			}
 			return nil
@@ -58,7 +62,7 @@ func TestWorkspaceGroupCLIFeature(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if len(g.Folders) != 0 {
+			if g.Name != "" || len(g.Folders) != 0 {
 				return fmt.Errorf("group still exists: %+v", g)
 			}
 			return nil

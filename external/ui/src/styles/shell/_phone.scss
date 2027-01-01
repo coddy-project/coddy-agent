@@ -57,14 +57,29 @@
 
   html[data-phone-chat-scroll="inner"] .chat-scroll-sticky-head {
     top: 0;
-    padding-bottom: 6px;
+    padding-bottom: var(--coddy-top-rhythm);
   }
 
   // The start screen scrolls the document, but has the same bar as a chat.
   html:has(.main[data-phone-workspace]) {
-    --coddy-mobile-bar-h: calc(56px + env(safe-area-inset-top, 0px));
-    --coddy-top-rhythm: 4px;
+    --coddy-mobile-bar-h: calc(64px + env(safe-area-inset-top, 0px));
+    --coddy-top-rhythm: 8px;
   }
+
+  // The compact bar already reserves the gap above the chat title.
+  html:has(.main[data-phone-workspace]) .workspace-modal,
+  html:has(.main[data-phone-workspace]) .files-dock-cluster:not(.is-expanded),
+  html:has(.main[data-phone-workspace]) .prompt-history,
+  html:has(.main[data-phone-workspace]) .sessions.drawer,
+  html:has(.main[data-phone-workspace]) .settings.drawer,
+  html:has(.main[data-phone-workspace]) .scheduler-jobs.drawer,
+  html:has(.main[data-phone-workspace]) .shell-main > .scheduler-dock-cluster {
+    top: var(--coddy-mobile-top-inset);
+    left: max(var(--coddy-top-rhythm), env(safe-area-inset-left, 0px));
+    right: max(var(--coddy-top-rhythm), env(safe-area-inset-right, 0px));
+    bottom: max(var(--coddy-top-rhythm), env(safe-area-inset-bottom, 0px));
+  }
+
   html:has(.main[data-phone-workspace]) .rail-pill {
     height: 48px;
     padding: 3px 4px;
@@ -229,7 +244,7 @@
     position: static;
     flex: none;
     padding-inline: 0;
-    padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   }
 
   /* In flow the dock leans on the card wrapper's top room for its gap to

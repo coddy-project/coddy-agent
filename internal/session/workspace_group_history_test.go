@@ -24,6 +24,8 @@ func TestWorkspaceGroupHistorySnapshots(t *testing.T) {
 		{"sess_archived", map[string]any{"name": "Old name", "id": "frozen-id", "folders": []any{map[string]any{"path": "/extra"}}}, true, "Old name", "frozen-id"},
 		{"sess_unnamed", map[string]any{"folders": []any{map[string]any{"path": "/extra"}}}, false, "primary", workspace.Identity(cwd, "primary")},
 		{"sess_empty", map[string]any{"name": "not a group"}, false, "", ""},
+		{"sess_catalog", map[string]any{"name": "Catalog", "id": "cat"}, false, "Catalog", "cat"},
+		{"sess_site", map[string]any{"name": "Site", "id": "site", "folders": []any{}}, false, "Site", "site"},
 		{"sess_plain", nil, false, "", ""},
 	}
 	for _, f := range fixtures {

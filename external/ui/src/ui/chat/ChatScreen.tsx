@@ -1145,15 +1145,16 @@ export function ChatScreen(props: {
     : undefined;
   const lockedFolder =
     !readOnlyNotice && props.sessionId && props.workspaceLocked && workspaceCtx;
-  const browseFolder = phoneWorkspace && lockedFolder ? openFiles : undefined;
+  const browseFolder = lockedFolder ? props.onOpenFiles : undefined;
   const workspaceBar =
     lockedFolder &&
     (browseFolder ||
       workspaceCtx.is_git_repo ||
       (props.goalActions && props.goal) ||
-      workspaceCtx.group?.folders?.length)
+      workspaceCtx.group)
       ? (goalMark: ReactNode) => (
           <WorkspaceBar
+            key={props.sessionId}
             context={workspaceCtx}
             workingCopy={workingCopy}
             onBrowseFiles={browseFolder}
@@ -1569,7 +1570,7 @@ export function ChatScreen(props: {
                             : props.onOpenBackgroundTasks,
                         tasksOpen: props.backgroundTasksOpen === true,
 
-                        ...(openFiles && !browseFolder
+                        ...(openFiles && !(phoneWorkspace && browseFolder)
                           ? {
                               onOpenFiles: openFiles,
                               filesOpen: props.filesOpen === true,

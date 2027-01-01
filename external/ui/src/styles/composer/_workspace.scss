@@ -706,10 +706,8 @@ html:not([data-theme="light"]) .workspace-branch-warning {
   }
 }
 
-/* A phone opens the dialog where History opens: a glass panel under the top
-   bar, 10px from the sides and 14px from the bottom, the full height between
-   (the box and the tokens of .sessions.drawer on the stacked shell). Wider
-   screens keep the centred dialog above. */
+/* A phone opens the dialog where History opens. The compact workspace
+   overrides these stacked-shell insets in shell/_phone.scss. */
 @media (max-width: 599px) {
   .workspace-modal {
     position: fixed;
@@ -742,12 +740,6 @@ html:not([data-theme="light"]) .workspace-branch-warning {
 .workspace-group-summary {
   flex: 0 1 auto;
   color: mix-text(80%);
-}
-
-.workspace-group-count {
-  margin-inline-start: 5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .workspace-group-modal {
