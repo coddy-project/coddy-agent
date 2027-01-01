@@ -534,7 +534,7 @@ func applyUCICommandsToBytes(paths Paths, base []byte, cmds []UCICommand) ([]byt
 	if err != nil {
 		return nil, fmt.Errorf("serialize config: %w", err)
 	}
-	if _, err := ParseConfigYAML(updated, paths); err != nil {
+	if _, err := parseConfigEdit(updated, paths); err != nil {
 		return nil, fmt.Errorf("resulting config is invalid: %w", err)
 	}
 	return ensureSchemaModeline(updated), nil

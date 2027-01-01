@@ -10,6 +10,7 @@ import (
 	xproxy "golang.org/x/net/proxy"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providertransport"
 )
 
 // HTTPClientForProviderProxy returns the client for the requests a provider
@@ -46,6 +47,15 @@ func providerHTTPClientArg(proxyOrClient any) (*http.Client, error) {
 	default:
 		return nil, fmt.Errorf("provider http client must be a proxy setting or *http.Client, got %T", proxyOrClient)
 	}
+}
+
+// net/http wraps transport errors with the request URL. Reject an unsafe
+// login or usage base before that wrapper can expose its credentials or query.
+func providerClientForBase(base string, proxyOrClient any) (*http.Client, error) {
+	if err := providertransport.CheckBase(base, nil); err != nil {
+		return nil, err
+	}
+	return providerHTTPClientArg(proxyOrClient)
 }
 
 // HTTPClientForOptionalProxy returns the client for the proxy setting of a

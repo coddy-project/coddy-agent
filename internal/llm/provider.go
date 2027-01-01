@@ -549,6 +549,9 @@ func modelRequestDispatch(ctx context.Context) func() {
 
 // NewProvider creates the appropriate Provider from a model definition.
 func NewProvider(p ProviderInput) (Provider, error) {
+	if err := p.checkRoute(); err != nil {
+		return nil, err
+	}
 	// Never the SDK default client: the shared transport carries the HTTP/2
 	// liveness pings and the stall guard (transport.go), and it is the route
 	// the row's proxy setting chose (the environment's proxy unless it says

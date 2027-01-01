@@ -208,6 +208,14 @@ func (b *Backend) served(body []byte, live *config.Config) *config.Config {
 	return live
 }
 
+func parseSettings(body []byte, live *config.Config) (*config.Config, error) {
+	candidate, err := config.ParseConfigJSONPreservingSecrets(body, live.Paths, live)
+	if err != nil {
+		return nil, err
+	}
+	return candidate, candidate.CheckProviderRoutes()
+}
+
 func (b *Backend) validatePost(w http.ResponseWriter, r *http.Request) {
 	c := b.Live()
 	if c == nil {
@@ -221,7 +229,7 @@ func (b *Backend) validatePost(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err = b.scope(body, b.served(body, c))
 	if err == nil {
-		_, err = config.ParseConfigJSONPreservingSecrets(body, c.Paths, c)
+		_, err = parseSettings(body, c)
 	}
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -309,7 +317,7 @@ func (b *Backend) saveLocked(body []byte) (string, error) {
 	if err != nil {
 		return cfgPath, fmt.Errorf("%w: %s", errParse, err.Error())
 	}
-	newCfg, err := config.ParseConfigJSONPreservingSecrets(doc, paths, c)
+	newCfg, err := parseSettings(doc, c)
 	if err != nil {
 		return cfgPath, fmt.Errorf("%w: %s", errParse, err.Error())
 	}

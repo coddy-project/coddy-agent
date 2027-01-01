@@ -56,7 +56,7 @@ func StartCodexDeviceLogin(ctx context.Context, issuer string, proxyOrClient any
 	if issuer == "" {
 		return CodexDeviceLogin{}, fmt.Errorf("codex auth: OAuth issuer is empty")
 	}
-	client, err := providerHTTPClientArg(proxyOrClient)
+	client, err := providerClientForBase(issuer, proxyOrClient)
 	if err != nil {
 		return CodexDeviceLogin{}, err
 	}
@@ -133,7 +133,7 @@ func CompleteCodexDeviceLoginWith(ctx context.Context, issuer string, proxyOrCli
 	if persist == nil {
 		return fmt.Errorf("codex auth: no persistence step")
 	}
-	client, err := providerHTTPClientArg(proxyOrClient)
+	client, err := providerClientForBase(issuer, proxyOrClient)
 	if err != nil {
 		return err
 	}
