@@ -30,9 +30,11 @@ import {
   displayElapsedSeconds,
   formatDuration as formatTaskDuration,
 } from "../tasks/taskStatus";
-import { ReadonlyTaskCard } from "../tasks/BackgroundTasksPanel";
+import { ReadonlyTaskCard } from "../tasks/TaskCard";
+import { automationTask } from "../tasks/automationTask";
+import { preparingToolKey } from "../chat/liveStatus";
 import { parseToolArgs } from "../chat/structuredToolDisplay";
-import { transcriptLaunchTask } from "../tasks/transcriptTask";
+import { taskDescription, transcriptLaunchTask } from "../tasks/transcriptTask";
 import type { BackgroundTask } from "../tasks/types";
 import {
   buildToolCallPreview,
@@ -368,6 +370,8 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     (props.kind || "").toLowerCase() === "question";
 
   const rawNameLower = rawName.toLowerCase();
+  const isAutomation = rawNameLower === "run_evals_tool" && !props.agentTool;
+  const automation = useMemo(() => automationTask(props), [props]);
   const peerMessage = rawNameLower === "subagent_message";
   const agentMessage =
     peerMessage || rawNameLower === "subagent_steer"
@@ -387,6 +391,22 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     () => (isSpawnAgentTool ? parseSpawnAgentArgs(props.argsText) : null),
     [isSpawnAgentTool, props.argsText],
   );
+  const isTaskTool =
+    !props.agentTool &&
+    (isAutomation ||
+      isSpawnAgentTool ||
+      rawNameLower === "run_command" ||
+      rawNameLower === "ssh_run_command" ||
+      rawNameLower === "preview_server");
+  const taskArgs = useMemo(
+    () => (isTaskTool ? parseToolArgs(props.argsText) : null),
+    [isTaskTool, props.argsText],
+  );
+  const description = taskDescription(taskArgs?.description);
+  const taskSummary =
+    description && spawnAgent && spawnAgent.agent !== description
+      ? `${spawnAgent.agent} · ${description}`
+      : description;
   const isLoadSkillTool = rawNameLower === "load_skill";
   const isShareFileTool =
     rawNameLower === "share_file" || kindLower === "share_file";
@@ -414,11 +434,13 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
       isQuestionTool || props.agentTool
         ? ""
         : (
+            taskSummary ||
             toolCallTargetText(targetContext) ||
             (status === "pending" ? props.inputPreview : "") ||
             ""
           ).trim(),
     [
+      taskSummary,
       isQuestionTool,
       props.agentTool,
       props.inputPreview,
@@ -435,10 +457,12 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     () =>
       recipient && agentTaskName(recipient)
         ? agentTaskName(recipient)
-        : summaryTargetFull && toolCallTargetIsPath(targetContext)
+        : summaryTargetFull &&
+            !taskSummary &&
+            toolCallTargetIsPath(targetContext)
           ? relativeToolTarget(summaryTargetFull, props.pathRoots || [])
           : summaryTargetFull,
-    [props.pathRoots, summaryTargetFull, targetContext, recipient],
+    [props.pathRoots, summaryTargetFull, targetContext, recipient, taskSummary],
   );
   // The lines a read takes, in a mention's spelling (":120-180"), so a collapsed
   // row tells two pages of one file apart. Empty for a whole file and for every
@@ -459,13 +483,14 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     isPatchTool || isWriteTool || isEditTool || toolPreview.kind === "fields";
   const argsTextIsCompleteJSON = useMemo(() => {
     if (!props.argsText) return false;
+    if (isTaskTool) return taskArgs !== null;
     try {
       JSON.parse(props.argsText);
       return true;
     } catch {
       return false;
     }
-  }, [props.argsText]);
+  }, [isTaskTool, taskArgs, props.argsText]);
 
   const patchContent = useMemo(() => {
     if (!isPatchTool || !props.argsText) return null;
@@ -486,9 +511,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
       return t("messages.toolQuestionLabel");
     }
     if (status === "pending" && !props.agentTool) {
-      const command =
-        rawNameLower === "run_command" || rawNameLower === "ssh_run_command";
-      return `${t(command ? "status.preparingCommand" : "status.preparingTool")}${t("messages.toolPendingSuffix")}`;
+      return `${t(preparingToolKey(rawNameLower))}${t("messages.toolPendingSuffix")}`;
     }
     const label = spawnAgent?.resume
       ? t("tool.name.spawn_agent_resume")
@@ -595,7 +618,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   }, [props.toolCallId]);
 
   // The sessions list caps argsPreview at 200 chars. Fetch the saved full args when that
-  // leaves a patch, write, edit, or spawn_agent payload unparseable, so restored cards match live SSE
+  // leaves a patch, write, edit or task payload unparseable, so restored cards match live SSE
   // instead of rendering an empty preview. Any status qualifies: a session restored while
   // its tool was still in_progress carries the same truncated preview.
   const fetchFn = props.onFetchToolCallFull;
@@ -611,7 +634,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   useEffect(() => {
     const needsFullArgs =
       (isPatchTool && !patchContent) ||
-      ((isWriteTool || isEditTool || isSpawnAgentTool) &&
+      ((isWriteTool || isEditTool || (isTaskTool && status !== "pending")) &&
         !!props.argsText &&
         !argsTextIsCompleteJSON);
     if (!needsFullArgs || !fetchFn || fetchAttemptedRef.current) return;
@@ -622,10 +645,11 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   }, [
     argsTextIsCompleteJSON,
     fetchFn,
+    isTaskTool,
+    status,
     isEditTool,
     isPatchTool,
     isWriteTool,
-    isSpawnAgentTool,
     patchContent,
     props.argsText,
     props.toolCallId,
@@ -633,6 +657,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
 
   const fetchFull = props.onFetchToolCallFull;
   const isTaskLog =
+    !!automation ||
     rawNameLower === "background_output" ||
     rawNameLower === "background_wait" ||
     (rawNameLower === "run_command" &&
@@ -818,14 +843,16 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     (isWebFetchTool && status === "completed" ? resultBody : null);
   const showSkillBody =
     (isLoadSkillTool && status === "completed") || markdownResultBody !== null;
-  const isTaskLaunch = rawNameLower === "run_command" || isSpawnAgentTool;
+  const isTaskLaunch =
+    rawNameLower === "run_command" ||
+    isSpawnAgentTool ||
+    (isAutomation && taskArgs?.background === true);
   const launchSnapshot =
     isTaskLaunch && status === "completed"
       ? transcriptLaunchTask(
           isSpawnAgentTool ? "spawn_agent" : rawNameLower,
           resultBody || "",
-          parseToolArgs(props.argsText) ?? null,
-          spawnAgent?.description,
+          taskArgs,
         )
       : null;
   const launchTask = isTaskLaunch
@@ -890,6 +917,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
   ]);
   const showToolPreview =
     !!visiblePreview &&
+    !automation &&
     !agentMessage &&
     !(
       toolPreview.kind === "action" &&
@@ -915,6 +943,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     !resultBody.trim().toLowerCase().startsWith("patch applied successfully");
   const showResult =
     !isQuestionTool &&
+    !automation &&
     !repeatsBranch &&
     !isPatchTool &&
     !structuredCard &&
@@ -934,6 +963,7 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
     toolCutoff ||
     !!schedulerCard ||
     structuredCard ||
+    !!automation ||
     !!launchTask ||
     !!agentMessage ||
     !!spawnAgent ||
@@ -1103,6 +1133,9 @@ const BuiltinToolCallMessage = memo(function BuiltinToolCallMessage(props: {
                     task={recipient}
                     queued={messageQueued}
                   />
+                ) : null}
+                {automation ? (
+                  <ReadonlyTaskCard task={automation} nowMs={nowMs} />
                 ) : null}
                 {!showInputDraft && launchTask ? (
                   <ReadonlyTaskCard

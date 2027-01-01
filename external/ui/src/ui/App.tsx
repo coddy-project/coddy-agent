@@ -391,10 +391,7 @@ import { fetchDocsPage } from "./docs/api";
 import { docsCommandOpensPage } from "./docs/docsCommand";
 import { SchedulerJobEditorSheet } from "./scheduler/SchedulerJobEditorSheet";
 import { SchedulerJobsDrawer } from "./scheduler/SchedulerJobsDrawer";
-import {
-  BackgroundTasksPanel,
-  type TaskFocus,
-} from "./tasks/BackgroundTasksPanel";
+import type { TaskFocus } from "./tasks/BackgroundTasksPanel";
 import { EditsView } from "./changes/EditsView";
 import { emitChangesSettled } from "./changes/sessionChangesBus";
 import {
@@ -404,6 +401,7 @@ import {
   stopBackgroundTask,
 } from "./tasks/api";
 import { tasksPollIntervalMs } from "./tasks/taskStatus";
+import { useSessionTasks } from "./tasks/useSessionTasks";
 import {
   parseSubagentTranscriptMeta,
   type SubagentTranscriptMeta,
@@ -440,6 +438,8 @@ function TerminalLoadError({ onClose }: { onClose: () => void }) {
     </div>
   );
 }
+
+const BackgroundTasksPanel = lazy(() => import("./tasks/BackgroundTasksPanel"));
 
 const TerminalPanel = lazy(() =>
   import("./terminal/TerminalPanel").then(
@@ -1804,8 +1804,22 @@ export function App() {
   }, []);
   const [schedulerRunsFocus, setSchedulerRunsFocus] =
     useState<TaskFocus | null>(null);
-  const [backgroundTasks, setBackgroundTasks] = useState<BackgroundTask[]>([]);
-  const [backgroundRunning, setBackgroundRunning] = useState(0);
+  const [poolSnapshot, setPoolSnapshot] = useState<{
+    sid: string;
+    tasks: BackgroundTask[];
+    running: number;
+  } | null>(null);
+  const backgroundTasks = useMemo(
+    () => (poolSnapshot?.sid === sessionId.trim() ? poolSnapshot.tasks : []),
+    [poolSnapshot, sessionId],
+  );
+  const backgroundRunning =
+    poolSnapshot?.sid === sessionId.trim() ? poolSnapshot.running : 0;
+  const backgroundRequestSeq = useRef(0);
+  const appliedBackgroundResponses = useRef({
+    environment: switchGeneration(),
+    bySession: new Map<string, number>(),
+  });
   const [backgroundListError, setBackgroundListError] = useState<string | null>(
     null,
   );
@@ -2401,6 +2415,27 @@ export function App() {
   const transcriptItems = useMemo(
     () => (olderOnScreen ? [...olderOnScreen.items, ...items] : items),
     [olderOnScreen, items],
+  );
+  const activeEnv = useSyncExternalStore(
+    subscribeEnv,
+    snapshotEnv,
+    snapshotEnv,
+  );
+  const taskSid = sessionId.trim();
+  const {
+    tasks: sessionTasks,
+    automationRunning,
+    clearFinishedAutomation,
+  } = useSessionTasks(
+    taskSid,
+    environmentKey(activeEnv),
+    sessionLoading ? null : items,
+    olderOnScreen?.items,
+    generating &&
+      !stopPendingBySidRef.current.has(taskSid) &&
+      stoppedTurnBySidRef.current.get(taskSid) !==
+        turnActivity.generation(taskSid),
+    backgroundTasks,
   );
   const transcriptTopWindow: TranscriptWindow | null = olderOnScreen
     ? olderOnScreen.window
@@ -3186,9 +3221,11 @@ export function App() {
   const refreshBackgroundTasks = useCallback(
     async (opts?: { silent?: boolean }) => {
       const sid = sessionId.trim();
+      if (sid !== viewedSessionIdRef.current.trim()) return;
+      const requestSeq = ++backgroundRequestSeq.current;
+      const environment = switchGeneration();
       if (!sid) {
-        setBackgroundTasks([]);
-        setBackgroundRunning(0);
+        setPoolSnapshot(null);
         return;
       }
       const silent = !!opts?.silent;
@@ -3197,20 +3234,33 @@ export function App() {
         setBackgroundListError(null);
       }
       const res = await listBackgroundTasks(sid);
-      if (!silent) {
-        setBackgroundListLoading(false);
+      if (
+        environment !== switchGeneration() ||
+        sid !== viewedSessionIdRef.current.trim()
+      )
+        return;
+      const applied = appliedBackgroundResponses.current;
+      if (applied.environment !== environment) {
+        applied.environment = environment;
+        applied.bySession.clear();
       }
+      // Starting a poll doesn't supersede a usable response still on its way.
+      if (requestSeq < (applied.bySession.get(sid) ?? 0)) return;
+      if (res.ok || !silent) applied.bySession.set(sid, requestSeq);
+      setBackgroundListLoading(false);
       if (!res.ok) {
         if (!silent) {
           setBackgroundListError(res.message);
-          setBackgroundTasks([]);
-          setBackgroundRunning(0);
+          setPoolSnapshot(null);
         }
         return;
       }
       setBackgroundListError(null);
-      setBackgroundTasks(res.data.data || []);
-      setBackgroundRunning(res.data.running || 0);
+      setPoolSnapshot({
+        sid,
+        tasks: res.data.data || [],
+        running: res.data.running || 0,
+      });
     },
     [sessionId, t],
   );
@@ -3242,12 +3292,17 @@ export function App() {
 
   const clearFinishedTasks = useCallback(async () => {
     const sid = sessionId.trim();
-    if (!sid) {
-      return;
-    }
+    if (!sid) return;
+    clearFinishedAutomation();
+    if (!backgroundTasks.some((task) => !task.running)) return;
     await clearFinishedBackgroundTasks(sid);
     void refreshBackgroundTasks({ silent: true });
-  }, [sessionId, refreshBackgroundTasks]);
+  }, [
+    sessionId,
+    clearFinishedAutomation,
+    backgroundTasks,
+    refreshBackgroundTasks,
+  ]);
 
   // Requests about one project job carry the chat's session, so a job of the
   // chat's workspace opens and is approved before the scheduler scans it.
@@ -3793,8 +3848,7 @@ export function App() {
   // composer stream. The cadence drops to a slow heartbeat when nothing runs.
   useEffect(() => {
     if (!sessionId.trim()) {
-      setBackgroundTasks([]);
-      setBackgroundRunning(0);
+      setPoolSnapshot(null);
       return;
     }
     if (desktopFrameVisible)
@@ -3822,12 +3876,15 @@ export function App() {
   // Elapsed labels must advance between polls, so the clock ticks on its own
   // while something is actually running.
   useEffect(() => {
-    if (backgroundRunning <= 0 || !desktopFrameVisible) {
+    if (
+      (backgroundRunning <= 0 && !automationRunning) ||
+      !desktopFrameVisible
+    ) {
       return;
     }
     const id = window.setInterval(() => setBackgroundNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [backgroundRunning, desktopFrameVisible]);
+  }, [backgroundRunning, automationRunning, desktopFrameVisible]);
 
   useEffect(() => {
     if (
@@ -9178,12 +9235,6 @@ export function App() {
     });
   }, [schedulerJobs, schedulerFilterQ]);
 
-  const activeEnv = useSyncExternalStore(
-    subscribeEnv,
-    snapshotEnv,
-    snapshotEnv,
-  );
-
   /**
    * The environments the History filter offers. Two kinds share the list,
    * because to an operator they are one question - where is this conversation:
@@ -10005,30 +10056,32 @@ export function App() {
             />
 
             {schedulerEditor?.mode === "runs" ? (
-              <BackgroundTasksPanel
-                open
-                className="scheduler-runs-dock"
-                title={t("scheduler.runsTitle", {
-                  jobId: parseSchedulerJobRef(schedulerEditor.jobId).id,
-                })}
-                emptyText={t("scheduler.runsEmpty")}
-                focus={schedulerRunsFocus}
-                onFocusHonoured={(seq) =>
-                  setSchedulerRunsFocus((prev) =>
-                    prev && prev.seq === seq ? null : prev,
-                  )
-                }
-                tasks={schedulerRunsTasks}
-                loadOutput={loadSchedulerRunOutput}
-                listError={schedulerRunsError}
-                loading={schedulerRunsLoading}
-                nowMs={backgroundNowMs}
-                onClose={closeSchedulerRuns}
-                onClearFinished={() => {
-                  void clearSchedulerRuns();
-                }}
-                onOpenSession={openSessionInPlace}
-              />
+              <Suspense fallback={null}>
+                <BackgroundTasksPanel
+                  open
+                  className="scheduler-runs-dock"
+                  title={t("scheduler.runsTitle", {
+                    jobId: parseSchedulerJobRef(schedulerEditor.jobId).id,
+                  })}
+                  emptyText={t("scheduler.runsEmpty")}
+                  focus={schedulerRunsFocus}
+                  onFocusHonoured={(seq) =>
+                    setSchedulerRunsFocus((prev) =>
+                      prev && prev.seq === seq ? null : prev,
+                    )
+                  }
+                  tasks={schedulerRunsTasks}
+                  loadOutput={loadSchedulerRunOutput}
+                  listError={schedulerRunsError}
+                  loading={schedulerRunsLoading}
+                  nowMs={backgroundNowMs}
+                  onClose={closeSchedulerRuns}
+                  onClearFinished={() => {
+                    void clearSchedulerRuns();
+                  }}
+                  onOpenSession={openSessionInPlace}
+                />
+              </Suspense>
             ) : null}
 
             <SchedulerJobEditorSheet
@@ -10176,27 +10229,42 @@ export function App() {
             </Suspense>
           </div>
         ) : null}
+        {/* Expanded tables measure the dock as soon as shell-tasks-open changes. */}
         {dockOpen ? (
-          <BackgroundTasksPanel
-            open
-            focus={
-              tasksFocus && tasksFocus.sid === sessionId.trim()
-                ? tasksFocus
-                : null
+          <Suspense
+            fallback={
+              <aside
+                className="bgtasks-panel"
+                aria-busy="true"
+                aria-label={t("tasks.panelTitle")}
+              >
+                <div className="bgtask-list">
+                  <div className="sessions-empty">{t("tasks.loading")}</div>
+                </div>
+              </aside>
             }
-            onFocusHonoured={spendTasksFocus}
-            tasks={backgroundTasks}
-            loadOutput={loadBackgroundTaskOutput}
-            listError={backgroundListError}
-            loading={backgroundListLoading}
-            nowMs={backgroundNowMs}
-            onClose={closeTasksDrawer}
-            onStopTask={stopBackgroundTaskById}
-            onClearFinished={() => {
-              void clearFinishedTasks();
-            }}
-            onOpenSession={openSessionInPlace}
-          />
+          >
+            <BackgroundTasksPanel
+              open
+              focus={
+                tasksFocus && tasksFocus.sid === sessionId.trim()
+                  ? tasksFocus
+                  : null
+              }
+              onFocusHonoured={spendTasksFocus}
+              tasks={sessionTasks}
+              loadOutput={loadBackgroundTaskOutput}
+              listError={backgroundListError}
+              loading={backgroundListLoading}
+              nowMs={backgroundNowMs}
+              onClose={closeTasksDrawer}
+              onStopTask={stopBackgroundTaskById}
+              onClearFinished={() => {
+                void clearFinishedTasks();
+              }}
+              onOpenSession={openSessionInPlace}
+            />
+          </Suspense>
         ) : null}
 
         {/* The terminal is a window of the chat's own, not a view of the dock:
@@ -10354,7 +10422,7 @@ export function App() {
             filesOpen={filesOpen}
             onOpenTerminal={() => setTerminalOpen((open) => !open)}
             terminalOpen={terminalOpen}
-            backgroundTasks={backgroundTasks}
+            backgroundTasks={sessionTasks}
             onOpenBackgroundTasks={openTasksFromNav}
             onBackgroundTasksChanged={() => {
               void refreshBackgroundTasks({ silent: true });

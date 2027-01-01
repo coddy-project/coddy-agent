@@ -1,6 +1,7 @@
 /**
  * Background tasks: commands the agent started with `run_command` `background: true`,
- * subagent runs started with `spawn_agent` (`kind: "agent"`) and preview servers
+ * scripts started with `run_evals_tool` (`kind: "automation"`), subagent runs
+ * started with `spawn_agent` (`kind: "agent"`) and preview servers
  * started with `preview_server` (`kind: "server"`).
  * Shapes mirror `GET /coddy/sessions/{id}/background-tasks` in
  * `external/httpserver/background_http.go`.
@@ -23,6 +24,13 @@ export type BackgroundTask = {
   kind: string;
   label: string;
   command?: string;
+  /** UI only: a run_evals_tool row supplies its own source and result. */
+  automation?: {
+    code: string;
+    output: string;
+    computerUse?: boolean;
+    maxActions?: number;
+  };
   cwd?: string;
   tool_call_id?: string;
   /** Present on `kind: "server"` rows: the address the preview server answers at. */
@@ -54,7 +62,7 @@ export type BackgroundTask = {
   finished_at?: string;
   expected_seconds?: number;
   timeout_seconds: number;
-  /** The task wakes the agent when it ends (run_command / spawn_agent notify_on_finish). */
+  /** The task wakes the agent when it ends (notify_on_finish). */
   notify_on_finish?: boolean;
   /** The task's end started a turn: notify_on_finish kept its promise. */
   woke_agent?: boolean;

@@ -12,6 +12,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/docs"
+	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
 // Live status line shown next to the spinner while a turn runs: what phase the agent is
@@ -112,6 +113,11 @@ func preparingVerbForTool(toolName, lang string) string {
 	n := strings.ToLower(strings.TrimSpace(toolName))
 	ru := lang == docs.Russian
 	switch {
+	case n == "run_evals_tool":
+		if ru {
+			return "Подготавливаю задачу по автоматизации"
+		}
+		return "Preparing an automation task"
 	case n == "run_command" || n == "ssh_run_command":
 		if ru {
 			return "Подготавливаю команду"
@@ -180,6 +186,8 @@ func statusVerbForTool(toolName string) string {
 		return "Writing a file"
 	case "run_command":
 		return "Running a command"
+	case "run_evals_tool":
+		return "Running an automation task"
 	case "ssh_run_command":
 		return "Running a command over SSH"
 	case "mkdir":
@@ -245,9 +253,18 @@ func statusTargetFromArgs(toolName, argsJSON string) string {
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		return ""
 	}
-	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	name := strings.ToLower(strings.TrimSpace(toolName))
+	switch name {
+	case "run_command", "ssh_run_command", "preview_server", "spawn_agent", "run_evals_tool":
+		if description := tooling.TaskDescription(stringArg(args, "description")); description != "" {
+			return description
+		}
+	}
+	switch name {
 	case "run_command", "ssh_run_command":
 		return stringArg(args, "command")
+	case "run_evals_tool":
+		return ""
 	case "grep", "glob":
 		return stringArg(args, "pattern")
 	case "websearch", "coddy_docs_search":

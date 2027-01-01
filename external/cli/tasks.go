@@ -298,7 +298,7 @@ func (a *App) resetTasks() {
 // session's tasks, so the count follows the call instead of the next poll.
 func toolTouchesTasks(toolName string) bool {
 	n := strings.ToLower(strings.TrimSpace(toolName))
-	return n == "run_command" || n == "spawn_agent" || strings.HasPrefix(n, "background_")
+	return n == "run_command" || n == "run_evals_tool" || n == "spawn_agent" || n == "preview_server" || strings.HasPrefix(n, "background_")
 }
 
 // The three things a task row says, the same three the web UI's task card says
@@ -320,6 +320,9 @@ func taskTag(row bgtask.Snapshot) string {
 	if row.Kind == bgtask.KindServer {
 		return "server"
 	}
+	if row.Kind == bgtask.KindAutomation {
+		return "automation"
+	}
 	return "shell"
 }
 
@@ -328,9 +331,19 @@ func taskTag(row bgtask.Snapshot) string {
 // second. A run nobody described gets a plain name.
 func taskTitle(row bgtask.Snapshot) string {
 	label := strings.TrimSpace(row.Label)
-	// A preview server is its address: that is what the operator opens.
-	if row.Kind == bgtask.KindServer && strings.TrimSpace(row.URL) != "" {
-		return strings.TrimSpace(row.URL)
+	if row.Kind == bgtask.KindServer {
+		if label != "" {
+			return label
+		}
+		if url := strings.TrimSpace(row.URL); url != "" {
+			return url
+		}
+	}
+	if row.Kind == bgtask.KindAutomation {
+		if label != "" {
+			return label
+		}
+		return "Automation task"
 	}
 	if row.Kind != bgtask.KindAgent {
 		if label != "" {
@@ -392,8 +405,8 @@ func taskOutcomeLine(row bgtask.Snapshot, now time.Time) string {
 		return taskMetaLine(row, now)
 	}
 	parts := []string{string(row.Status)}
-	// Neither an agent run nor a preview server has a process behind it.
-	if row.Kind != bgtask.KindAgent && row.Kind != bgtask.KindServer && row.ExitCode != nil {
+	// In-process tasks have no process exit code to show.
+	if row.Kind != bgtask.KindAgent && row.Kind != bgtask.KindServer && row.Kind != bgtask.KindAutomation && row.ExitCode != nil {
 		parts = append(parts, "exit "+itoa(*row.ExitCode))
 	}
 	parts = append(parts, formatElapsed(row.Elapsed(now)))

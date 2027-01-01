@@ -31,10 +31,13 @@ const (
 var compilationCache = wazero.NewCompilationCache()
 
 // Limits controls the maximum script duration. Timeout defaults to one minute
-// and cannot exceed one hour. The context deadline can shorten it further.
+// and cannot exceed one hour unless ExternalTimeout delegates it to the caller.
 type Limits struct {
 	Timeout     time.Duration
 	ComputerUse bool
+	// ExternalTimeout ignores Timeout and uses the caller's context to end the
+	// script, for example when a background task pool owns the timer.
+	ExternalTimeout bool
 }
 
 // Request identifies the operation independently of the server's tool names.
@@ -88,22 +91,35 @@ func Run(ctx context.Context, code string, call func(context.Context, string, js
 	}, Limits{})
 }
 
+// ValidateSource also guards callers that retain the source before execution.
+func ValidateSource(code string) error {
+	if len(code) > maxCode {
+		return errors.New("script exceeds size limit")
+	}
+	return nil
+}
+
 // RunWithLimits runs a script with the specified time limit.
 func RunWithLimits(ctx context.Context, code string, call func(context.Context, Request) (json.RawMessage, error), limits Limits) (result json.RawMessage, err error) {
-	if len(code) > maxCode {
-		return nil, errors.New("script exceeds size limit")
+	if err := ValidateSource(code); err != nil {
+		return nil, err
 	}
 	if call == nil {
 		return nil, errors.New("tool callback is nil")
 	}
-	timeout := limits.Timeout
-	if timeout == 0 {
-		timeout = defaultDuration
+	var cancel context.CancelFunc
+	if limits.ExternalTimeout {
+		ctx, cancel = context.WithCancel(ctx)
+	} else {
+		timeout := limits.Timeout
+		if timeout == 0 {
+			timeout = defaultDuration
+		}
+		if timeout < 0 || timeout > maxDuration {
+			return nil, errors.New("timeout must be between zero and one hour")
+		}
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 	}
-	if timeout < 0 || timeout > maxDuration {
-		return nil, errors.New("timeout must be between zero and one hour")
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	r := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().WithCompilationCache(compilationCache).WithMemoryLimitPages(1024).WithCloseOnContextDone(true))
 	defer func() { err = errors.Join(err, r.Close(context.Background())) }()

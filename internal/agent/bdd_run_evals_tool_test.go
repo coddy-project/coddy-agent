@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/cucumber/godog"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
@@ -252,7 +254,7 @@ func TestRunEvalsToolFeature(t *testing.T) {
 				mode = "agent"
 			}
 			cwd := t.TempDir()
-			st := &session.State{ID: "sess_eval", CWD: cwd, Mode: session.Mode(mode)}
+			st := &session.State{ID: session.NewSessionID(), CWD: cwd, Mode: session.Mode(mode)}
 			for name, names := range map[string][]string{"alpha": {"profile", "echo", "lookup"}, "beta": {"plan", "score", "fallback"}} {
 				srv := s.server(name, names...)
 				t.Cleanup(srv.Close)
@@ -304,6 +306,39 @@ return {saved: saved.includes('report-42')};`, origin)
 			s.provider.steps = []scriptStep{toolStep(llm.ToolCall{ID: "eval", Name: "run_evals_tool", InputJSON: string(b)}), answerStep("done")}
 			return nil
 		})
+		sc.Step(`^a scripted model that starts the two-server workflow in the background$`, func() error {
+			b, err := json.Marshal(map[string]any{"description": "Summarize the scores", "code": workflow, "background": true, "notify_on_finish": false})
+			if err != nil {
+				return err
+			}
+			s.provider.steps = []scriptStep{toolStep(llm.ToolCall{ID: "eval", Name: tools.ToolRunEvals, InputJSON: string(b)}), answerStep("done")}
+			return nil
+		})
+		sc.Step(`^the model receives a task ID and the task holds the final aggregate JSON$`, func() error {
+			if len(s.provider.requests) < 2 {
+				return fmt.Errorf("missing second request")
+			}
+			var launch string
+			for _, msg := range s.provider.requests[1] {
+				if msg.Role == llm.RoleTool && msg.ToolCallID == "eval" {
+					launch = msg.Content
+				}
+			}
+			pool, sid := bgtask.Default(), a.state.GetID()
+			tasks := pool.List(sid)
+			if len(tasks) != 1 || !strings.HasPrefix(launch, "Started background task "+tasks[0].ID+": Summarize the scores") {
+				return fmt.Errorf("expected one named task, got %d: %s", len(tasks), launch)
+			}
+			snap, err := pool.Wait(t.Context(), sid, tasks[0].ID, 10*time.Second)
+			if err != nil {
+				return err
+			}
+			out, _, err := pool.Output(sid, snap.ID, 0)
+			if err != nil || snap.Kind != bgtask.KindAutomation || snap.ToolCallID != "eval" || "eval:"+strings.TrimSpace(out) != wantResult {
+				return fmt.Errorf("unexpected automation: %+v, output %q, err %v", snap, out, err)
+			}
+			return nil
+		})
 		sc.Step(`^I run the agent prompt$`, func() error {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
@@ -315,6 +350,28 @@ return {saved: saved.includes('report-42')};`, origin)
 				return fmt.Errorf("missing %s definition", name)
 			}
 			return nil
+		})
+		sc.Step(`^the eval tool offers an optional task description$`, func() error {
+			for _, def := range s.provider.definitions[0] {
+				if def.Name != tools.ToolRunEvals {
+					continue
+				}
+				schema, ok := def.InputSchema.(map[string]any)
+				if !ok {
+					return fmt.Errorf("invalid schema")
+				}
+				props, ok := schema["properties"].(map[string]any)
+				if !ok {
+					return fmt.Errorf("missing properties")
+				}
+				desc, ok := props["description"].(map[string]any)
+				required, valid := schema["required"].([]string)
+				if !ok || !valid || desc["type"] != "string" || slices.Contains(required, "description") {
+					return fmt.Errorf("description is not an optional string")
+				}
+				return nil
+			}
+			return fmt.Errorf("eval tool missing")
 		})
 		sc.Step(`^the eval called the alpha and beta MCP tools with dependent arguments$`, func() error {
 			s.mu.Lock()

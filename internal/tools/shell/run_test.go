@@ -257,9 +257,30 @@ func TestForegroundTimeoutAdoptsIntoTheBackgroundPool(t *testing.T) {
 	}
 }
 
+func TestForegroundAdoptionKeepsDescriptionAndExactCommand(t *testing.T) {
+	env := foregroundEnv(t, true)
+	command := lastingCommandForTest(t) + "  "
+	args, err := json.Marshal(runCommandArgs{Command: command, TimeoutSeconds: 1, Description: " Wait\n for\u202e output "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := executeRunCommandWithShell(t.Context(), string(args), env, platform.CurrentShell())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks := env.Background.List(env.SessionID)
+	if len(tasks) != 1 || tasks[0].Command != command || tasks[0].Label != "Wait for output" {
+		t.Fatalf("want one task with the title and exact command; got %+v", tasks)
+	}
+	prefix := "Command still running after 1s. It was NOT cancelled: it now runs as background task " + tasks[0].ID + " (hard timeout 1h).\nTask title: Wait for output\n"
+	if !strings.HasPrefix(out, prefix) {
+		t.Fatalf("unexpected adoption reply: %q", out)
+	}
+}
+
 func TestForegroundAdoptionNoticeSurvivesTheOutputCeiling(t *testing.T) {
 	snap := bgtask.Snapshot{ID: "bg_7", TimeoutSeconds: 3600}
-	result := joinNotice(adoptionNotice(snap, 30), strings.Repeat("noise\n", 400))
+	result := joinNotice(adoptionNotice(snap, 30, ""), strings.Repeat("noise\n", 400))
 
 	limit := 5
 	trimmed := tooling.ApplyOutputLimit(result, "run_command", &tooling.Env{OutputLineLimits: map[string]int{"run_command": limit}})
@@ -373,7 +394,7 @@ func TestRunCommandDescriptionWarnsAgainstRedirectingStderr(t *testing.T) {
 // same work instead - npm install --ignore-engines, then yarn install - and ends
 // up with two installs fighting over one directory.
 func TestAdoptionNoticeForbidsASecondCopyOfTheWork(t *testing.T) {
-	notice := adoptionNotice(bgtask.Snapshot{ID: "bg_2", TimeoutSeconds: 3600}, 30)
+	notice := adoptionNotice(bgtask.Snapshot{ID: "bg_2", TimeoutSeconds: 3600}, 30, "")
 	for _, want := range []string{
 		"not the same command with a larger timeout_seconds",
 		"not a variant with different flags",

@@ -45,11 +45,8 @@ func SpawnAgentTool() *tooling.Tool {
 						"type":        "string",
 						"description": "The task, self-contained: goal, relevant paths, constraints, and what the report must contain",
 					},
-					"files": subagentFilesSchema(),
-					"description": map[string]interface{}{
-						"type":        "string",
-						"description": "Three to five words naming the task; shown in the Tasks panel and as the child session title",
-					},
+					"files":       subagentFilesSchema(),
+					"description": tooling.TaskDescriptionSchema("prompt"),
 					"skills": map[string]interface{}{
 						"type":  "array",
 						"items": map[string]interface{}{"type": "string"},

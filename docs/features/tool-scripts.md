@@ -1,22 +1,44 @@
 # Tool scripts
 
-The agent can use [`run_evals_tool`](../reference/tools.md#tool-scripts) to call several tools from one JavaScript script. Use it to filter, join or summarize results before they reach the model. Coddy sends the script's returned JSON to the model as one tool result and keeps intermediate results inside the script.
+The agent can use [`run_evals_tool`](../reference/tools.md#tool-scripts) to call several tools from one JavaScript script. Use it to filter, join or summarize results before they reach the model. For a synchronous run, Coddy sends the script's returned JSON to the model as one tool result and keeps intermediate results inside the script.
 
 Start a request with `/run-evals` to give the model the [bundled skill](skills.md) with syntax and examples. For example, `/run-evals Find contracts with a positive balance and check the last payment date for each one`.
 
 ## Call contract
 
-`run_evals_tool` takes an argument object with a required `code` string and an optional `timeout_seconds` integer (1-3600, default 60). The `code` string is the **body of an async JavaScript function**. Write `await` and `return` directly in the body, without an enclosing function or module. Return a JSON-serializable value, such as an object, array, string, number, boolean or `null`.
+`run_evals_tool` takes an argument object with a required `code` string and optional `description` and `timeout_seconds` fields. `timeout_seconds` takes an integer from 1 to 3600 (default 60). The `code` string is the **body of an async JavaScript function**. Write `await` and `return` directly in the body, without an enclosing function or module. Return a JSON-serializable value, such as an object, array, string, number, boolean or `null`.
 
 ```json
-{"code":"const text = await tools.call('read', { path: 'README.md' }); return { firstLine: text.split('\\n')[0] };"}
+{"description":"Read the first line of the README","code":"const text = await tools.call('read', { path: 'README.md' }); return { firstLine: text.split('\\n')[0] };"}
 ```
 
 Call a tool with `await tools.call(name, args)`. Pass the argument object itself, not a JSON string or a wrapper. Built-in tools and extension tools return strings. For an MCP call, pass the tool's `server__tool` name and use its input schema. Coddy returns MCP `structuredContent` when present. Otherwise it parses the text as JSON, or returns the text as a string if it is not JSON. Scripts do not receive binary attachments. Call the tool directly if you need the attachment. `tools.call` rejects on a call error, so use `try`/`catch` around the `await` to handle it.
 
 ![Tool script flow from the model through the JavaScript sandbox and back](../assets/diagrams/tool-scripts.png)
 
-*The script consumes nested tool results and returns one JSON value to the model.*
+*A synchronous script consumes nested tool results and returns one JSON value to the model.*
+
+## Script cards
+
+Scripts run synchronously by default. The optional `description` supplies the task title. The model is instructed to put it before `code` in the user's language, usually in 3-5 words. That word count is not a limit. If omitted, the interface supplies a title in its own language.
+
+The web UI shows a `JS` task card in the chat and in **Background tasks**. Expand the card to see syntax-highlighted JavaScript, a copy control and the output. The chat does not repeat the output in a generic result row. The panel counts synchronous runs from the loaded transcript of this chat only. They have no individual Stop control or wake bell. **Clear** hides finished synchronous runs from the panel in the current browser tab without removing them from the transcript.
+
+![Running script card with JavaScript in the chat and Tasks panel](../assets/tool-scripts/automation-running-dark-1280.png)
+
+*The same script run in the chat and in Background tasks.*
+
+## Run in the background
+
+Set `background: true` to start a [background task](background-tasks.md#model-facing-surface) of kind `automation` and get a standard `bg_N` task ID immediately.
+
+```json
+{"description":"Read the README heading","background":true,"expected_seconds":5,"timeout_seconds":30,"code":"const text = await tools.call('read', {path: 'README.md'}); return {heading: text.split('\\n')[0]};"}
+```
+
+In **Background tasks**, expand the card to see the output. Select **Stop task** on the card to cancel a running script. The agent can check status with `background_list`, collect output with `background_output` or `background_wait`, and stop the task with `background_stop`. `notify_on_finish` defaults to `true` where the surface supports waking the agent. `expected_seconds` is an estimate only. The separate `timeout_seconds` sets the execution deadline (1-3600 seconds, default 60), subject to the pool's cap. The task reports an outcome without a synthetic exit code.
+
+Background scripts require Agent mode in the main session. Restricted turns and `computer_use` do not support background execution. A background script can use MCP tools and resources from current connections, local reads and searches, `websearch`, `webfetch`, `http_request`, synchronous `run_command` and `ssh_run_command`, and `background_list`, `background_wait` and `background_output`. Nested background calls, editors, other mutating tools, session tools and extension tools are unavailable. Coddy still checks the offered tool set, permissions, hooks and MCP switches. After Coddy reloads the configuration, a script can use a replacement connection only if it matches the original MCP server configuration and workspace binding. Calls that need approval reject without prompting.
 
 ## Computer use
 
@@ -157,7 +179,7 @@ return await parallelMap(ids, 2, async (id) => {
 
 Coddy offers `run_evals_tool` by default in Agent, Plan and Ask. Scripts can use enabled MCP tools in all three modes. Ask and the built-in [`explore` subagent](subagents.md#built-ins) direct read-only use, but MCP tools can still write. `explore` can batch reads and searches with built-ins and inherited MCP tools, including restricted HTTP lookups through `http_request`. Its scripts cannot make shell or built-in file-write calls. A [toolset](../getting-started/configuration.md#toolsets) can exclude `run_evals_tool`. There is no separate configuration key or API for tool scripts.
 
-A script can use `tools.call` for any tool available to the agent on this turn except `run_evals_tool` itself. For example, `webfetch` returns the text of a public page and `http_request` returns an HTTP response with status and headers. Neither requires an MCP server. In Plan, Ask and an `explore` run, `http_request` accepts only `GET` and `HEAD` without a body, file uploads or `output_file`.
+A synchronous script can use `tools.call` for any tool available to the agent on this turn except `run_evals_tool` itself. For example, `webfetch` returns the text of a public page and `http_request` returns an HTTP response with status and headers. Neither requires an MCP server. In Plan, Ask and an `explore` run, `http_request` accepts only `GET` and `HEAD` without a body, file uploads or `output_file`.
 
 Coddy checks each nested call. If the toolset lists only `run_evals_tool` and `webfetch`, the script cannot call `http_request`, even in `bypass` mode. Mode, subagent and turn restrictions and [MCP switches](mcp.md#enable--disable-switches) still apply. After switching workspaces or reloading configuration, finish the script. Start a new script for subsequent calls.
 
@@ -165,12 +187,12 @@ Coddy runs [tool hooks](hooks.md) and checks permissions on the arguments after 
 
 The script runs in QuickJS compiled to WebAssembly, with no direct shell, filesystem or network access. The script's `read` accepts regular text files up to 4 MiB. Scripted `grep` and `glob` use the built-in walker rather than ripgrep, so they skip hidden files and do not apply `.gitignore`.
 
-Stopping the turn cancels the script and its outstanding calls. Neither cancellation nor an error rolls back side effects from calls already dispatched.
+Stopping the turn cancels a synchronous script and its outstanding calls. Neither cancellation nor an error rolls back side effects from calls already dispatched.
 
 ## Limits and tests
 
 The source and the final returned JSON each have a 64 KiB limit. For each nested call, the JSON arguments and the JSON result each have a 2 MiB limit. Before decoding a nested MCP response, Coddy limits the raw `result` field to 4 MiB including attachments. Each tool name can occupy up to 1024 bytes. The tool names and JSON arguments of all outstanding calls can occupy up to 8 MiB combined. The 4 MiB file limit is a separate read guard, so a plain text result from a smaller file can still exceed the JSON result limit.
 
-`parallelMap` accepts an integer concurrency from 1 to 128. Coddy runs at most 32 tool calls at once, allows up to 128 pending calls and caps the script at 10,000 calls total. Await **every** call before returning. Pending calls cause an error. Catch errors inside each callback as in the example. When an outer `catch` runs, other callbacks may still have calls in flight. A turn deadline can stop the script before `timeout_seconds` elapses.
+`parallelMap` accepts an integer concurrency from 1 to 128. Coddy runs at most 32 tool calls at once, allows up to 128 pending calls and caps the script at 10,000 calls total. Await **every** call before returning. Pending calls cause an error. Catch errors inside each callback as in the example. When an outer `catch` runs, other callbacks may still have calls in flight. A turn deadline can stop a synchronous script before `timeout_seconds` elapses.
 
 The [runtime tests](../../internal/evalscript/evalscript_test.go) cover script execution. The [agent tests](../../internal/agent/run_evals_test.go) cover tool access. The [end-to-end scenarios](../../features/run_evals_tool.feature) check that the model receives only the final result for both built-in and MCP calls.

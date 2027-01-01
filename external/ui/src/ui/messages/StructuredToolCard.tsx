@@ -31,9 +31,10 @@ import { useT } from "../i18n/I18nProvider";
 import { Markdown } from "../markdown/Markdown";
 import { docsHrefFromCoddyLink } from "../scheduler/hashRoute";
 import { taskStatusLabel } from "../tasks/taskStatus";
-import { ReadonlyTaskCard } from "../tasks/BackgroundTasksPanel";
+import { ReadonlyTaskCard } from "../tasks/TaskCard";
 import {
   transcriptTask,
+  taskDescription,
   taskLineDetail,
   taskLineNote,
 } from "../tasks/transcriptTask";
@@ -628,7 +629,9 @@ function PreviewServerCard(
     (view?.taskId
       ? transcriptTask({
           id: view.taskId,
-          label: view.directory,
+          label:
+            (!view.reused && taskDescription(props.args.description)) ||
+            view.directory,
           url: view.url,
           status: "running",
           detail: "",

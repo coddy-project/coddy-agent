@@ -4,6 +4,7 @@ package httpserver
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -124,6 +125,12 @@ func TestOpenAPIBackgroundTasksShape(t *testing.T) {
 	for k := range rowKeys {
 		if _, ok := listRowProps[k]; !ok {
 			t.Errorf("list row schema misses %q emitted by taskResponse", k)
+		}
+	}
+	for field, want := range map[string]string{"kind": "automation", "command": "JavaScript"} {
+		description := listRowProps[field].(map[string]interface{})["description"].(string)
+		if !strings.Contains(description, want) {
+			t.Errorf("%s description %q does not mention %q", field, description, want)
 		}
 	}
 

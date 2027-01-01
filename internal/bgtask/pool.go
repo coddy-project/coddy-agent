@@ -545,8 +545,11 @@ func (p *Pool) supervise(t *task, timeout time.Duration) {
 	default:
 		t.snap.Status = StatusFailed
 	}
-	code := result.code
-	t.snap.ExitCode = &code
+	// An automation returns JSON or a script error, not a process exit code.
+	if t.snap.Kind != KindAutomation {
+		code := result.code
+		t.snap.ExitCode = &code
+	}
 	t.snap.FinishedAt = &finished
 	t.wakeHandoff = canWake && t.snap.NotifyOnFinish && t.snap.Status != StatusStopped
 	t.mu.Unlock()

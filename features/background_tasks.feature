@@ -13,6 +13,11 @@ Feature: Commands can run as background tasks
     And the tool does not wait for the command to finish
     And the task is running
 
+  Scenario: A background command carries a short task title
+    Given a session with an empty background task pool
+    When I run a background command titled "Check the build output"
+    Then the task and launch reply use the title "Check the build output"
+
   Scenario: The pool lists a running task with its elapsed time and estimate
     Given a session with an empty background task pool
     When I run a command in the background that sleeps for 5 seconds with an estimate of 4 seconds

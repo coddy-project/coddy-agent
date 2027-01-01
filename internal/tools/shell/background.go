@@ -52,6 +52,7 @@ func startBackgroundCommand(ctx context.Context, args runCommandArgs, env *tooli
 		SessionID:       env.SessionID,
 		Kind:            bgtask.KindCommand,
 		Command:         args.Command,
+		Label:           args.Description,
 		CWD:             env.CWD,
 		ToolCallID:      env.ToolCallID,
 		ExpectedSeconds: args.ExpectedSeconds,
@@ -65,8 +66,18 @@ func startBackgroundCommand(ctx context.Context, args runCommandArgs, env *tooli
 		return "", err
 	}
 
+	if args.Description == "" {
+		return BackgroundLaunchReply(snap, snap.Command, args.wantsWake()), nil
+	}
+	// The history may outlive both the pool entry and the full argument record.
+	reply := BackgroundLaunchReply(snap, snap.Label, args.wantsWake())
+	return reply + "\nCommand: " + snap.Command, nil
+}
+
+// BackgroundLaunchReply formats the acknowledgment shared by detached tools.
+func BackgroundLaunchReply(snap bgtask.Snapshot, label string, wantsWake bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Started background task %s: %s\n", snap.ID, snap.Command)
+	fmt.Fprintf(&b, "Started background task %s: %s\n", snap.ID, label)
 	if snap.ExpectedSeconds > 0 {
 		fmt.Fprintf(&b, "Estimated %s, hard timeout %s.\n", humanSeconds(snap.ExpectedSeconds), humanSeconds(snap.TimeoutSeconds))
 	} else {
@@ -75,7 +86,7 @@ func startBackgroundCommand(ctx context.Context, args runCommandArgs, env *tooli
 	switch {
 	case snap.NotifyOnFinish:
 		b.WriteString("You will be woken with the outcome when it finishes, so you can end your turn now.")
-	case args.wantsWake():
+	case wantsWake:
 		// Promising a turn that never starts would have the model end this one
 		// waiting for it. The wake is the default, so the line does not
 		// blame a flag the call most likely never set.
@@ -83,7 +94,7 @@ func startBackgroundCommand(ctx context.Context, args runCommandArgs, env *tooli
 	default:
 		fmt.Fprintf(&b, "Keep working; check on it with %s or %s, and collect the result with %s.", ToolBackgroundList, ToolBackgroundWait, ToolBackgroundOutput)
 	}
-	return b.String(), nil
+	return b.String()
 }
 
 // WakeAvailable reports whether a task started from env can wake the agent when
@@ -116,7 +127,7 @@ func requirePool(env *tooling.Env) (*bgtask.Pool, error) {
 		return nil, fmt.Errorf("background tasks are not available in this session")
 	}
 	if !env.BackgroundEnabled {
-		return nil, fmt.Errorf("background tasks are disabled (tools.background.enable is false); run the command in the foreground instead")
+		return nil, fmt.Errorf("background tasks are disabled (tools.background.enable is false); run it in the foreground instead")
 	}
 	if strings.TrimSpace(env.SessionDir) != "" {
 		env.Background.SetSessionDir(env.SessionID, env.SessionDir)

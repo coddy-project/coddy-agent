@@ -3382,7 +3382,10 @@ func (a *Agent) executeToolCall(ctx context.Context, tc llm.ToolCall, env *tools
 			// Extension grants do not delegate the session's tool set.
 			if stack, _ := ctx.Value(extensionToolCallStackKey{}).([]string); len(stack) == 0 {
 				env.RunEvals = a.evalRunnerWithDesktop(mode, env, a.desktopLimit(tc))
-				defer func() { env.RunEvals = nil }()
+				env.PrepareBackgroundEval = func() (tooling.EvalRunner, error) {
+					return a.prepareBackgroundEval(mode, env)
+				}
+				defer func() { env.RunEvals, env.PrepareBackgroundEval = nil, nil }()
 			}
 		}
 		result, execErr = a.registry.Execute(ctx, tc.Name, tc.InputJSON, env)

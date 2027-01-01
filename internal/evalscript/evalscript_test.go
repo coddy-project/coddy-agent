@@ -195,3 +195,62 @@ func TestScriptBoundaries(t *testing.T) {
 		t.Error("unbounded error returned")
 	}
 }
+
+func TestExternalTimeoutUsesCallerCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	deadlineSeen := make(chan bool, 1)
+	workerDone := make(chan error, 1)
+	result := make(chan error, 1)
+	go func() {
+		_, err := RunWithLimits(ctx, `return await tools.call("wait", {});`, func(ctx context.Context, _ Request) (json.RawMessage, error) {
+			_, hasDeadline := ctx.Deadline()
+			deadlineSeen <- hasDeadline
+			<-ctx.Done()
+			workerDone <- ctx.Err()
+			return nil, ctx.Err()
+		}, Limits{Timeout: 2 * time.Second, ExternalTimeout: true})
+		result <- err
+	}()
+	select {
+	case hasDeadline := <-deadlineSeen:
+		if hasDeadline {
+			t.Error("external timeout installed an internal deadline")
+		}
+	case err := <-result:
+		t.Fatalf("script ended before starting its worker: %v", err)
+	case <-time.After(45 * time.Second):
+		t.Fatal("script did not start its worker")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("script error = %v; want context.Canceled", err)
+		}
+		select {
+		case err := <-workerDone:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("worker error = %v; want context.Canceled", err)
+			}
+		default:
+			t.Fatal("script returned before its worker stopped")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("script did not stop after cancellation")
+	}
+}
+
+func TestRunWithLimitsDefaultTimeout(t *testing.T) {
+	start := time.Now()
+	_, err := RunWithLimits(t.Context(), `return await tools.call("deadline", {});`, func(ctx context.Context, _ Request) (json.RawMessage, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || deadline.Before(start.Add(defaultDuration)) || deadline.After(time.Now().Add(defaultDuration)) {
+			return nil, errors.New("expected the default timeout deadline")
+		}
+		return json.RawMessage(`null`), nil
+	}, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

@@ -27,6 +27,7 @@ func RunCommandToolForShell(commandShell platform.Shell) *tooling.Tool {
 			InputSchema: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
+					"description": tooling.TaskDescriptionSchema("command"),
 					"command": map[string]interface{}{
 						"type":        "string",
 						"description": "Shell command to execute",
@@ -90,6 +91,7 @@ func shellDescription(commandShell platform.Shell) string {
 }
 
 type runCommandArgs struct {
+	Description         string `json:"description"`
 	Command             string `json:"command"`
 	CWD                 string `json:"cwd"`
 	PermissionRationale string `json:"permission_rationale"`
@@ -108,6 +110,7 @@ func executeRunCommandWithShell(ctx context.Context, argsJSON string, env *tooli
 	if err != nil {
 		return "", err
 	}
+	args.Description = tooling.TaskDescription(args.Description)
 	if env == nil {
 		return "", fmt.Errorf("run_command requires a workspace environment")
 	}
@@ -166,7 +169,7 @@ func executeRunCommandWithShell(ctx context.Context, argsJSON string, env *tooli
 		}
 		adopted, adoptErr := adoptForeground(sc, args, env)
 		if adopted != nil {
-			return joinNotice(adoptionNotice(adopted.snap, timeout), adopted.prefix), nil
+			return joinNotice(adoptionNotice(adopted.snap, timeout, args.Description), adopted.prefix), nil
 		}
 		return sc.terminate(terminationNotice(timeout, adoptErr)), nil
 	}
@@ -184,19 +187,22 @@ func joinNotice(notice, output string) string {
 
 // adoptionNotice tells the model that nothing was cancelled, names the task it
 // now owns, and closes the door on the retry loop a bare timeout used to invite.
-func adoptionNotice(snap bgtask.Snapshot, timeout int) string {
+func adoptionNotice(snap bgtask.Snapshot, timeout int, title string) string {
+	if title != "" {
+		title = "Task title: " + title + "\n"
+	}
 	wake := "Nothing will wake you when it finishes here; collect the result yourself."
 	if snap.NotifyOnFinish {
 		wake = "You will be woken with the outcome when it finishes, so you need not wait for it."
 	}
 	return fmt.Sprintf(
 		"Command still running after %s. It was NOT cancelled: it now runs as background task %s (hard timeout %s).\n"+
-			"Follow it with %s task_id=%q, %s, or terminate it with %s. Its stdout and stderr are both captured there, so an error will show up in that output.\n"+
+			"%sFollow it with %s task_id=%q, %s, or terminate it with %s. Its stdout and stderr are both captured there, so an error will show up in that output.\n"+
 			"Do NOT start this work a second time while %s runs: not the same command with a larger timeout_seconds, not a variant with different flags, not another tool that does the same job. "+
 			"A second copy fights this one for the same ports, locks and files, and wrecks what the first one is halfway through. Wait for it, read its output, or stop it first.\n"+
 			"%s\n"+
 			"Output captured so far:",
-		humanSeconds(timeout), snap.ID, humanSeconds(snap.TimeoutSeconds),
+		humanSeconds(timeout), snap.ID, humanSeconds(snap.TimeoutSeconds), title,
 		ToolBackgroundOutput, snap.ID, ToolBackgroundWait, ToolBackgroundStop, snap.ID, wake,
 	)
 }

@@ -278,7 +278,7 @@ var quotaWindow = regexp.MustCompile(`^((session|day|week|acu|window-[0-9]+)(-se
 // The kinds and statuses coddy_background_tasks always lists, so a quiet pool
 // is a row of zeros rather than missing series.
 var (
-	taskKinds    = []bgtask.Kind{bgtask.KindCommand, bgtask.KindAgent, bgtask.KindServer}
+	taskKinds    = []bgtask.Kind{bgtask.KindCommand, bgtask.KindAgent, bgtask.KindServer, bgtask.KindAutomation}
 	taskStatuses = []bgtask.Status{bgtask.StatusQueued, bgtask.StatusRunning}
 )
 

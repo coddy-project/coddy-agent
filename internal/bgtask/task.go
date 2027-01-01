@@ -50,6 +50,8 @@ type Kind string
 const (
 	// KindCommand is a shell command handed to the host interpreter.
 	KindCommand Kind = "command"
+	// KindAutomation is a detached JavaScript tool script.
+	KindAutomation Kind = "automation"
 	// KindAgent is a nested agent run: a child session driven by its own
 	// ReAct loop. It is started through Pool.Launch by the agent runtime; the
 	// pool schedules, times out, stops and persists it like a command.
@@ -109,7 +111,7 @@ type Spec struct {
 	// Label is the short human-facing name shown in the tasks drawer. The pool
 	// derives one from the command when it is empty.
 	Label string
-	// Command is the shell command for KindCommand.
+	// Command is the shell command for KindCommand or the script for KindAutomation.
 	Command string
 	// CWD is the working directory for the work.
 	CWD string

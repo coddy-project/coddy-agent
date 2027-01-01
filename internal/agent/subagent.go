@@ -1246,7 +1246,7 @@ func (a *Agent) spawnSubagentInMode(ctx context.Context, req tooling.SpawnReques
 	// scheduled run are sealed when their turn returns, and a process with
 	// no waker (coddy -p) has nobody to start the turn.
 	notify := req.NotifyOnFinish && background && a.subagent == nil && pool.CanWake()
-	label := firstLine(req.Description)
+	label := tooling.TaskDescription(req.Description)
 	if label == "" {
 		label = firstLine(req.Prompt)
 	}

@@ -10,6 +10,7 @@
 | Tool | Purpose |
 |---|---|
 | `run_command` with `background: true` | Start the command detached; returns a `task_id` instead of output. |
+| `run_evals_tool` with `background: true` | Start a script as an `automation` task; returns a `task_id` immediately. |
 | `background_list` | Every task of the session with status, elapsed time, and estimate. |
 | `background_output` | Captured stdout and stderr, including while the task still runs (`tail_lines`, default 100). |
 | `background_wait` | Block for a bounded stretch (default 60s, maximum 300s) and return the output once the task ends. |
@@ -24,11 +25,11 @@ Three extra `run_command` arguments drive the pool:
 
 **The model is told what still runs on every request.** A model starts a task, keeps working, and several steps later has to remember that the task exists - and that a server it started is still up when it writes its summary. The turn context block that closes every request ([Context compaction](compaction.md) keeps the system prompt frozen, so what moves travels after the history) carries a `## Background tasks` section with one line per running task of the session, in the wording of `background_list` (`bg_3 [running] make test (elapsed 2m5s, estimated 5m) silent for 1m10s`). It costs a line per task and saves the `background_list` call that was the only way to find out. Finished tasks and [system tasks](#system-tasks) are left out, and with `tools.background.enable: false` the section is not written at all (`backgroundTasksSection` in `internal/agent/turn_context.go`).
 
-The prompt (`internal/prompts/agent.md`, and the plan-mode equivalent) tells the model when to background, to estimate honestly, to poll rather than busy-wait on `background_wait`, to stop servers and watchers it started, and to read the final status before summarising the outcome. Background execution is available in **both** agent and plan mode: a planner investigating a repo should not have to sit through a slow read-only command either.
+The prompt (`internal/prompts/agent.md`, and the plan-mode equivalent) tells the model when to background, to estimate honestly, to poll rather than busy-wait on `background_wait`, to stop servers and watchers it started, and to read the final status before summarising the outcome. Background commands are available in **both** agent and plan mode: a planner investigating a repo should not have to sit through a slow read-only command either.
 
 ## Waking the agent when a task finishes
 
-A long job is only useful unattended if something restarts the conversation when it ends. A background command, detached subagent or adopted foreground command therefore begins a **new agent turn on its own** when it finishes, so the model can end its turn after handing off the work. An explicit `notify_on_finish: false` disables this.
+A long job is only useful unattended if something restarts the conversation when it ends. A background script, background command, detached subagent or adopted foreground command therefore begins a **new agent turn on its own** when it finishes, so the model can end its turn after handing off the work. An explicit `notify_on_finish: false` disables this.
 
 `background_wait` returning a finished task, `background_output` read after completion, and `background_stop` mark its outcome as handled. Such a task does not start another turn. Reading output while a task still runs does not suppress its eventual wake. Tasks finishing near each other are batched into one turn, and the per-session wake limit still applies.
 
@@ -43,7 +44,7 @@ Every process that runs turns attaches one waker to its task pool, under one **k
 | `coddy serve` | the surface that owns the session - the Telegram or Pachca chat bound to it - or else the HTTP server, or, with neither up, the manager itself (see below) |
 | `coddy -p`, a subagent, a scheduled run | nowhere: nothing will start the turn |
 
-**The tool only promises what will happen.** `run_command` and `spawn_agent` ask the pool whether a waker is subscribed (`Pool.CanWake`) and whether the session can take a turn at all. Where it can, the result says *You will be woken with the outcome when it finishes* and the task records `notify_on_finish`; where it cannot, the result says that nothing will wake the model and names `background_list`, `background_wait` and `background_output` instead, and the task records no wake it would not get. A child's or a scheduled run's transcript is sealed when its turn returns, so a task started there never wakes anything.
+**The tool only promises what will happen.** `run_command`, `spawn_agent` and background `run_evals_tool` ask the pool whether a waker is subscribed (`Pool.CanWake`) and whether the session can take a turn at all. Where it can, the result says *You will be woken with the outcome when it finishes* and the task records `notify_on_finish`; where it cannot, the result says that nothing will wake the model and names `background_list`, `background_wait` and `background_output` instead, and the task records no wake it would not get. A child's or a scheduled run's transcript is sealed when its turn returns, so a task started there never wakes anything.
 
 ### What the woken turn looks like
 
@@ -51,7 +52,7 @@ When the HTTP server runs a woken turn, it uses the formatting instructions of t
 
 The wake checks the same workspace the agent uses. A workspace change made by another process does not move a session the HTTP server already holds in memory; when the server reloads the session from disk, it uses the saved workspace if that folder still exists.
 
-The woken turn starts from a plain statement of the outcome, which is what the model reads: every task with its id, status, label, exit code, runtime and any error, the tool that has the detail (`background_output`), and the reminder that a task which failed, timed out or was stopped did not succeed. For a subagent run that did not finish it also names the `spawn_agent` call with `resume` that continues the same child ([Resuming a run](subagents.md#resuming-a-run)).
+The woken turn starts from a plain statement of the outcome, which is what the model reads: every task with its id, status, label, exit code if any, runtime and any error, the tool that has the detail (`background_output`), and the reminder that a task which failed, timed out or was stopped did not succeed. For a subagent run that did not finish it also names the `spawn_agent` call with `resume` that continues the same child ([Resuming a run](subagents.md#resuming-a-run)).
 
 Nobody typed that message, and no surface shows it as if somebody had. The first message of a woken turn is persisted with a marker - `background_wake` in `messages.json` and in `GET /coddy/sessions/{id}/messages`, the tasks with their outcome - and the turn opens with a `background_wake` session update before the message is written, so a client that reloads between the two sees the wake once. As the turn begins, the pool marks its tasks as having woken the agent (`woke_agent` on the task row, kept in the task's record).
 
@@ -100,7 +101,7 @@ Implementation: `internal/agent/background_notify.go` (`BackgroundWaker`, `Wake`
 
 ## Timeouts
 
-A task always has a hard limit, resolved in this order:
+For a background command, the hard limit is resolved in this order:
 
 1. an explicit `timeout_seconds` wins, including a deliberately tight one;
 2. otherwise a stated `expected_seconds` buys **3×** itself, floored at **60s** so a wildly optimistic guess does not kill work that was only a little slow;
@@ -108,7 +109,7 @@ A task always has a hard limit, resolved in this order:
 
 The result is capped by `tools.background.max_timeout_seconds` (3600s). Hitting the limit terminates the process group and records the task as `timed_out` — that is a failure, not a success, and the model is told to report it as one.
 
-An **adopted** task (see below) is the one case with no caller-supplied limit: it gets `max_timeout_seconds` outright. It has no estimate behind it, and the one number that must never be reused is the foreground timeout it just outlived — an explicit `timeout_seconds` wins verbatim, so passing the expired value would kill the task in milliseconds.
+An **adopted** command (see below) gets `max_timeout_seconds` outright. It has no estimate behind it, and the one number that must never be reused is the foreground timeout it just outlived — an explicit `timeout_seconds` wins verbatim, so passing the expired value would kill the task in milliseconds.
 
 ## Adoption: a foreground command that outlives its timeout
 
@@ -213,11 +214,11 @@ The SPA **polls** these endpoints rather than listening on SSE: a background tas
 
 The panel is **docked inside the session**, to the right of the transcript, at `#/s/<sessionId>/tasks` (and `#/s/<sessionId>/tasks/<task_id>` for one task). The route carries the chat, so a reload restores both the conversation and the panel. That placement is the answer to "which session spawned this process": the panel is part of the conversation that started the tasks, so there is nothing to label.
 
-- **Every task is the same card**, whatever it is and whether it runs or has finished: a status dot, a **tag** that says what stands behind it (`shell` for a command, the agent's name for a subagent run - `memory` for a delegation to the [memory subagent](memory.md) - `server` for a preview server), the title - the command, or what the agent was asked to do - and a line under it: when it started and how long it has run against the estimate (`12:49 · 1m 28s`), then, once finished, when it ended too (`12:49 · 20s · 12:50`), with the date in front for another day; hovering the card shows the full start and end, date and seconds. When the title already begins with the tag's name, the tag is left out, so the name is written once: a scheduled run's card is headed by its job alone, and how and when the run was started is in the hover text. An agent run that names no agent carries no tag either. How the task ended is the dot's colour; the card says it in words only when opened. A subagent run (a delegation, including one to the memory subagent) and a scheduled run also name, on the right of that line, the model they run on, the reasoning level they call it with when the model has levels, and the tokens their calls have spent (`qwen3.8-27b · High · 212k tokens`), updated while they run; hovering the card shows the full model id and the input and output tokens apart. A running card adds a Stop control, a **bell** after the title when the task will wake the agent when it ends (hover: *Wakes the agent when it ends*) and, **only** when the model supplied an estimate, a progress bar; a finished card keeps the bell when its end did wake the agent (hover: *Woke the agent when it ended*). Running tasks stand at the top of the panel under no heading; anything above the **Finished N** counter is running.
+- **Every task is the same card**, whatever it is and whether it runs or has finished: a status dot, a **tag** that says what stands behind it (`JS` for a script, `shell` for a command, the agent's name for a subagent run - `memory` for a delegation to the [memory subagent](memory.md) - `server` for a preview server), the title - the command, or what the agent was asked to do - and a line under it: when it started and how long it has run against the estimate (`12:49 · 1m 28s`), then, once finished, when it ended too (`12:49 · 20s · 12:50`), with the date in front for another day; hovering the card shows the full start and end, date and seconds. When the title already begins with the tag's name, the tag is left out, so the name is written once: a scheduled run's card is headed by its job alone, and how and when the run was started is in the hover text. An agent run that names no agent carries no tag either. How the task ended is the dot's colour; the card says it in words only when opened. A subagent run (a delegation, including one to the memory subagent) and a scheduled run also name, on the right of that line, the model they run on, the reasoning level they call it with when the model has levels, and the tokens their calls have spent (`qwen3.8-27b · High · 212k tokens`), updated while they run; hovering the card shows the full model id and the input and output tokens apart. A running card adds a Stop control, a **bell** after the title when the task will wake the agent when it ends (hover: *Wakes the agent when it ends*) and, **only** when the model supplied an estimate, a progress bar; a finished card keeps the bell when its end did wake the agent (hover: *Woke the agent when it ended*). Running tasks stand at the top of the panel under no heading; anything above the **Finished N** counter is running.
 - **A click anywhere on a card opens it in place.** There is no second pane: the open card shows the command with a copy button (neither an agent run nor a preview server has a shell behind it, and nothing is shown there), the error if the run ended with one (not the bare `exit status 2` of a command, which only repeats the exit code), the captured output in a box that scrolls on its own, and at the bottom how the task ended and its exit code (`Failed · Exit code 2`; an agent run and a preview server have no process behind them, so theirs names the outcome alone). How long it ran and the address of a preview server stay on the card's own line, where they are read whether the card is open or not, and so does **Show transcript** of a subagent run, a text link on the folded card that opens the child's chat without opening the card. Open as many cards as you like: each keeps reading its own output while its task runs. Which cards are open is not part of the address, which says only that the panel is showing.
 - **On a desktop-wide window the panel follows the chat.** Open it, then pick other chats in History: the panel stays open and shows the tasks of each chat picked, and clicking past History to dismiss it leaves the panel open. On a tablet or a phone the panel is full screen, and opening History closes it, as before.
 - **Finished N** is a counter, not a list. Expanding it shows the finished cards; the rest stay on disk. That is how "keep every log" and "do not load the app" hold at once: the list is counted, the cards render on demand, and a task's output is fetched only when its card is opened.
-- **Clear** drops the finished history for this session (`DELETE /coddy/sessions/{id}/background-tasks`). Running tasks are untouched.
+- **Clear** deletes finished pool records for this session (`DELETE /coddy/sessions/{id}/background-tasks`). Running tasks are untouched.
 - Ordering is **purely by start time**, newest first, among the live cards and inside the finished history alike. Running tasks are not floated to the top of the history: they stand above the counter already, and mixing two orderings makes a list that never sits still to read.
 - The **opener** is the **Tasks** control at the right edge of the chat header. The header is sticky, so the control does not scroll away with the transcript, and it is there from the first message: a chat that has not run a task shows its dot and the word `Tasks`, one that has shows the dot and how many run out of how many there are (`1 / 3`, then `0 / 3` once everything has finished), at every width; the name is in the tooltip. A click opens the panel and a second one closes it. While a turn runs, the [live status line](../surfaces/web-ui.md#live-status-next-to-the-typing-dots) names the running tasks as well, and the name is a button to the same panel. Neither number counts [system tasks](#system-tasks), the runs the runtime starts on its own behalf; a delegation to the memory subagent is an ordinary agent task and is counted. The control is deliberately not in the nav rail: background tasks belong to one chat.
 
@@ -227,6 +228,8 @@ The panel is **docked inside the session**, to the right of the transcript, at `
 - A transcript tool row that started a task names itself a background run and shows the task's clock where an ordinary row shows its duration, folded or expanded; it carries no task controls of its own. It says nothing about how the run ended: the status, the estimate, the exit code and the error are read on the task's card in the panel, which the **Tasks** control opens, and that card carries Stop while the task runs.
 
 - A turn the agent was woken into shows nothing of its own, neither a user bubble nor a note: the answer follows the previous turn, and the bell on the task's card says what woke the agent ([Waking the agent](#what-the-woken-turn-looks-like)).
+
+Synchronous `run_evals_tool` scripts also have `JS` cards. The panel includes them in the counts for this chat, using the loaded transcript. These cards have no individual Stop control or wake bell. **Clear** hides finished synchronous runs from the panel in the current browser tab. It leaves them in the transcript.
 
 Layout, colour, and mobile contracts are in `DESIGN.md` (**Background tasks panel**, **Background task on a transcript row**, **Woken turn**).
 
@@ -297,6 +300,14 @@ What that changes on the surface:
 Everything else in this document applies unchanged: timeouts (the run arrives with an explicit `TimeoutSeconds` resolved by the runtime and is capped by `max_timeout_seconds` like any other task), persistence, drain, orphan marking after a restart, and the HTTP surface.
 
 A **scheduled run** ([Scheduler](../operate/scheduler.md)) is the same kind of task under a **job session** instead of a chat: the scheduler's runs panel is this panel docked in the scheduler drawer, polling `GET /coddy/sessions/{job session}/background-tasks`, and its Clear goes through `DELETE /coddy/scheduler/jobs/{job_id}/runs` so the run transcripts go with the task records. When a child or a scheduled run is retired, its own finished tasks leave the pool's memory (`Pool.ReleaseSession`) while the records stay in its bundle; the scheduler's retention drops older runs one at a time (`Pool.Forget`).
+
+## Background JavaScript scripts
+
+[`run_evals_tool`](tool-scripts.md#run-in-the-background) runs scripts synchronously unless the call sets `background: true`. A background call starts an `automation` task in the pool and returns a standard `bg_N` ID. It requires Agent mode in the main session, with no turn restrictions or `computer_use`.
+
+In **Background tasks**, a background script has a `JS` card with its source, copy control, output and a **Stop task** button while running. Use `background_list`, `background_output` and `background_wait` to follow it, or `background_stop` to cancel. `notify_on_finish` defaults to `true` where the surface supports waking the agent. Script tasks do not carry a synthetic exit code.
+
+For `automation`, `expected_seconds` only drives the estimate and overdue indicator. The separate `timeout_seconds` sets the deadline (1-3600 seconds, default 60), subject to `tools.background.max_timeout_seconds`.
 
 ## Tests
 

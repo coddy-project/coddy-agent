@@ -10,6 +10,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/external/cli/tui"
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/extensions"
+	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
 // userMessage renders one submitted prompt inside a full-width background box
@@ -163,6 +164,7 @@ func newToolBox(theme *tui.Theme, id, name, kind string, loadFull func(id string
 // SetArgs stores the completed argument JSON for the call.
 func (t *toolBox) SetArgs(argsJSON string) {
 	t.args = argsJSON
+	t.inputSummary, t.inputPath, t.inputPreview, t.inputArgs = "", "", "", ""
 	t.spawn, t.spawned = spawnAgentDetails{}, false
 	if t.name == "spawn_agent" {
 		t.spawn, t.spawned = parseSpawnAgentArgs(argsJSON)
@@ -247,8 +249,15 @@ func (t *toolBox) title() string {
 	}
 	switch t.name {
 	case "run_command":
+		if description := tooling.TaskDescription(arg("description")); description != "" {
+			return t.theme.Bold(t.name) + " " + t.theme.Fg(roleAccent, titleField(description))
+		}
 		if cmd := arg("command"); cmd != "" {
 			return t.theme.Bold("$ " + tui.SanitizeText(firstLine(cmd)))
+		}
+	case "ssh_run_command", "preview_server", "run_evals_tool":
+		if description := tooling.TaskDescription(arg("description")); description != "" {
+			return t.theme.Bold(t.name) + " " + t.theme.Fg(roleAccent, titleField(description))
 		}
 	case "read", "write", "edit", "apply_patch":
 		if p := arg("path", "file_path", "filename"); p != "" {
@@ -348,7 +357,7 @@ func parseSpawnAgentArgs(argsJSON string) (spawnAgentDetails, bool) {
 	}
 	details := spawnAgentDetails{
 		agent:       titleField(agent),
-		description: titleField(stringArg(args, "description")),
+		description: titleField(tooling.TaskDescription(stringArg(args, "description"))),
 		prompt:      tui.SanitizeText(strings.TrimRight(stringArg(args, "prompt"), "\n")),
 		resume:      strings.TrimSpace(stringArg(args, "resume")) != "",
 	}
@@ -520,6 +529,7 @@ func (t *toolBox) rebuild() {
 		box.AddChild(tui.NewText(t.theme.Fg(roleError, "cancelled"), 0, 0, nil))
 	}
 	t.addDelegation(box)
+	t.addDescribedToolInput(box)
 	if t.inputSummary != "" {
 		box.AddChild(tui.NewText(t.theme.Fg(roleDim, t.inputSummary), 0, 0, nil))
 	}
@@ -563,6 +573,39 @@ func (t *toolBox) rebuild() {
 	}
 	t.box = box
 	t.AddChild(box)
+}
+
+func (t *toolBox) addDescribedToolInput(box *tui.Box) {
+	var keys []string
+	switch t.name {
+	case "run_command":
+		keys = []string{"command"}
+	case "ssh_run_command":
+		keys = []string{"host", "command"}
+	case "preview_server":
+		keys = []string{"path"}
+	case "run_evals_tool":
+		keys = []string{"code"}
+	default:
+		return
+	}
+	var args map[string]interface{}
+	if json.Unmarshal([]byte(toolArgsBody(t.args)), &args) != nil || tooling.TaskDescription(stringArg(args, "description")) == "" {
+		return
+	}
+	for _, key := range keys {
+		if value := stringArg(args, key); strings.TrimSpace(value) != "" {
+			value = tui.SanitizeText(value)
+			cut := false
+			if !t.expanded {
+				value, cut = truncatePrompt(value, collapsedPreviewLines, collapsedPromptChars)
+			}
+			box.AddChild(tui.NewText(t.theme.Fg(roleDim, key+": "+value), 0, 0, nil))
+			if cut {
+				box.AddChild(tui.NewText(t.theme.Fg(roleDim, "... (ctrl+o for the whole prompt)"), 0, 0, nil))
+			}
+		}
+	}
 }
 
 // addDelegation writes what a spawn_agent call handed to its child: the prompt
