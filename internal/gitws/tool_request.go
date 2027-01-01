@@ -319,14 +319,11 @@ func checkBuiltinWritePolicy(common, admin, action string) error {
 		if err != nil || config.NewDecoder(bytes.NewReader(data)).Decode(cfg) != nil || cfg.HasSection("include") || cfg.HasSection("includeIf") {
 			return fmt.Errorf("cannot verify Git commit policy in %s", path)
 		}
-		// go-git has no clean/smudge driver. Never stage unfiltered bytes
-		// or replace the working files when a driver is mandatory.
-		if !GitAvailable() && (action == "add" || action == "switch" || action == "merge" || action == "pull") {
-			for _, filter := range cfg.Section("filter").Subsections {
-				if filter.HasOption("required") && gitBool(filter.Option("required")) {
-					return errors.New("operation requires a configured Git filter")
-				}
-			}
+		// A registered driver (e.g. Git LFS) only matters for paths selected
+		// by attributes. Do not follow a repository-supplied path outside it.
+		if !GitAvailable() && cfg.Section("core").HasOption("attributesFile") &&
+			(action == "add" || action == "switch" || action == "merge" || action == "pull") {
+			return errors.New("cannot verify Git filters with a custom attributes file")
 		}
 		if action == "tag_create" && gitBool(cfg.Section("tag").Option("gpgSign")) && cfg.Section("tag").HasOption("gpgSign") {
 			return errors.New("tag requires the configured signing workflow")

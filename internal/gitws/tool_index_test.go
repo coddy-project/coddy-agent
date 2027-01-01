@@ -57,6 +57,91 @@ func TestGitToolIndex(t *testing.T) {
 	}
 }
 
+func TestGitToolBuiltinFilterScope(t *testing.T) {
+	for _, action := range []string{"add", "switch", "merge"} {
+		for _, filtered := range []bool{false, true} {
+			name := "note.txt"
+			if filtered {
+				name = "asset.bin"
+			}
+			t.Run(action+"/"+name, func(t *testing.T) {
+				dir := initRepo(t)
+				base := mustGit(t, dir, "rev-parse", "HEAD")
+				q := ToolRequest{Action: action, Branch: "topic"}
+				if action == "add" {
+					q.Branch, q.Paths = "", []string{"src/" + name}
+				} else {
+					mustGit(t, dir, "checkout", "-b", "topic")
+				}
+				writeFile(t, dir, "src/.gitattributes", "*.bin filter=lfs\n* -text\n")
+				writeFile(t, dir, "src/"+name, "data\n")
+				if action != "add" {
+					mustGit(t, dir, "add", "src")
+					mustGit(t, dir, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-m", "topic")
+					mustGit(t, dir, "checkout", "main")
+				}
+				system := t.TempDir()
+				writeFile(t, system, "gitconfig", "[filter \"lfs\"]\n required = true\n")
+				t.Setenv("GIT_CONFIG_NOSYSTEM", "0")
+				t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(system, "gitconfig"))
+				hideGitBinary(t)
+				_, err := q.Run(t.Context(), dir)
+				if !filtered {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if got := mustGit(t, dir, "show", ":src/"+name); got != "data" {
+						t.Fatalf("index contains %q", got)
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "filter") {
+					t.Fatalf("expected filter refusal, got %v", err)
+				}
+				if mustGit(t, dir, "rev-parse", "HEAD") != base || mustGit(t, dir, "ls-files") != "" {
+					t.Fatal("filter refusal changed HEAD or the index")
+				}
+			})
+		}
+	}
+}
+
+func TestGitToolBuiltinFilterFromIndex(t *testing.T) {
+	dir := initRepo(t)
+	writeFile(t, dir, ".gitattributes", "*.bin filter=fixture\n")
+	mustGit(t, dir, "add", ".gitattributes")
+	if err := os.Remove(filepath.Join(dir, ".gitattributes")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "asset.bin", "data")
+	hideGitBinary(t)
+	for _, paths := range [][]string{{"asset.bin"}, {".gitattributes", "asset.bin"}, {"asset.bin", ".gitattributes"}} {
+		if _, err := (ToolRequest{Action: "add", Paths: paths}).Run(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "filter") {
+			t.Fatalf("%v ignored the filter in the index: %v", paths, err)
+		}
+		if got := mustGit(t, dir, "ls-files"); got != ".gitattributes" {
+			t.Fatalf("refusal changed the index: %q", got)
+		}
+	}
+}
+
+func TestGitToolBuiltinGlobalFilter(t *testing.T) {
+	dir := initRepo(t)
+	xdg := t.TempDir()
+	writeFile(t, xdg, "git/attributes", "*.bin filter=fixture\n")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	writeFile(t, dir, "plain.bin", "data")
+	writeFile(t, dir, "asset.bin", "data")
+	writeFile(t, dir, ".gitattributes", "plain.bin -filter\n")
+	hideGitBinary(t)
+	if _, err := (ToolRequest{Action: "add", Paths: []string{"plain.bin"}}).Run(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (ToolRequest{Action: "add", Paths: []string{"asset.bin"}}).Run(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "filter") {
+		t.Fatalf("ignored global filter: %v", err)
+	}
+}
+
 func TestGitToolDoesNotRunHelpers(t *testing.T) {
 	dir := gitwstest.Repository(t)
 	gitwstest.Git(t, dir, "config", "filter.probe.clean", "echo unsafe > helper-ran; cat")

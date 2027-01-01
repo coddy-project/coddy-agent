@@ -55,7 +55,7 @@ func (bw *builtinWorkspace) toolDiff(ctx context.Context, q ToolRequest) (string
 		rel, _ := bw.under(name)
 		var staged []byte
 		if e, err := idx.Entry(name); err == nil {
-			staged, err = bw.toolBlob(e.Hash)
+			staged, err = bw.toolBlob(e.Hash, maxCompareBytes)
 			if err != nil {
 				return "", err
 			}
@@ -68,7 +68,7 @@ func (bw *builtinWorkspace) toolDiff(ctx context.Context, q ToolRequest) (string
 				if err != nil {
 					return "", err
 				}
-				before, err = bw.toolBlob(e.Hash)
+				before, err = bw.toolBlob(e.Hash, maxCompareBytes)
 				if err != nil {
 					return "", err
 				}
@@ -108,20 +108,20 @@ func (bw *builtinWorkspace) toolDiff(ctx context.Context, q ToolRequest) (string
 	return out.String(), nil
 }
 
-func (bw *builtinWorkspace) toolBlob(h plumbing.Hash) ([]byte, error) {
+func (bw *builtinWorkspace) toolBlob(h plumbing.Hash, limit int64) ([]byte, error) {
 	b, err := bw.repo.BlobObject(h)
 	if err != nil {
 		return nil, err
 	}
-	if b.Size > maxCompareBytes {
-		return nil, fmt.Errorf("blob %s exceeds the comparison limit", h)
+	if b.Size > limit {
+		return nil, fmt.Errorf("blob %s exceeds the %d byte limit", h, limit)
 	}
 	r, err := b.Reader()
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = r.Close() }()
-	return io.ReadAll(io.LimitReader(r, maxCompareBytes))
+	return io.ReadAll(io.LimitReader(r, limit))
 }
 
 // A single index.lock for the entire selection, including unborn branches.
@@ -152,6 +152,16 @@ func (bw *builtinWorkspace) toolIndex(ctx context.Context, q ToolRequest) error 
 	if err != nil {
 		return err
 	}
+	// Like git check-attr, check the batch against the original index.
+	// Removing .gitattributes must not change the result for a later path.
+	if q.Action == "add" {
+		filters := toolFilters{workspace: bw, staged: idx}
+		for _, rel := range q.Paths {
+			if err := filters.check(bw.prefix + rel); err != nil {
+				return err
+			}
+		}
+	}
 	for _, rel := range q.Paths {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -172,9 +182,6 @@ func (bw *builtinWorkspace) toolIndex(ctx context.Context, q ToolRequest) error 
 		}
 		if removeErr != nil && !bw.status.IsUntracked(name) {
 			return fmt.Errorf("missing or ignored file %q", rel)
-		}
-		if err := bw.checkFilter(name); err != nil {
-			return err
 		}
 		if err := bw.stageFile(root, idx, name); err != nil {
 			return err
@@ -234,41 +241,103 @@ func (bw *builtinWorkspace) stageFile(root *os.Root, idx *index.Index, name stri
 	return nil
 }
 
-// go-git cannot run a clean filter. Inspect the file's attribute stack
-// instead of committing its raw bytes, even if the driver is optional.
-func (bw *builtinWorkspace) checkFilter(name string) error {
-	_, common, ok := gitDirs(bw.root)
-	if !ok {
-		return ErrNotRepository
+// go-git cannot run clean or smudge filters. Resolve them for the files
+// being written, caching each directory's rules only for this operation.
+type toolFilters struct {
+	workspace *builtinWorkspace
+	staged    *index.Index
+	target    *object.Tree
+	common    string
+	cache     map[string][]gitattributes.MatchAttribute
+}
+
+func (f *toolFilters) check(name string) error {
+	if f.cache == nil {
+		_, common, ok := gitDirs(f.workspace.root)
+		if !ok {
+			return ErrNotRepository
+		}
+		f.common = common
+		f.cache = make(map[string][]gitattributes.MatchAttribute)
 	}
 	var attrs []gitattributes.MatchAttribute
 	load := func(path string, domain []string) error {
-		data, err := readSmallFile(path, configFileLimit)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		rules, err := gitattributes.ReadAttributes(bytes.NewReader(data), domain, len(domain) == 0)
-		if err != nil {
-			return err
+		rules, ok := f.cache[path]
+		if !ok {
+			data, err := f.read(path, domain)
+			if err != nil {
+				return err
+			}
+			rules, err = gitattributes.ReadAttributes(bytes.NewReader(data), domain, len(domain) == 0)
+			if err != nil {
+				return err
+			}
+			f.cache[path] = rules
 		}
 		attrs = append(attrs, rules...)
 		return nil
 	}
-	parts := strings.Split(name, "/")
-	for i := range parts {
-		if err := load(filepath.Join(bw.root, filepath.Join(parts[:i]...), ".gitattributes"), parts[:i]); err != nil {
+	if disabled := os.Getenv("GIT_ATTR_NOSYSTEM"); disabled == "" || !gitBool(disabled) {
+		if err := load("/etc/gitattributes", nil); err != nil {
 			return err
 		}
 	}
-	if err := load(filepath.Join(common, "info", "attributes"), nil); err != nil {
+	if err := load(filepath.Join(xdgConfigHome(), "git", "attributes"), nil); err != nil {
 		return err
 	}
-	result, _ := gitattributes.NewMatcher(attrs).Match(parts, []string{"filter"})
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		if err := load(filepath.Join(f.workspace.root, filepath.Join(parts[:i]...), ".gitattributes"), parts[:i]); err != nil {
+			return err
+		}
+	}
+	if err := load(filepath.Join(f.common, "info", "attributes"), nil); err != nil {
+		return err
+	}
+	// The v5 matcher walks backwards and overwrites attributes. Asking for
+	// one attribute also stops at the first unrelated match (e.g. -text).
+	slices.Reverse(attrs)
+	result, _ := gitattributes.NewMatcher(attrs).Match(parts, nil)
 	if v := result["filter"]; v != nil && !v.IsUnspecified() && !v.IsUnset() {
 		return fmt.Errorf("file requires a Git filter: %q", name)
 	}
 	return nil
+}
+
+// Checkouts use the incoming tree. For add, a missing .gitattributes in
+// the working tree falls back to the corresponding entry in the index.
+func (f *toolFilters) read(path string, domain []string) ([]byte, error) {
+	if domain == nil {
+		data, err := readSmallFile(path, configFileLimit)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return data, err
+	}
+	name := filepath.ToSlash(filepath.Join(filepath.Join(domain...), ".gitattributes"))
+	var hash plumbing.Hash
+	if f.target != nil {
+		entry, err := f.target.FindEntry(name)
+		if errors.Is(err, object.ErrEntryNotFound) || errors.Is(err, object.ErrDirectoryNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		hash = entry.Hash
+	} else {
+		data, err := readSmallFile(path, configFileLimit)
+		if !errors.Is(err, os.ErrNotExist) {
+			return data, err
+		}
+		entry, err := f.staged.Entry(name)
+		if errors.Is(err, index.ErrEntryNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		hash = entry.Hash
+	}
+	return f.workspace.toolBlob(hash, configFileLimit)
 }

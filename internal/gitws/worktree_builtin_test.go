@@ -220,11 +220,80 @@ func TestBuiltinWorktreeRestoresFileReplacedWithDirectory(t *testing.T) {
 	if err != nil || removal.Snapshot == "" {
 		t.Fatalf("discard with snapshot = %+v, %v", removal, err)
 	}
+	if got := mustGit(t, dir, "ls-tree", "--name-only", removal.Snapshot); got != "tracked" {
+		t.Fatalf("snapshot root must contain exactly one tracked entry, got %q", got)
+	}
 	back := filepath.Join(t.TempDir(), "back")
 	mustGit(t, dir, "worktree", "add", "--detach", back, removal.Snapshot+"^1")
 	mustGit(t, back, "stash", "apply", "--index", removal.Snapshot)
 	if got := readFile(t, back, "tracked/file"); got != "new\n" {
 		t.Fatalf("restored file = %q", got)
+	}
+}
+
+func TestBuiltinWorktreeSnapshotSwapsFileAndDirectory(t *testing.T) {
+	dir := commitRepo(t, map[string]string{
+		"tracked-dir/nested/old": "base directory\n",
+		"tracked-file":           "base file\n",
+	})
+	hideGitBinary(t)
+	opened, err := EnsureLocalWorktree(dir, "feature/swap-paths")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, opened.Path, "tracked-dir/nested/old", "staged directory\n")
+	writeFile(t, opened.Path, "tracked-file", "staged file\n")
+	mustGit(t, opened.Path, "add", "--", "tracked-dir", "tracked-file")
+	if err := os.RemoveAll(filepath.Join(opened.Path, "tracked-dir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(opened.Path, "tracked-file")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, opened.Path, "tracked-dir", "unstaged file\n")
+	writeFile(t, opened.Path, "tracked-file/nested/new", "unstaged directory\n")
+	wt, err := WorktreeOf(opened.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	removal, err := RemoveWorktree(wt, true)
+	if err != nil || removal.Snapshot == "" {
+		t.Fatalf("discard with snapshot = %+v, %v", removal, err)
+	}
+	mustGit(t, dir, "fsck", "--strict", "--no-dangling", removal.Snapshot)
+	// Each deleted path sorts before the replacement in one direction and
+	// after it in the other. Both trees must retain exactly their own paths.
+	stagedPaths := "tracked-dir/nested/old\ntracked-file"
+	worktreePaths := "tracked-dir\ntracked-file/nested/new"
+	for _, tree := range []struct{ ref, paths string }{
+		{removal.Snapshot + "^2", stagedPaths},
+		{removal.Snapshot, worktreePaths},
+	} {
+		if got := mustGit(t, dir, "ls-tree", "-r", "--name-only", tree.ref); got != tree.paths {
+			t.Fatalf("tree %s paths = %q, want %q", tree.ref, got, tree.paths)
+		}
+	}
+	back := filepath.Join(t.TempDir(), "back")
+	mustGit(t, dir, "worktree", "add", "--detach", back, removal.Snapshot+"^1")
+	mustGit(t, back, "stash", "apply", "--index", removal.Snapshot)
+	if got := mustGit(t, back, "ls-files"); got != stagedPaths {
+		t.Fatalf("restored index paths = %q, want %q", got, stagedPaths)
+	}
+	for name, want := range map[string]string{
+		"tracked-dir/nested/old": "staged directory",
+		"tracked-file":           "staged file",
+	} {
+		if got := mustGit(t, back, "show", ":"+name); got != want {
+			t.Errorf("restored index path %s = %q, want %q", name, got, want)
+		}
+	}
+	for name, want := range map[string]string{
+		"tracked-dir":             "unstaged file\n",
+		"tracked-file/nested/new": "unstaged directory\n",
+	} {
+		if got := readFile(t, back, name); got != want {
+			t.Errorf("restored path %s = %q, want %q", name, got, want)
+		}
 	}
 }
 

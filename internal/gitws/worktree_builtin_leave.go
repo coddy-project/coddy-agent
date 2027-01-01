@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -314,18 +315,23 @@ func builtinSnapshotWorktree(wt LinkedWorktree, common string, now time.Time) (s
 		return "", err
 	}
 	s.head = plumbing.NewHashReference(plumbing.HEAD, head)
+	// Remove deletions before staging replacements. Add interprets a former
+	// file now occupied by a directory as a request to add its children, and
+	// cannot stat a deleted child when an ancestor is now a file.
+	s.idx.Entries = slices.DeleteFunc(s.idx.Entries, func(entry *index.Entry) bool {
+		status := bw.status[entry.Name]
+		return status != nil && status.Worktree == git.Deleted
+	})
 	// Status already excludes untracked, ignored paths. Add each change
 	// explicitly: go-git's Add(All) also skips tracked paths matching Excludes.
 	for path, status := range bw.status {
-		if status.Worktree == git.Unmodified {
+		if status.Worktree == git.Unmodified || status.Worktree == git.Deleted {
 			continue
 		}
-		if status.Worktree != git.Deleted {
-			// Reading a socket, FIFO or device can block or lose data.
-			fi, err := bw.wt.Filesystem.Lstat(path)
-			if err != nil || (!fi.Mode().IsRegular() && fi.Mode()&os.ModeSymlink == 0) {
-				return "", fmt.Errorf("cannot save a snapshot of %s: unsupported or inaccessible file", path)
-			}
+		// Reading a socket, FIFO or device can block or lose data.
+		fi, err := bw.wt.Filesystem.Lstat(path)
+		if err != nil || (!fi.Mode().IsRegular() && fi.Mode()&os.ModeSymlink == 0) {
+			return "", fmt.Errorf("cannot save a snapshot of %s: unsupported or inaccessible file", path)
 		}
 		if err := worktree.AddWithOptions(&git.AddOptions{Path: path, SkipStatus: true}); err != nil {
 			return "", fmt.Errorf("add %s to snapshot: %w", path, err)

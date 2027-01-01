@@ -22,6 +22,8 @@ func TestGitToolSync(t *testing.T) {
 			origin := mustGit(t, dir, "remote", "get-url", "origin")
 			other := filepath.Join(t.TempDir(), "other")
 			mustGit(t, dir, "clone", origin, other)
+			// Cloning does not copy initRepo's local line-ending policy.
+			mustGit(t, other, "config", "core.autocrlf", "false")
 			commit := func(dir, file string) string {
 				t.Helper()
 				writeFile(t, dir, file, file+"\n")

@@ -187,6 +187,7 @@ func (bw *builtinWorkspace) checkToolCheckout(ctx context.Context, tip plumbing.
 	if err != nil {
 		return err
 	}
+	filters := toolFilters{workspace: bw, target: tree}
 	for _, change := range changes {
 		path := change.To.Name
 		if path == "" {
@@ -194,6 +195,11 @@ func (bw *builtinWorkspace) checkToolCheckout(ctx context.Context, tip plumbing.
 		}
 		if err := toolFilePath(bw.root, path); err != nil {
 			return err
+		}
+		if change.To.Name != "" {
+			if err := filters.check(path); err != nil {
+				return err
+			}
 		}
 		if change.From.Name == "" {
 			if _, err := os.Lstat(filepath.Join(bw.root, filepath.FromSlash(path))); !errors.Is(err, os.ErrNotExist) {
