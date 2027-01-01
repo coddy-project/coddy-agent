@@ -28,11 +28,10 @@ export function writePhoneTitleHidden(hidden: boolean): void {
 
 type PhoneTools = {
   restore: (() => void) | undefined;
-  canvas: string | undefined;
-  tasks: (() => void) | undefined;
-  terminal?: (() => void) | undefined;
+  terminal: (() => void) | undefined;
   terminalReason?: string | undefined;
   terminalRetry?: (() => void) | undefined;
+  tasks: (() => void) | undefined;
 };
 
 // Only the rail subscribes. Typing in the chat doesn't republish its actions.
@@ -54,35 +53,20 @@ export function usePhoneChatTools() {
 
 export function usePublishPhoneChatTools(
   active: boolean,
-  {
-    restore,
-    canvas,
-    tasks,
-    terminal,
-    terminalReason,
-    terminalRetry,
-  }: PhoneTools,
+  { restore, terminal, terminalReason, terminalRetry, tasks }: PhoneTools,
 ) {
   const publish = useContext(Publish);
   useLayoutEffect(() => {
     if (!active) return;
-    publish({
-      restore,
-      canvas,
-      tasks,
-      terminal,
-      terminalReason,
-      terminalRetry,
-    });
+    publish({ restore, terminal, terminalReason, terminalRetry, tasks });
     return () => publish(null);
   }, [
     active,
     restore,
-    canvas,
-    tasks,
     terminal,
     terminalReason,
     terminalRetry,
+    tasks,
     publish,
   ]);
 }

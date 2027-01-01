@@ -46,10 +46,8 @@ vi.mock("./canvas/CanvasBoard", () => ({
 }));
 
 /**
- * The views of a session are buttons of the chat header: its background tasks
- * open in the dock beside the chat, without a tab strip; its edits open in a
- * window of their own, and its files in a window over the chat, the way the
- * documentation does, each with an address of its own.
+ * Background tasks open in the dock beside the chat. Edits and files open in
+ * separate windows over the chat, each with an address of its own.
  */
 
 let useRealChatScreen = false;
@@ -235,13 +233,14 @@ const boardHash = `#/s/${SID}/files?path=flow.canvas`;
 const chatHash = `#/s/${SID}`;
 const editsHash = `${chatHash}/changes`;
 
-test("the folder chip opens Files for the desktop chat and follows browser history", async () => {
+function useWorkspaceChat(archived = false) {
   useRealChatScreen = true;
   fetchMock.mockImplementation(async (input, init) => {
     const path = String(input);
     if (path.startsWith(`/coddy/sessions/${SID}/messages`)) {
       return json({
         session_id: SID,
+        archived,
         cwd: "/work/project",
         messages: [{ role: "user", content: "Start the chat" }],
       });
@@ -256,10 +255,27 @@ test("the folder chip opens Files for the desktop chat and follows browser histo
     }
     return baseFetch(input, init);
   });
+}
+
+test("an archived chat without a folder shortcut opens Files from the header", async () => {
+  useWorkspaceChat(true);
+  mountAt(chatHash);
+  await screen.findByTestId("archived-session-notice");
+  expect(screen.queryByTestId("workspace-bar-repo")).toBeNull();
+  expect(screen.getByTestId("chat-views-tasks")).toBeVisible();
+  fireEvent.click(screen.getByTestId("chat-views-files"));
+  expect(await screen.findByTestId("files-view")).toBeVisible();
+  expect(window.location.hash).toBe(`${chatHash}/files`);
+});
+
+test("the folder chip opens Files for the desktop chat and follows browser history", async () => {
+  useWorkspaceChat();
   history.pushState(null, "", `/${chatHash}`);
   mountAt(chatHash);
   await screen.findByText("Start the chat");
   const chip = await screen.findByTestId("workspace-bar-repo");
+  expect(screen.queryByTestId("chat-views-files")).toBeNull();
+  expect(screen.getByTestId("chat-views-terminal")).toBeVisible();
   fireEvent.click(chip);
   expect(window.location.hash).toBe(`${chatHash}/files`);
   expect(await screen.findByTestId("files-view")).toBeInTheDocument();

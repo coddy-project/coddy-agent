@@ -41,8 +41,14 @@ func TestWebUIPhoneFeature(t *testing.T) {
 			sc.Step(`^the phone can hide and restore chat tools while writing$`, func() error {
 				return runVitestScenario(phoneChat, "the phone can hide and restore chat tools while writing")
 			})
-			sc.Step(`^the phone opens the chat canvas on demand without replacing the draft$`, func() error {
-				return runVitestScenario(phoneChat, "the phone opens the chat canvas on demand without replacing the draft")
+			sc.Step(`^More offers Background tasks without a chat canvas shortcut$`, func() error {
+				return runVitestScenario(phoneChat, "More offers Background tasks without a chat canvas shortcut")
+			})
+			sc.Step(`^More opens the terminal in a phone chat even with the title hidden$`, func() error {
+				return runVitestScenario(phoneChat, "More opens the terminal in a phone chat even with the title hidden")
+			})
+			sc.Step(`^the restore arrow stays mounted while the next chat loads$`, func() error {
+				return runVitestScenario(phoneChat, "the restore arrow stays mounted while the next chat loads")
 			})
 			sc.Step(`^on a phone the live line shows a short plural task count and still opens the Tasks panel$`, func() error {
 				return runVitestScenario("src/ui/messages/TurnTasksSegment.phone.test.tsx", "phone task counts live uses a compact count and keeps the panel action")

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { TerminalIcon } from "../components/TerminalIcon";
 import { ExtensionAnchor } from "../extensions/ExtensionAnchor";
 import { useT } from "../i18n/I18nProvider";
 import { countTasks } from "../tasks/taskStatus";
@@ -239,7 +240,7 @@ function HeaderViews(props: {
               ) : view.id === "files" ? (
                 <FilesIcon />
               ) : (
-                <TerminalIcon />
+                <TerminalIcon className="chat-view-icon" />
               )}
               {view.id === "tasks" && total > 0 ? (
                 <span
@@ -301,26 +302,6 @@ function FilesIcon() {
   return (
     <svg {...common}>
       <path d="M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v6.25c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5z" />
-    </svg>
-  );
-}
-
-export function TerminalIcon() {
-  return (
-    <svg
-      className="chat-view-icon"
-      width="18"
-      height="18"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.5" />
-      <path d="m4.25 5 2.25 2-2.25 2M8 10h3.25" />
     </svg>
   );
 }

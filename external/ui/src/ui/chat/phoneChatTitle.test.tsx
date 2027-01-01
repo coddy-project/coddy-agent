@@ -7,10 +7,8 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { onOpenCanvas } from "../canvas/canvasBus";
 import * as breakpoints from "../shellBreakpoint";
 import { ChatScreen } from "./ChatScreen";
 import { CapabilitiesContext, capabilitiesOfInfo } from "../capabilities";
@@ -18,13 +16,18 @@ import { CapabilitiesContext, capabilitiesOfInfo } from "../capabilities";
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
+  browse.mockClear();
+  openTerminal.mockClear();
+  retryTerminal.mockClear();
+  openTasks.mockClear();
   document.cookie = "coddy_phone_title_hidden=; Path=/; Max-Age=0";
   delete document.documentElement.dataset.telegramMiniApp;
 });
 
 const browse = vi.fn();
 const retryTerminal = vi.fn();
+const openTerminal = vi.fn();
+const openTasks = vi.fn();
 const plain = {
   path: "/demo",
   name: "demo",
@@ -33,8 +36,9 @@ const plain = {
 };
 function chat(
   sessionId = "sess_phone",
-  loadingFile = false,
+  loading = false,
   tasks: BackgroundTask[] = [],
+  filesOpen = false,
 ) {
   return (
     <ChatScreen
@@ -44,17 +48,17 @@ function chat(
       heroComposerFocusEpoch={0}
       onTitleSave={() => {}}
       workspaceLocked={!!sessionId}
-      filesOpen={loadingFile}
-      sessionLoading={loadingFile}
+      filesOpen={filesOpen}
+      sessionLoading={loading}
       workspaceCtx={sessionId ? plain : null}
       onWorkspacePickFolder={() => {}}
       onOpenFiles={browse}
-      onOpenTerminal={() => {}}
+      onOpenTerminal={openTerminal}
       onRetryTerminalCapabilities={retryTerminal}
       backgroundTasks={tasks}
-      onOpenBackgroundTasks={() => {}}
+      onOpenBackgroundTasks={openTasks}
       items={
-        sessionId && !loadingFile
+        sessionId && !loading
           ? [{ type: "user_message", id: "1", content: "Check the layout" }]
           : []
       }
@@ -69,31 +73,17 @@ function chat(
   );
 }
 
-test("the phone opens the chat canvas on demand without replacing the draft", async () => {
+test("More offers Background tasks without a chat canvas shortcut", () => {
   vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
-  const read = vi.fn(() =>
-    Response.json({ session_id: "sess_phone", file: "notes.canvas" }),
-  );
-  vi.stubGlobal("fetch", async (url: string) =>
-    String(url).endsWith("/canvas") ? read() : Response.json({ items: [] }),
-  );
-  const opened = vi.fn();
-  const off = onOpenCanvas(opened);
-  try {
-    vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
-    render(app("sess_phone"));
-    expect(screen.queryByTestId("chat-views-canvas")).toBeNull();
-    fireEvent.click(screen.getByTestId("nav-more"));
-    expect(read).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Open chat canvas" }));
-    await waitFor(() =>
-      expect(opened).toHaveBeenCalledWith("notes.canvas", ""),
-    );
-    expect(read).toHaveBeenCalledOnce();
-    expect(screen.getByDisplayValue("Keep this draft")).toBeInTheDocument();
-  } finally {
-    off();
-  }
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
+  render(app("sess_phone"));
+  expect(screen.queryByTestId("chat-views-canvas")).toBeNull();
+  fireEvent.click(screen.getByTestId("nav-more"));
+  expect(screen.queryByRole("menuitem", { name: /canvas/i })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Background tasks" }));
+  expect(openTasks).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.getByDisplayValue("Keep this draft")).toBeInTheDocument();
 });
 
 test("phone More follows the target terminal capability and explains a denial", () => {
@@ -154,10 +144,43 @@ test("phone More follows the target terminal capability and explains a denial", 
       {app("sess_a")}
     </CapabilitiesContext.Provider>,
   );
-  expect(screen.queryByTestId("nav-chat-terminal")).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Terminal" }));
+  expect(openTerminal).toHaveBeenCalledTimes(1);
 });
 
-function app(id: string, tasks: BackgroundTask[] = []) {
+test("More opens the terminal in a phone chat even with the title hidden", () => {
+  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
+  render(app("sess_a"));
+  for (const expanded of [true, false]) {
+    if (!expanded)
+      fireEvent.click(screen.getByTestId("phone-chat-tools-toggle"));
+    fireEvent.click(screen.getByTestId("nav-more"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Terminal" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+  }
+  expect(openTerminal).toHaveBeenCalledTimes(2);
+  expect(screen.getByDisplayValue("Keep this draft")).toBeInTheDocument();
+});
+
+test("the restore arrow stays mounted while the next chat loads", () => {
+  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
+  const { rerender } = render(app("sess_a"));
+  fireEvent.click(screen.getByTestId("phone-chat-tools-toggle"));
+  const arrow = screen.getByTestId("phone-chat-tools-toggle");
+  rerender(app("sess_b", [], true));
+  expect(screen.queryByTestId("phone-chat-tools-toggle")).toBe(arrow);
+  rerender(app("sess_b"));
+  expect(screen.getByTestId("phone-chat-tools-toggle")).toBe(arrow);
+  fireEvent.click(arrow);
+  expect(screen.getByTestId("phone-chat-tools-toggle")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+});
+
+function app(id: string, tasks: BackgroundTask[] = [], loading = false) {
   return (
     <PhoneChatToolsProvider>
       <NavRail
@@ -173,7 +196,7 @@ function app(id: string, tasks: BackgroundTask[] = []) {
         railLabelsWide={false}
         onToggleRailLabels={() => {}}
       />
-      {chat(id, false, tasks)}
+      {chat(id, loading, tasks)}
     </PhoneChatToolsProvider>
   );
 }
@@ -188,7 +211,7 @@ test("the phone keeps Scheduler beside History from the start screen into a chat
   fireEvent.click(screen.getByTestId("nav-more"));
   expect(screen.queryByTestId("nav-chat-tasks")).toBeNull();
   expect(
-    screen.queryByRole("menuitem", { name: /canvas|scheduler/i }),
+    screen.queryByRole("menuitem", { name: /canvas|scheduler|terminal/i }),
   ).toBeNull();
   rerender(app("sess_a"));
   expect(screen.getByTestId("nav-scheduler")).toBe(scheduler);
@@ -273,7 +296,11 @@ test.each(["tablet", "telegram"])("%s keeps the usual header", (surface) => {
   expect(screen.queryByTestId("nav-scheduler")).toBeNull();
   expect(screen.getByTestId("chat-views-terminal")).toBeVisible();
   expect(screen.queryByTestId("chat-views-canvas")).toBeNull();
-  expect(screen.getByTestId("chat-views-files")).toBeVisible();
+  expect(screen.queryByTestId("chat-views-files")).toBeNull();
+  fireEvent.click(screen.getByTestId("workspace-bar-repo"));
+  expect(browse).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByTestId("nav-more"));
+  expect(screen.queryByTestId("nav-chat-terminal")).toBeNull();
 });
 
 test("a new phone chat offers the folder menu before the workspace loads", () => {
@@ -286,7 +313,7 @@ test("a new phone chat offers the folder menu before the workspace loads", () =>
 
 test("a phone opening a file uses the compact bar before the transcript arrives", () => {
   vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
-  const { rerender } = render(chat("sess_file", true));
+  const { rerender } = render(chat("sess_file", true, [], true));
   expect(document.documentElement.dataset.phoneChatScroll).toBe("inner");
   rerender(chat("sess_file"));
   expect(document.documentElement.dataset.phoneChatScroll).toBe("inner");

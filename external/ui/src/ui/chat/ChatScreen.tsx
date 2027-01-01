@@ -378,7 +378,12 @@ export function ChatScreen(props: {
     phoneWorkspace && (!isEmpty || props.filesOpen === true);
   const mobileDocScroll = stackedShell && !phoneChatInner;
   const [toolsFolded, setToolsFolded] = useState(readPhoneTitleHidden);
-  const folded = phoneWorkspace && !isEmpty && toolsFolded;
+  // The transcript is briefly empty between chats, but the restore arrow
+  // belongs to the selected chat, not to the rows that have arrived so far.
+  const folded =
+    phoneWorkspace &&
+    toolsFolded &&
+    (!isEmpty || (showSkeleton && !!props.sessionId));
   const readingAnchor = useRef<{ top: number; height?: number } | null>(null);
   const toggleTools = useCallback(() => {
     const port = messagesRef.current;
@@ -395,14 +400,8 @@ export function ChatScreen(props: {
   // a conversation has a title to restore or actions to put in More.
   usePublishPhoneChatTools(phoneWorkspace, {
     restore: folded ? toggleTools : undefined,
-    canvas: isEmpty || childChat ? undefined : props.sessionId,
-    terminal:
-      !isEmpty &&
-      !childChat &&
-      (capabilities.status === "ready" || terminalReason)
-        ? props.onOpenTerminal
-        : undefined,
-    terminalReason: !isEmpty && !childChat ? terminalReason : undefined,
+    terminal: !isEmpty && props.sessionId ? props.onOpenTerminal : undefined,
+    terminalReason,
     terminalRetry:
       capabilities.status === "failed"
         ? props.onRetryTerminalCapabilities
@@ -1170,7 +1169,8 @@ export function ChatScreen(props: {
     : undefined;
   const lockedFolder =
     !readOnlyNotice && props.sessionId && props.workspaceLocked && workspaceCtx;
-  const browseFolder = lockedFolder ? props.onOpenFiles : undefined;
+  const browseFolder =
+    lockedFolder && !subagentBox ? props.onOpenFiles : undefined;
   const workspaceBar =
     lockedFolder &&
     (browseFolder ||
@@ -1595,19 +1595,21 @@ export function ChatScreen(props: {
                             : props.onOpenBackgroundTasks,
                         tasksOpen: props.backgroundTasksOpen === true,
 
-                        ...(openFiles && !(phoneWorkspace && browseFolder)
+                        ...(openFiles && !browseFolder
                           ? {
                               onOpenFiles: openFiles,
                               filesOpen: props.filesOpen === true,
-                              ...(!phoneChatInner && props.onOpenTerminal
-                                ? {
-                                    onOpenTerminal: props.onOpenTerminal,
-                                    terminalOpen: props.terminalOpen === true,
-                                    terminalReason,
-                                    onRetryTerminalCapabilities:
-                                      props.onRetryTerminalCapabilities,
-                                  }
-                                : {}),
+                            }
+                          : {}),
+                        ...(!phoneChatInner &&
+                        props.sessionId &&
+                        props.onOpenTerminal
+                          ? {
+                              onOpenTerminal: props.onOpenTerminal,
+                              terminalOpen: props.terminalOpen === true,
+                              terminalReason,
+                              onRetryTerminalCapabilities:
+                                props.onRetryTerminalCapabilities,
                             }
                           : {}),
                       }
