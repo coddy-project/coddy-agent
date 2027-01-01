@@ -353,9 +353,7 @@ func (a *Agent) surfaceWorktreeRequested() bool {
 }
 
 func (a *Agent) surfaceWorktreeApplies(workspace turnGitWorkspace) bool {
-	// Without the Git binary, an existing linked checkout still needs the
-	// guidance, but the built-in backend cannot open one from the main checkout.
-	return a.surfaceWorktreeRequested() && workspace.cwd != "" && (workspace.linked || gitws.GitAvailable())
+	return a.surfaceWorktreeRequested() && workspace.cwd != ""
 }
 
 func (a *Agent) gitWorkspaceSection() string {

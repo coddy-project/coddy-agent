@@ -463,3 +463,46 @@ test("a query alone leaves no empty copy bar above the result", () => {
   expect(root.querySelector(".permission-preview")).toBeNull();
   expect(root.querySelector(".tool-record")).toBeInTheDocument();
 });
+
+test.each(["clone", "fetch", "pull", "push"])(
+  "git %s approval shows the destination while its summary stays concise",
+  (action) => {
+    const args = {
+      action,
+      branch: "topic",
+      url: "https://example.test/repo",
+      message: "message body",
+    };
+    for (const locale of UI_LOCALE_IDS) {
+      setLocale(locale);
+      const transcript = call("git_tool", args);
+      const summary = transcript.querySelector("summary")!;
+      expect(summary).toHaveTextContent("topic");
+      expect(summary).not.toHaveTextContent(args.url);
+      expect(summary).not.toHaveTextContent(args.message);
+      const gate = render(
+        <I18nProvider>
+          <PermissionPromptSection
+            itemId="git-gate"
+            payload={{
+              sessionId: "s",
+              toolCall: {
+                title: "Run: git_tool",
+                toolCallId: "c",
+                content: [
+                  { content: { text: `Arguments: ${JSON.stringify(args)}` } },
+                ],
+              },
+              options: [],
+            }}
+            onResolved={vi.fn()}
+          />
+        </I18nProvider>,
+      ).container;
+      expect(gate.querySelector(".permission-preview")).toHaveTextContent(
+        args.url,
+      );
+      cleanup();
+    }
+  },
+);

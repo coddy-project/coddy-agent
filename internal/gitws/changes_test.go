@@ -736,10 +736,8 @@ func TestBaselineAndChangedSinceFailWhenTheyCannotAnswer(t *testing.T) {
 	}
 }
 
-// Without the git binary the comparison says so: it does not fall back to
-// go-git, which would have to load whole blobs unbounded. A folder that is no
-// repository at all is still reported as that.
-func TestBaselineAndChangedSinceNeedTheGitBinary(t *testing.T) {
+// A folder that is not a repository is still reported as such without git.
+func TestBaselineAndChangedSinceWithoutGit(t *testing.T) {
 	repo := commitRepo(t, map[string]string{"migrations/0001.sql": "a\n"})
 	start := mustBaseline(t, repo)
 	plain := t.TempDir()
@@ -751,8 +749,8 @@ func TestBaselineAndChangedSinceNeedTheGitBinary(t *testing.T) {
 		run  func() (any, error)
 		want error
 	}{
-		{"baseline in a repository", func() (any, error) { return Baseline(live, repo, migrationFolders) }, ErrNeedsGitBinary},
-		{"changed-since in a repository", func() (any, error) { return ChangedSince(live, repo, start, migrationFolders) }, ErrNeedsGitBinary},
+		{"baseline in a repository", func() (any, error) { return Baseline(live, repo, migrationFolders) }, nil},
+		{"changed-since in a repository", func() (any, error) { return ChangedSince(live, repo, start, migrationFolders) }, nil},
 		{"baseline in a plain folder", func() (any, error) { return Baseline(live, plain, migrationFolders) }, ErrNotRepository},
 		{"changed-since in a plain folder", func() (any, error) { return ChangedSince(live, plain, start, migrationFolders) }, ErrNotRepository},
 	} {

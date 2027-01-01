@@ -16,9 +16,6 @@ var (
 	// ErrNotChanged refuses a path that is not part of the folder's change
 	// set: unchanged, ignored, outside the folder or missing.
 	ErrNotChanged = errors.New("path is not among the working copy changes")
-	// ErrNeedsGitBinary answers an operation the built-in implementation does
-	// not have, such as opening a linked worktree.
-	ErrNeedsGitBinary = errors.New("this operation needs the git binary on PATH")
 )
 
 // Discard puts the working copy of dir back at HEAD for the given paths, or for

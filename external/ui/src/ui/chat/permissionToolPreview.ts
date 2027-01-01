@@ -186,6 +186,13 @@ export function toolCallTargetText(context: PermissionToolCallContext): string {
       return stringArg(args, "src");
     case "worktree_open":
       return stringArg(args, "branch") || stringArg(args, "path");
+    case "git_tool": {
+      const action = toolOperationLabel(toolName, stringArg(args, "action"));
+      const target =
+        stringArg(args, "branch", "revision") ||
+        stringListArg(args, "paths").join(", ");
+      return [action, target].filter(Boolean).join(" · ");
+    }
     case "git_branch_create":
     case "worktree_create":
       // The tool's name before worktree_open, in a transcript from then.

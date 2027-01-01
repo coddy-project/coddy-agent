@@ -1,3 +1,4 @@
+import { toolCallTargetText } from "../chat/permissionToolPreview";
 import { openCanvas } from "../canvas/canvasBus";
 import { Children, memo, useContext, type ReactNode, type Ref } from "react";
 import { ToolSummary, toolFieldLabel } from "../chat/toolPreviewLabels";
@@ -49,6 +50,7 @@ import { parseMcpToolName, toolDisplayName } from "./toolDisplayName";
  * was, inside the card, so a change of format loses no information.
  */
 const structuredNames = new Set([
+  "git_tool",
   "switch_model",
   "http_request",
   "background_list",
@@ -1197,6 +1199,19 @@ export const StructuredToolCard = memo(function StructuredToolCard(
   const result = props.resultText;
   const body = { bodyRef: props.bodyRef, bodyClassName: props.bodyClassName };
   const argsNode = argumentsNode(props.argsText);
+  if (name === "git_tool")
+    return (
+      <Card
+        heading={
+          toolCallTargetText({ title: name, argsText: props.argsText }) ||
+          toolDisplayName(name)
+        }
+        {...body}
+      >
+        {argumentFields(argsNode)}
+        {output(result)}
+      </Card>
+    );
   if (name === "switch_model")
     return <ModelSwitchCard args={args} result={result} {...body} />;
   if (name === "http_request")

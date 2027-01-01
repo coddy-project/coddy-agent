@@ -2,17 +2,8 @@
 // per-session workspace switching (folder, branch, worktree) and the Edits
 // view of a chat.
 //
-// Every operation but the file comparison named below drives the git binary
-// when it is on PATH and falls back to a built-in implementation on go-git when
-// it is not (builtin.go, builtin_changes.go), chosen per call by GitAvailable.
-// The built-in one has no rename detection and cannot open a linked worktree
-// (ErrNeedsGitBinary).
-//
-// Baseline and ChangedSince (changes.go) are the deliberate exception: they have
-// no built-in fallback and return ErrNeedsGitBinary without the git binary
-// (ErrNotRepository still for a folder outside any repository). They compare
-// files with a commit by content, which on go-git would load whole blobs with no
-// bound, and a guard that cannot look says so instead of guessing.
+// Operations prefer the git binary when it is on PATH and otherwise use the
+// built-in go-git backend. The built-in change listing has no rename detection.
 package gitws
 
 import (
@@ -23,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
+	"github.com/go-git/go-git/v5/plumbing"
 )
 
 // Worktree describes one entry from `git worktree list`.
@@ -165,6 +157,12 @@ func Describe(dir string) Info {
 
 // defaultBranch reads the local origin/HEAD without contacting the remote.
 func defaultBranch(dir string) string {
+	if !GitAvailable() {
+		if repo, err := openRepo(dir); err == nil {
+			return builtinBaseBranch(repo)
+		}
+		return ""
+	}
 	ref, err := runGit(dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
 		return ""
@@ -188,6 +186,12 @@ func MainCheckoutRoot(dir string) string {
 // listWorktrees parses `git worktree list --porcelain`; the first entry is
 // always the main worktree.
 func listWorktrees(dir string) []Worktree {
+	if !GitAvailable() {
+		if _, common, ok := gitDirs(dir); ok {
+			return builtinWorktrees(common)
+		}
+		return nil
+	}
 	out, err := runGit(dir, "worktree", "list", "--porcelain")
 	if err != nil || out == "" {
 		return nil
@@ -254,7 +258,7 @@ type WorktreeBase string
 
 const (
 	// BaseDefault starts a new branch at origin's default branch, fetched
-	// first: a feature started from where the project stands.
+	// first, or at HEAD of the calling checkout if no remotes are configured.
 	BaseDefault WorktreeBase = "default"
 	// BaseHead starts it at the commit HEAD of the working copy the call is
 	// made from points at: the next branch stacked on the work in progress.
@@ -296,6 +300,10 @@ func EnsureWorktreeFrom(repoDir, branch string, from WorktreeBase) (string, bool
 func EnsureWorktreeDetailed(repoDir, branch string, from WorktreeBase) (WorktreeEnsured, error) {
 	mainRoot := ""
 	path, created, err := ensureWorktree(repoDir, branch, from, &mainRoot)
+	return finishWorktree(mainRoot, path, created, err)
+}
+
+func finishWorktree(mainRoot, path string, created bool, err error) (WorktreeEnsured, error) {
 	opened := WorktreeEnsured{Path: path, Created: created}
 	if err != nil || !created {
 		return opened, err
@@ -328,10 +336,18 @@ func ensureWorktree(repoDir, branch string, from WorktreeBase, mainOut *string) 
 	if dirName == "" {
 		return "", false, fmt.Errorf("branch name has no usable directory name: %q", branch)
 	}
-	// The built-in backend has no `git worktree add`; it says so before
-	// creating anything on disk rather than half-building a tree.
 	if !GitAvailable() {
-		return "", false, fmt.Errorf("open a worktree for %q: %w", branch, ErrNeedsGitBinary)
+		return builtinEnsureWorktree(repoDir, branch, from, false, mainOut)
+	}
+	remotes, err := runGit(repoDir, "remote")
+	if err != nil {
+		return "", false, fmt.Errorf("read configured remotes: %w", err)
+	}
+	if remotes == "" {
+		if err := refuseLocalDefaultBranch(branch); err != nil {
+			return "", false, err
+		}
+		return ensureLocalWorktree(repoDir, branch, mainOut)
 	}
 	if _, err := runGit(repoDir, "check-ref-format", "--branch", branch); err != nil {
 		return "", false, fmt.Errorf("invalid branch name %q: %w", branch, err)
@@ -529,6 +545,15 @@ func reuseWorktree(repoDir string, list []Worktree, root, branch string) (string
 	return "", false, nil
 }
 
+// A local-only repository has no origin/HEAD to identify its default branch.
+// Keep the conventional default names reserved for the composer and tool.
+func refuseLocalDefaultBranch(branch string) error {
+	if branch == "main" || branch == "master" {
+		return fmt.Errorf("worktrees require a feature branch; %q is a reserved default branch", branch)
+	}
+	return nil
+}
+
 // refuseDefaultBranch rejects the default branch itself and local branches
 // that track it. An empty base means origin/HEAD is not resolved yet and
 // nothing can be proven here; the caller checks again after fetching.
@@ -539,7 +564,7 @@ func refuseDefaultBranch(repoDir, branch, base string) error {
 	if branch == base || branch == "origin/"+base {
 		return fmt.Errorf("worktrees require a feature branch; %q is the default branch", branch)
 	}
-	if upstream, _ := runGit(repoDir, "for-each-ref", "--format=%(upstream:short)", "refs/heads/"+branch); upstream == "origin/"+base {
+	if branchUpstream(repoDir, branch) == "refs/remotes/origin/"+base {
 		return fmt.Errorf("branch %q tracks the default branch origin/%s", branch, base)
 	}
 	return nil
@@ -568,6 +593,13 @@ func checkWorktreesRoot(mainRoot, root string) error {
 
 // refExists reports whether ref resolves to a commit.
 func refExists(repoDir, ref string) bool {
+	if !GitAvailable() {
+		if repo, err := openRepo(repoDir); err == nil {
+			_, err := repo.Reference(plumbing.ReferenceName(ref), true)
+			return err == nil
+		}
+		return false
+	}
 	_, err := runGit(repoDir, "show-ref", "--verify", "--quiet", ref)
 	return err == nil
 }

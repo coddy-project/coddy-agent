@@ -13,7 +13,7 @@ The web UI sends `metadata.worktree: true` when the workspace is in a Git reposi
 
 In an agent conversation, ask Coddy to work on a feature branch. The
 `worktree_open` tool takes `{"branch":"feature/login"}` and moves the session
-into the worktree that holds the branch, or opens one for it: it fetches
+into the worktree that holds the branch, or opens one for it. If the repository has remotes, Coddy fetches
 `origin`, reads the default branch from `origin/HEAD`, and creates a new branch
 from the fresh `origin/<base>` commit. A branch that exists only on `origin` is
 checked out from `origin/<branch>` with tracking; a branch that already exists
@@ -94,16 +94,21 @@ tools, but as operator input it asks for no approval and works in every session
 mode. The messenger bots drop it like the other built-ins, and a turn the bot
 restricts for somebody who is not its admin refuses it.
 
-Creation requires an `origin` remote and an approval under the current tool
-permission mode; reusing a worktree that already exists needs neither the
-network nor `origin`. A refusal or a failed fetch leaves the session in its
+A repository with no remotes starts a new branch at `HEAD`. With remotes
+configured, creation requires `origin` and a successful refresh, even with
+`"base":"head"`. Reusing an existing worktree needs neither the network nor
+`origin`. Tool calls still follow the current permission mode.
+
+Coddy uses the `git` executable when present and falls back to go-git only
+when it is absent. A failed native operation is not retried through go-git.
+The built-in backend adds no credentials for remote access. A refusal or a failed fetch leaves the session in its
 original directory. Other errors the tool reports: an invalid branch name,
 `origin/HEAD` that resolves to nothing, the branch being checked out in the
 main checkout, and a worktree path that already exists on disk. Sessions whose
 cwd sits inside a git submodule resolve `repo_root` to nothing and group under
 their own folder in History.
 
-The main checkout is advanced to the fetched default commit only by a safe
+With the `git` executable, Coddy advances the main checkout to the fetched default commit only by a safe
 fast-forward: it must already be an ancestor, and a checked-out default branch
 must have a clean worktree. A dirty or diverged main checkout is left alone;
 the new feature branch still starts at the fetched remote commit. The agent's

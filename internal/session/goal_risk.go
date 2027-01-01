@@ -300,7 +300,7 @@ type GoalStart struct {
 }
 
 // goalStartFor records the workspace a new goal starts from: nil when git
-// cannot say (no git binary, no commit yet, no answer in time), and the
+// cannot say (no commit yet, no answer in time), and the
 // migration rule is reported unavailable for that goal.
 func goalStartFor(dir string) *GoalStart {
 	ctx, cancel := context.WithTimeout(context.Background(), goalGitTimeout)

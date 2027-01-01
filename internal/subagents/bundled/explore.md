@@ -11,6 +11,7 @@ disallowed_tools:
   - rm
   - mv
   - git_branch_create
+  - git_tool
   - run_command
   - ssh_run_command
   - background_stop

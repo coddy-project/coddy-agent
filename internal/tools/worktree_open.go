@@ -126,7 +126,7 @@ func WorktreeOpenTool() *tooling.Tool {
 		Definition: llm.ToolDefinition{
 			Name: ToolWorktreeOpen,
 			Description: "Move this session into a git worktree of its repository; the next tool call runs there without changing directories manually. " +
-				"With branch: the worktree that holds the branch, or a new one for it under the main checkout's .coddy/worktrees (origin is fetched; a new branch starts at " +
+				"With branch: the worktree that holds the branch, or a new one for it under the main checkout's .coddy/worktrees (without remotes a new branch starts at HEAD; otherwise Coddy fetches origin and starts it at " +
 				"origin's default branch, or at the commit this session's checkout is on with base \"head\"; the default branch and branches tracking it are refused; " +
 				"a new worktree gets a copy of the ignored files the main checkout's .worktreeinclude names, such as .env, listed in included). " +
 				"With path: a worktree that already exists, its folder absolute or relative to the main checkout, nothing created or fetched (a detached HEAD too). " +

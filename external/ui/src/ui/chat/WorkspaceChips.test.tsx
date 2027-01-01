@@ -9,7 +9,11 @@ import {
 } from "@testing-library/react";
 import React from "react";
 import { WorkspaceChips } from "./WorkspaceChips";
-import { CapabilitiesContext, CapabilitiesRetryContext } from "../capabilities";
+import {
+  CapabilitiesContext,
+  CapabilitiesRetryContext,
+  capabilitiesOfInfo,
+} from "../capabilities";
 import type {
   WorkspaceBranchFetch,
   WorkspaceContext,
@@ -82,7 +86,38 @@ describe("WorkspaceChips", () => {
     expect(screen.getByTestId("composer-worktree-checkbox")).toBeChecked();
     expect(toggle).not.toHaveBeenCalled();
   });
-  it("keeps basic Git when the host has no Git CLI", () => {
+  it("offers history and worktrees through built-in Git without a CLI", () => {
+    const pick = vi.fn();
+    render(
+      <CapabilitiesContext.Provider
+        value={capabilitiesOfInfo({
+          capabilities: {
+            git: "available",
+            gitCli: "missing",
+            gitHistory: "available",
+            worktree: "available",
+          },
+        })}
+      >
+        <WorkspaceChips
+          context={gitCtx}
+          worktreePref
+          onPickFolder={vi.fn()}
+          onPickBranch={pick}
+          onWorktreeToggle={vi.fn()}
+        />
+      </CapabilitiesContext.Provider>,
+    );
+    expect(screen.getByTestId("composer-worktree-checkbox")).toBeEnabled();
+    fireEvent.click(screen.getByTestId("composer-branch-chip"));
+    expect(
+      screen.getByRole("button", { name: "Commit history" }),
+    ).toBeEnabled();
+    expect(screen.queryByText(/needs Git for commit history/)).toBeNull();
+    fireEvent.click(screen.getByTestId("workspace-branch-row-feature/login"));
+    expect(pick).toHaveBeenCalledWith("feature/login", true);
+  });
+  it("keeps basic Git on older nodes that need the CLI for history and worktrees", () => {
     render(
       <CapabilitiesContext.Provider
         value={{ git: "available", gitCli: "missing", worktree: "missing" }}

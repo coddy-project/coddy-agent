@@ -1412,7 +1412,14 @@ function BuiltinSettingsSection(props: {
         i18nDomain={section.id}
         groups={
           key === "providers"
-            ? providerFormGroups()
+            ? providerFormGroups((item) => {
+                const reason = providerRestriction(item);
+                return reason ? (
+                  <p className="settings-field-desc" role="status">
+                    {t(`capability.${reason}`)}
+                  </p>
+                ) : null;
+              })
             : key === "models"
               ? modelFormGroups()
               : undefined
@@ -1420,13 +1427,7 @@ function BuiltinSettingsSection(props: {
         itemFooter={
           key === "providers"
             ? (item) => {
-                const reason = providerRestriction(item);
-                if (reason)
-                  return (
-                    <p className="settings-field-desc" role="status">
-                      {t(`capability.${reason}`)}
-                    </p>
-                  );
+                if (providerRestriction(item)) return null;
                 return (
                   <ProviderModelList
                     key={loginRevision}
@@ -1624,9 +1625,15 @@ function BuiltinSettingsSection(props: {
   );
 }
 
-export function providerFormGroups(): SchemaFormGroup[] {
+export function providerFormGroups(
+  footer?: SchemaFormGroup["footer"],
+): SchemaFormGroup[] {
   return [
-    { id: "provider", legend: translate("settings.providers.group.main") },
+    {
+      id: "provider",
+      legend: translate("settings.providers.group.main"),
+      footer,
+    },
     {
       id: "advanced",
       legend: translate("settings.providers.group.advanced"),

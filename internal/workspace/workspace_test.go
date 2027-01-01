@@ -221,6 +221,7 @@ func TestResolveReportsCreatedWorktreeAfterLaterFailure(t *testing.T) {
 	}
 	gitTest(t, repo, "branch", "feature")
 	gitTest(t, repo, "remote", "add", "origin", repo)
+	gitTest(t, later, "remote", "add", "origin", t.TempDir())
 	_, err := Resolve(primary, Group{Folders: []Folder{{Name: "first", Path: repo, Branch: "feature", Access: "workspace"}, {Name: "later", Path: later, Branch: "feature", Access: "workspace"}}})
 	path := filepath.Join(repo, ".coddy", "worktrees", "feature")
 	path, canonicalErr := filepath.EvalSymlinks(path)

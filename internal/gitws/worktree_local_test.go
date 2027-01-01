@@ -3,6 +3,7 @@ package gitws
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -131,4 +132,64 @@ func TestEnsureLocalWorktreeMakesAgainAWorktreeWhoseFolderWasDeleted(t *testing.
 	if err != nil || !created {
 		t.Fatalf("EnsureWorktreeFrom = %s, %t, %v; want it made anew", path, created, err)
 	}
+}
+
+func TestEnsureWorktreeDetailedInRepoWithoutRemotes(t *testing.T) {
+	eachBackend(t, func(t *testing.T) {
+		dir := initRepo(t)
+		mustGit(t, dir, "remote", "remove", "origin")
+		existingTip := mustGit(t, dir, "rev-parse", "refs/heads/feature/login")
+		mustGit(t, dir, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "local main")
+		mainTip := mustGit(t, dir, "rev-parse", "HEAD")
+		for _, tc := range []struct{ branch, want string }{
+			{"feature/new", mainTip}, {"feature/login", existingTip},
+		} {
+			opened, err := EnsureWorktreeDetailed(dir, tc.branch, BaseDefault)
+			if err != nil || !opened.Created {
+				t.Fatalf("open %s without remotes = %+v, %v", tc.branch, opened, err)
+			}
+			if got := mustGit(t, opened.Path, "rev-parse", "HEAD"); got != tc.want {
+				t.Fatalf("%s is at %s, want %s", tc.branch, got, tc.want)
+			}
+		}
+		for _, branch := range []string{"main", "master"} {
+			if _, err := EnsureWorktreeDetailed(dir, branch, BaseDefault); err == nil || !strings.Contains(err.Error(), "default branch") {
+				t.Fatalf("open %s without remotes = %v, want default branch refusal", branch, err)
+			}
+		}
+		mustGit(t, dir, "checkout", "-b", "feature/checked-out")
+		if _, err := EnsureWorktreeDetailed(dir, "feature/checked-out", BaseHead); err == nil || !strings.Contains(err.Error(), "main checkout") {
+			t.Fatalf("already checked-out branch = %v", err)
+		}
+	})
+}
+
+func TestEnsureWorktreeDetailedDoesNotFallbackOnRemoteFailure(t *testing.T) {
+	eachBackend(t, func(t *testing.T) {
+		t.Run("origin missing", func(t *testing.T) {
+			dir := initRepo(t)
+			mustGit(t, dir, "remote", "rename", "origin", "upstream")
+			if opened, err := EnsureWorktreeDetailed(dir, "feature/new", BaseDefault); err == nil || opened.Path != "" {
+				t.Fatalf("open with only upstream = %+v, %v", opened, err)
+			}
+		})
+		t.Run("origin fetch failed", func(t *testing.T) {
+			dir := initRepo(t)
+			mustGit(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "missing.git"))
+			if opened, err := EnsureWorktreeDetailed(dir, "feature/new", BaseHead); err == nil || opened.Path != "" {
+				t.Fatalf("open with broken origin = %+v, %v", opened, err)
+			}
+		})
+		t.Run("config failed", func(t *testing.T) {
+			dir := initRepo(t)
+			mustGit(t, dir, "remote", "remove", "origin")
+			config := filepath.Join(dir, ".git", "config")
+			if err := os.WriteFile(config, []byte("[broken\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if opened, err := EnsureWorktreeDetailed(dir, "feature/new", BaseDefault); err == nil || opened.Path != "" {
+				t.Fatalf("open with broken config = %+v, %v", opened, err)
+			}
+		})
+	})
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/gitws/gitwstest"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 )
@@ -104,10 +105,8 @@ func TestWorktreeCommandOutsideARepository(t *testing.T) {
 	}
 }
 
-// Without the git binary /worktree says so rather than that the folder is
-// not in a repository.
 func TestWorktreeCommandWithoutTheGitBinary(t *testing.T) {
-	cwd := t.TempDir()
+	cwd, linked := gitwstest.ProjectWithWorktree(t)
 	t.Setenv("PATH", t.TempDir())
 	st := &session.State{ID: "sess_nogit", CWD: cwd, Mode: session.ModeAgent}
 	a := NewAgent(&config.Config{}, st, nil, nil)
@@ -116,7 +115,7 @@ func TestWorktreeCommandWithoutTheGitBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	msgs := st.GetMessages()
-	if reply := msgs[len(msgs)-1].Content; !strings.Contains(reply, "git binary") || strings.Contains(reply, "not in a git repository") {
+	if reply := msgs[len(msgs)-1].Content; !strings.Contains(reply, "main checkout") || !strings.Contains(reply, linked) {
 		t.Fatalf("/worktree without git answered %q", reply)
 	}
 }

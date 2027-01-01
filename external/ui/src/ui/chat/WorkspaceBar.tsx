@@ -18,7 +18,7 @@ import { WorkspaceChips } from "./WorkspaceChips";
 import { WorkspaceGroupControl } from "./WorkspaceGroupControl";
 import {
   capabilityBlocked,
-  capabilityOf,
+  gitHistoryStatus,
   useCapabilities,
 } from "../capabilities";
 
@@ -59,12 +59,12 @@ export function WorkspaceBar(props: {
 }) {
   const { t, tp } = useT();
   const capabilities = useCapabilities();
-  const gitCliStatus = capabilityOf(capabilities, "gitCli");
+  const historyStatus = gitHistoryStatus(capabilities);
   const unavailable =
     capabilities.status === "loading" || capabilities.status === "failed"
       ? capabilities.status
       : null;
-  const gitCliBlocked = !!unavailable || capabilityBlocked(gitCliStatus);
+  const historyBlocked = !!unavailable || capabilityBlocked(historyStatus);
   const [graphOpen, setGraphOpen] = useState(false);
   const ctx = props.context;
   const locked = useSyncExternalStore(
@@ -129,11 +129,11 @@ export function WorkspaceBar(props: {
               className="workspace-bar-item workspace-bar-branch workspace-bar-pick"
               aria-label={`${t("git.graph")}: ${branch}`}
               aria-haspopup="dialog"
-              disabled={gitCliBlocked}
+              disabled={historyBlocked}
               onClick={() => setGraphOpen(true)}
               title={
-                gitCliBlocked
-                  ? t(`capability.${unavailable ?? gitCliStatus}`)
+                historyBlocked
+                  ? t(`capability.${unavailable ?? historyStatus}`)
                   : ctx.is_worktree
                     ? t("workspaceBar.worktreeTitle", {
                         path: ctx.path,
@@ -159,7 +159,7 @@ export function WorkspaceBar(props: {
         />
       ) : null}
       {props.goal}
-      {graphOpen && !gitCliBlocked ? (
+      {graphOpen && !historyBlocked ? (
         <GitGraphDialog path={ctx.path} onClose={() => setGraphOpen(false)} />
       ) : null}
       {showEdits && totals ? (

@@ -4,6 +4,7 @@ export type Capability =
   | "shell"
   | "git"
   | "gitCli"
+  | "gitHistory"
   | "worktree"
   | "terminal"
   | "acp"
@@ -37,6 +38,7 @@ export function capabilitiesOfInfo(info: unknown): Capabilities {
     "shell",
     "git",
     "gitCli",
+    "gitHistory",
     "worktree",
     "terminal",
     "acp",
@@ -72,6 +74,13 @@ export function capabilityOf(
 
 export function capabilityBlocked(status: CapabilityStatus): boolean {
   return status !== "available" && status !== "unknown";
+}
+
+// Older nodes needed the executable for history and only reported gitCli.
+export function gitHistoryStatus(caps: Capabilities): CapabilityStatus {
+  const git = capabilityOf(caps, "git");
+  if (capabilityBlocked(git)) return git;
+  return caps.gitHistory ?? capabilityOf(caps, "gitCli");
 }
 
 export function worktreeRestriction(

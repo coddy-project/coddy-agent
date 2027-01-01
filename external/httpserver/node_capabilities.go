@@ -64,7 +64,7 @@ func (s *Server) nodeCapabilities(r *http.Request) map[string]string {
 	}
 	return map[string]string{
 		"shell": shell, "terminal": shell,
-		"git": capAvailable, "gitCli": gitCLI, "worktree": gitCLI,
+		"git": capAvailable, "gitCli": gitCLI, "gitHistory": capAvailable, "worktree": capAvailable,
 		"acp": acp, "cursor": cursor, "pi": pi, "providerLogin": capAvailable,
 		"hostCredentials": store, "remoteForward": forward,
 		"sessionZip": capAvailable, "projectZip": capUnsupported, "attention": capAvailable,
@@ -80,8 +80,9 @@ func nodeCapabilitiesSchema() map[string]any {
 		"shell":           property("A supported shell is on the node's PATH. Tool permissions still apply."),
 		"terminal":        property("The chat terminal can find a shell on this node."),
 		"git":             property("Basic Git operations, including the built-in backend."),
-		"gitCli":          property("The git executable, required for commit comparisons and history."),
-		"worktree":        property("Create a linked worktree using the git executable."),
+		"gitCli":          property("The git executable is available on PATH."),
+		"gitHistory":      property("Read commit history through Git or the built-in backend."),
+		"worktree":        property("Create a linked worktree through Git or the built-in backend."),
 		"acp":             property("Custom ACP commands are unknown unless blocked by the host."),
 		"cursor":          property("Default Cursor preset (agent or cursor-agent), not a custom command."),
 		"pi":              property("Default Pi CLI executable (pi)."),
