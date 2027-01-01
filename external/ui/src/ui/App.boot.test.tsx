@@ -1,10 +1,18 @@
 import React from "react";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { fakeChannels, fakeWorkers } from "./chat/sharedServerEvents.fakes";
 import { ConfirmProvider } from "./components/useConfirm";
 import { initLocale } from "./i18n/i18n";
+import { usePublishPhoneChatTools } from "./nav/phoneChatTools";
+import * as breakpoints from "./shellBreakpoint";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -18,6 +26,7 @@ type ChatScreenProps = {
   tokenUsage?: unknown;
 };
 const chatScreenRenders: ChatScreenProps[] = [];
+const restoreTitle = vi.fn();
 let statsUsage: Record<string, unknown> | undefined;
 
 vi.mock("./chat/ChatScreen", () => ({
@@ -26,6 +35,11 @@ vi.mock("./chat/ChatScreen", () => ({
     sessionLoading?: boolean;
     tokenUsage?: unknown;
   }) => {
+    usePublishPhoneChatTools(breakpoints.snapshotPhone(), {
+      restore: restoreTitle,
+      canvas: undefined,
+      tasks: undefined,
+    });
     chatScreenRenders.push({
       sessionId: props.sessionId,
       sessionLoading: props.sessionLoading,
@@ -69,6 +83,18 @@ beforeEach(() => {
   fakeWorkers(fetchStub);
   vi.stubGlobal("fetch", fetchStub);
   window.location.hash = "#/s/sess_x";
+});
+
+test("App connects the phone chat to the rail without an entry-point wrapper", () => {
+  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  fireEvent.click(screen.getByTestId("phone-chat-tools-toggle"));
+  expect(restoreTitle).toHaveBeenCalledOnce();
 });
 
 test.each([
