@@ -1,9 +1,7 @@
 Feature: The views of a chat
-  A chat has three views beside the conversation: its files, its background
-  tasks and its edits. Files and Background tasks are a row of buttons in the
-  chat header, the way the views of a session sit at the top of Claude's app:
-  Files as its icon alone at every width, its name in the tooltip, Background
-  tasks at the right edge with the dot and the running / total count. The tasks open in the dock beside the
+  A chat has four views beside the conversation: files, the terminal, background
+  tasks and edits. The folder above the composer opens Files. Only a chat
+  without that control needs a Files button in the header. Tasks open in the dock beside the
   chat, without a tab strip; the files open in a window over the chat, the way
   the documentation does, with the workspace tree on the left and the files
   opened from it as tabs on the right, each with nothing over it (what the
@@ -18,7 +16,8 @@ Feature: The views of a chat
   scroll the diffs to their file.
 
   Scenario: The header shows the views as buttons
-    Then the header shows files and background tasks as buttons in a row
+    Then the folder opens Files without a duplicate button in the desktop header
+    And a header without a folder shortcut offers Files alongside Tasks
     And the count of the edits is there only while git reports changes
     And a button opens its view
     And the button of the view on show is pressed

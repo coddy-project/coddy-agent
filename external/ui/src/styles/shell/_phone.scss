@@ -69,6 +69,9 @@
   // The compact bar already reserves the gap above the chat title.
   html:has(.main[data-phone-workspace]) .workspace-modal,
   html:has(.main[data-phone-workspace]) .files-dock-cluster:not(.is-expanded),
+  html:has(.main[data-phone-workspace]) .bgtasks-panel,
+  html:has(.main[data-phone-workspace]) .docs-dock-cluster,
+  html:has(.main[data-phone-workspace]) .swarm-dock-cluster,
   html:has(.main[data-phone-workspace]) .prompt-history,
   html:has(.main[data-phone-workspace]) .sessions.drawer,
   html:has(.main[data-phone-workspace]) .settings.drawer,
@@ -100,8 +103,7 @@
       order: -1;
     }
     .rail-more-menu {
-      max-height: calc(100dvh - var(--coddy-mobile-bar-h) - 24px);
-      overflow-y: auto;
+      --more-top-inset: var(--coddy-mobile-bar-h);
     }
   }
   html[data-phone-chat-scroll="inner"] .chat-header {
@@ -124,17 +126,6 @@
       scrollbar-width: none;
     }
     min-height: 48px;
-  }
-  .phone-canvas-notice {
-    position: absolute;
-    top: calc(100% + 4px);
-    inset-inline: 8px 48px;
-    padding: 8px;
-    border-radius: 12px;
-    background: var(--coddy-canvas-gradient-top);
-    color: var(--text);
-    text-align: center;
-    pointer-events: none;
   }
   .phone-chat-tools-toggle {
     flex: none;
@@ -450,15 +441,24 @@
    under the three-dots button at the bar's right end. Opaque, because the
    pill it hangs from already blurs what is behind it. */
 .rail-more-host {
-  position: relative;
+  // Anchor the menu to the whole pill rather than the button.
+  position: static;
 }
 
 .rail-more-menu {
   position: absolute;
-  top: calc(100% + 14px);
-  right: -6px;
+  // Absolute offsets start inside the pill's 1px border.
+  top: calc(100% + 1px + var(--coddy-top-rhythm));
+  right: -1px;
   z-index: 90;
   min-width: 210px;
+  --more-top-inset: var(--coddy-mobile-title-sticky-top);
+  --more-bottom-inset: max(
+    var(--coddy-top-rhythm),
+    env(safe-area-inset-bottom, 0px)
+  );
+  max-height: calc(100dvh - var(--more-top-inset) - var(--more-bottom-inset));
+  overflow-y: auto;
   padding: 6px;
   display: flex;
   flex-direction: column;
@@ -484,6 +484,11 @@
   text-align: left;
   text-decoration: none;
   cursor: pointer;
+}
+
+.rail-more-item .rail-nav-icon {
+  width: 18px;
+  justify-content: center;
 }
 
 .rail-more-item:hover,

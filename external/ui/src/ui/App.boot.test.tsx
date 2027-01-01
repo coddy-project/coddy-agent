@@ -37,7 +37,7 @@ vi.mock("./chat/ChatScreen", () => ({
   }) => {
     usePublishPhoneChatTools(breakpoints.snapshotPhone(), {
       restore: restoreTitle,
-      canvas: undefined,
+      terminal: undefined,
       tasks: undefined,
     });
     chatScreenRenders.push({

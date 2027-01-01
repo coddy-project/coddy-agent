@@ -22,6 +22,24 @@ if [ -n "${SUDO_USER:-}" ]; then
 fi
 
 if [ "$event" = upgrade ]; then
+    if [ "$1" = configure ] && [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+        # Older helpers do not handle daemon-reload for user managers.
+        if command -v deb-systemd-invoke >/dev/null 2>&1 &&
+            helpers_version=$(dpkg-query -W -f='${Version}' init-system-helpers 2>/dev/null) &&
+            dpkg --compare-versions "$helpers_version" ge 1.66 2>/dev/null &&
+            deb-systemd-invoke --user daemon-reload >/dev/null; then
+            :
+        else
+            cat <<'EOF'
+
+Could not reload systemd user units automatically. Run this as the user
+who runs Coddy, without sudo:
+
+    systemctl --user daemon-reload
+EOF
+        fi
+    fi
+
     # An enabled service keeps running the binary it started with, and an
     # upgrade from a release without the unit is where most users first meet
     # it. Which accounts enabled it is not something root can see from here

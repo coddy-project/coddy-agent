@@ -108,6 +108,9 @@ describe("the drawers of the stacked shell", () => {
     for (const selector of [
       ".workspace-modal",
       ".files-dock-cluster:not(.is-expanded)",
+      ".bgtasks-panel",
+      ".docs-dock-cluster",
+      ".swarm-dock-cluster",
       ".prompt-history",
       ".sessions.drawer",
       ".scheduler-jobs.drawer",

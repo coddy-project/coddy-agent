@@ -89,6 +89,11 @@ Running `install` again is safe, and it is how the service picks up a change: af
 It rewrites what it wrote, restarts the service, and never overwrites a unit or a drop-in
 it did not write.
 
+On upgrade, the `.deb` asks running systemd user managers to reread their unit files
+when `init-system-helpers` 1.66 or later is available. It does not enable or restart
+Coddy. If systemd still warns that the unit file changed on disk, run
+`systemctl --user daemon-reload` as the user who runs Coddy, without `sudo`.
+
 ### What the service runs with
 
 - **Working directory `~/Coddy`.** The working directory of `coddy serve` is the

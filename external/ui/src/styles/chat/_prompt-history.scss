@@ -161,6 +161,20 @@
     outline: 2px solid var(--accent);
   }
 }
+@media (min-width: 1200px) {
+  .prompt-rail {
+    top: calc(100% + 8px);
+  }
+  .prompt-rail-button {
+    // Keep each mark in its own row even when the current one grows thicker.
+    display: grid;
+    grid-auto-rows: 6px;
+    gap: 0;
+    place-content: start end;
+    place-items: center end;
+    padding-block: 7px;
+  }
+}
 .chat-scroll:has(.prompt-rail) .messages-inner {
   padding-inline-end: 28px;
 }
