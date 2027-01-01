@@ -390,7 +390,6 @@ import {
 import { fetchDocsPage } from "./docs/api";
 import { docsCommandOpensPage } from "./docs/docsCommand";
 import { useSavedProjects } from "./sessions/useSavedProjects";
-import { SchedulerJobEditorSheet } from "./scheduler/SchedulerJobEditorSheet";
 import { SchedulerJobsDrawer } from "./scheduler/SchedulerJobsDrawer";
 import type { TaskFocus } from "./tasks/BackgroundTasksPanel";
 import { EditsView } from "./changes/EditsView";
@@ -441,6 +440,11 @@ function TerminalLoadError({ onClose }: { onClose: () => void }) {
 }
 
 const BackgroundTasksPanel = lazy(() => import("./tasks/BackgroundTasksPanel"));
+const SchedulerJobEditorSheet = lazy(() =>
+  import("./scheduler/SchedulerJobEditorSheet").then(
+    ({ SchedulerJobEditorSheet }) => ({ default: SchedulerJobEditorSheet }),
+  ),
+);
 
 const TerminalPanel = lazy(() =>
   import("./terminal/TerminalPanel").then(
@@ -10092,38 +10096,44 @@ export function App() {
               </Suspense>
             ) : null}
 
-            <SchedulerJobEditorSheet
-              open={
-                schedulerHttpLinked === true &&
-                !!schedulerEditor &&
-                schedulerEditor.mode !== "runs"
-              }
-              mode={schedulerEditor?.mode === "create" ? "create" : "edit"}
-              jobId={
-                schedulerEditor?.mode === "edit" ? schedulerEditor.jobId : null
-              }
-              availableModels={llmModelIds}
-              currentCwd={currentSessionCwd}
-              projects={schedulerProjects.projects}
-              projectsFailed={schedulerProjects.failed}
-              projectSource={projectSource}
-              resolveProject={sessionPanelShared.archive.resolveProject}
-              sessionHeaders={workspaceScope(sessionId, chatWorkspace).headers}
-              workspacePath={sessionId.trim() ? chatWorkspace : ""}
-              projectTrust={schedulerInfo?.project_trust || "ask"}
-              onClose={closeSchedulerEditor}
-              onSaved={(createdId) => {
-                void refreshSchedulerJobs({ silent: true });
-                if (createdId) {
-                  setSchedulerEditor({ mode: "edit", jobId: createdId });
-                }
-              }}
-              onDeleted={() => {
-                setSchedulerEditor(null);
-                void refreshSchedulerJobs({ silent: true });
-              }}
-              onOpenRuns={openSchedulerRuns}
-            />
+            {schedulerHttpLinked === true &&
+            schedulerEditor &&
+            schedulerEditor.mode !== "runs" ? (
+              <Suspense fallback={null}>
+                <SchedulerJobEditorSheet
+                  open
+                  mode={schedulerEditor.mode === "create" ? "create" : "edit"}
+                  jobId={
+                    schedulerEditor.mode === "edit"
+                      ? schedulerEditor.jobId
+                      : null
+                  }
+                  availableModels={llmModelIds}
+                  currentCwd={currentSessionCwd}
+                  projects={schedulerProjects.projects}
+                  projectsFailed={schedulerProjects.failed}
+                  projectSource={projectSource}
+                  resolveProject={sessionPanelShared.archive.resolveProject}
+                  sessionHeaders={
+                    workspaceScope(sessionId, chatWorkspace).headers
+                  }
+                  workspacePath={sessionId.trim() ? chatWorkspace : ""}
+                  projectTrust={schedulerInfo?.project_trust || "ask"}
+                  onClose={closeSchedulerEditor}
+                  onSaved={(createdId) => {
+                    void refreshSchedulerJobs({ silent: true });
+                    if (createdId) {
+                      setSchedulerEditor({ mode: "edit", jobId: createdId });
+                    }
+                  }}
+                  onDeleted={() => {
+                    setSchedulerEditor(null);
+                    void refreshSchedulerJobs({ silent: true });
+                  }}
+                  onOpenRuns={openSchedulerRuns}
+                />
+              </Suspense>
+            ) : null}
           </div>
         ) : null}
 
