@@ -38,6 +38,18 @@ var managedRemoteHTTPClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+func (s *Server) managedRemoteCaller(r *http.Request, store *credentials.Host) bool {
+	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = strings.Trim(r.Host, "[]")
+	}
+	ip := net.ParseIP(peer)
+	return store != nil && host != "" && isLoopbackHost(host) && arrivedOnLoopback(r) && ip != nil && ip.IsLoopback() &&
+		(r.Context().Value(authenticatedHostKey{}) == store || s.trustedNoAuth(r) || acceptBearer(s.authPolicyNow().tokens, bearerToken(r))) &&
+		managedSameOrigin(r)
+}
+
 func (s *Server) handleRemoteForward(w http.ResponseWriter, r *http.Request) {
 	cfg := s.activeCfg()
 	if cfg == nil || cfg.Paths.Credentials == nil {
@@ -47,15 +59,7 @@ func (s *Server) handleRemoteForward(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'")
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = strings.Trim(r.Host, "[]")
-	}
-	ip := net.ParseIP(peer)
-	if host == "" || !isLoopbackHost(host) || !arrivedOnLoopback(r) || ip == nil || !ip.IsLoopback() ||
-		(r.Context().Value(authenticatedHostKey{}) != cfg.Paths.Credentials && !s.trustedNoAuth(r) && !acceptBearer(s.authPolicyNow().tokens, bearerToken(r))) ||
-		!managedSameOrigin(r) || !singleHeader(r.Header, "X-Coddy-Remote", "1") {
+	if !s.managedRemoteCaller(r, cfg.Paths.Credentials) || !singleHeader(r.Header, "X-Coddy-Remote", "1") {
 		http.Error(w, "remote forwarding forbidden", http.StatusForbidden)
 		return
 	}

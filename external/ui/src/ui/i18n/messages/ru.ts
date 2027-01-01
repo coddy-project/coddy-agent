@@ -9,6 +9,18 @@ export const messagesRu: Record<string, string> = {
   ...canvasDraw,
   ...canvasAsk,
   ...toolPreviews,
+  "capability.missing": "Сервер не нашёл нужную программу.",
+  "capability.gitMissing":
+    "Для просмотра истории коммитов и создания worktree на сервере нужен Git.",
+  "capability.policy": "Действие запрещено политикой хоста.",
+  "capability.forbidden":
+    "У вашей учётной записи нет разрешения на это действие.",
+  "capability.unsupported": "Эта сборка сервера не поддерживает действие.",
+  "capability.loading":
+    "Проверяем возможности сервера. Попробуйте ещё раз чуть позже.",
+  "capability.retry": "Повторить проверку возможностей",
+  "capability.failed":
+    "Не удалось проверить возможности сервера. Подключитесь снова и повторите попытку.",
   "settings.privacyPolicy": "Политика конфиденциальности",
   "bugReport.title": "Сообщить об ошибке",
   "bugReport.notice":
@@ -1837,9 +1849,8 @@ export const messagesRu: Record<string, string> = {
   "onboarding.provider.compatible.description":
     "Llama.cpp, Ollama, LM Studio, DeepSeek, Groq или другой совместимый API-провайдер",
   "onboarding.provider.acp.description":
-    "Свой агент на этой машине: Claude Code, Codex, Gemini",
-  "onboarding.provider.cursor.description":
-    "Агент Cursor CLI на этой машине (сначала agent login)",
+    "Claude Code, Codex или Gemini на выбранном сервере",
+  "onboarding.provider.cursor.description": "Cursor CLI на выбранном сервере",
   "onboarding.provider.kimi.description":
     "API-ключ или вход в Kimi Code, либо API-ключ Kimi Platform",
   "kimiAuth.unsaved":
@@ -1895,7 +1906,7 @@ export const messagesRu: Record<string, string> = {
   "onboarding.apiBase": "Базовый URL API",
   "onboarding.command": "Команда",
   "onboarding.commandHint":
-    "Программа на этой машине, которая говорит по ACP, вместе с аргументами. Она входит в аккаунт сама, Coddy не хранит для неё ключ.",
+    "Укажите команду ACP и её аргументы для выбранного сервера. Программа сама входит в аккаунт. Coddy не хранит её ключ.",
   "onboarding.commandRequired":
     "Введите команду, прежде чем проверять или сохранять этого агента.",
   "onboarding.apiBaseRequired":

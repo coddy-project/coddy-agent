@@ -1,3 +1,4 @@
+import { CapabilitiesContext } from "../capabilities";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -31,6 +32,61 @@ function deferredResponse() {
 }
 
 describe("ProviderPickerDialog", () => {
+  it("does not contact managed login routes when the server denies login, but still accepts a key", async () => {
+    render(
+      <CapabilitiesContext.Provider value={{ providerLogin: "policy" }}>
+        <I18nProvider>
+          <ProviderPickerDialog open onSaved={vi.fn()} onSkip={vi.fn()} />
+        </I18nProvider>
+      </CapabilitiesContext.Provider>,
+    );
+    for (const id of ["codex", "devin", "opencode", "neuraldeep", "kimi"]) {
+      fireEvent.click(screen.getByTestId(`provider-card-${id}`));
+      expect(await screen.findByText(/blocked by host policy/)).toBeVisible();
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).includes("-auth")),
+      ).toBe(false);
+    }
+    fireEvent.change(await screen.findByTestId("provider-api-key"), {
+      target: { value: "test-key" },
+    });
+    expect(screen.getByTestId("provider-save")).toBeEnabled();
+  });
+
+  it("does not start Cursor auth for a missing CLI or save a blocked ACP provider", async () => {
+    const picker = (policy: boolean) => (
+      <CapabilitiesContext.Provider
+        value={{ cursor: "missing", acp: policy ? "policy" : "unknown" }}
+      >
+        <I18nProvider>
+          <ProviderPickerDialog open onSaved={vi.fn()} onSkip={vi.fn()} />
+        </I18nProvider>
+      </CapabilitiesContext.Provider>
+    );
+    const { rerender } = render(picker(false));
+    fireEvent.click(screen.getByTestId("provider-card-cursor"));
+    await screen.findByText(/required executable/);
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("cursor-auth")),
+    ).toBe(false);
+    expect(screen.getByTestId("provider-save")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("provider-command"), {
+      target: { value: "custom-agent acp" },
+    });
+    expect(screen.getByTestId("provider-save")).toBeEnabled();
+    rerender(picker(true));
+    expect(screen.getByTestId("provider-save")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("provider-card-acp"));
+    fireEvent.change(screen.getByTestId("provider-command"), {
+      target: { value: "custom-agent" },
+    });
+    expect(screen.getByText(/blocked by host policy/)).toBeVisible();
+    expect(screen.getByTestId("provider-save")).toBeDisabled();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("cursor-auth")),
+    ).toBe(false);
+  });
+
   const fetchMock = vi.fn();
   let devinConnected = false;
   let devinSource = "none";

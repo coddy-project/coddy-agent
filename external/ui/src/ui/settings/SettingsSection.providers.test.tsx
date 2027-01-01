@@ -1,3 +1,4 @@
+import { CapabilitiesContext } from "../capabilities";
 import React from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -351,6 +352,100 @@ test("one inline icon clears a protected key and undoes the pending removal", ()
   expect(screen.getByRole("button", { name: "Clear" })).toBe(button);
   expect(input).toHaveAttribute("placeholder", "Set. Leave empty to keep it");
   expect(input).toHaveValue("");
+});
+
+test.each(["codex", "cursor", "devin", "opencode", "neuraldeep", "kimi"])(
+  "a forbidden provider login does not mount %s auth in Settings",
+  (type) => {
+    const form = structuredClone(schema);
+    const fields = form.properties!.providers!.items!.properties!;
+    fields.api_base = { type: "string", title: "API base" };
+    fields.mode = { type: "string", title: "Mode" };
+    stubProviderModels();
+    render(
+      <CapabilitiesContext.Provider value={{ providerLogin: "policy" }}>
+        <SettingsSection
+          section={providersSection}
+          schema={form}
+          doc={{ providers: [{ name: "host", type }] }}
+          setDoc={vi.fn()}
+        />
+      </CapabilitiesContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId("settings-master-item-0"));
+    expect(screen.getByText(/blocked by host policy/)).toBeVisible();
+    expect(screen.getByLabelText("Provider id")).toHaveValue("host");
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.some(([url]) => String(url).includes("-auth")),
+    ).toBe(false);
+  },
+);
+
+test.each(["cursor", "acp"])(
+  "blocked %s keeps the provider editable without running auth or discovery",
+  (type) => {
+    const form = structuredClone(schema);
+    form.properties!.providers!.items!.properties!.api_base = {
+      type: "string",
+      title: "API base",
+    };
+    stubProviderModels();
+    const setDoc = vi.fn();
+    const row = { name: "host", type, acp: { command: "custom-agent" } };
+    render(
+      <CapabilitiesContext.Provider value={{ status: "ready", acp: "policy" }}>
+        <SettingsSection
+          section={providersSection}
+          schema={form}
+          doc={{ providers: [row] }}
+          setDoc={setDoc}
+        />
+      </CapabilitiesContext.Provider>,
+    );
+    fireEvent.click(screen.getByTestId("settings-master-item-0"));
+    expect(screen.queryByTestId("cursor-auth-field")).toBeNull();
+    expect(screen.queryByTestId("provider-models")).toBeNull();
+    expect(screen.getByText(/blocked by host policy/)).toBeVisible();
+    expect(screen.getByLabelText("Provider id")).toHaveValue("host");
+    expect(setDoc).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);
+
+test("a missing Cursor CLI does not start login and preserves a custom ACP executable", () => {
+  const form = structuredClone(schema);
+  form.properties!.providers!.items!.properties!.api_base = {
+    type: "string",
+    title: "API base",
+  };
+  stubProviderModels();
+  const view = (custom: boolean) => (
+    <CapabilitiesContext.Provider value={{ cursor: "missing" }}>
+      <SettingsSection
+        section={providersSection}
+        schema={form}
+        doc={{
+          providers: [
+            {
+              name: "host",
+              type: "cursor",
+              ...(custom ? { acp: { command: "my-cursor" } } : {}),
+            },
+          ],
+        }}
+        setDoc={vi.fn()}
+      />
+    </CapabilitiesContext.Provider>
+  );
+  const { rerender } = render(view(false));
+  fireEvent.click(screen.getByTestId("settings-master-item-0"));
+  expect(screen.queryByTestId("cursor-auth-field")).toBeNull();
+  expect(screen.getByText(/required executable/)).toBeVisible();
+  expect(screen.queryByTestId("provider-models")).toBeNull();
+  rerender(view(true));
+  expect(screen.getByTestId("provider-models")).toBeVisible();
 });
 
 test.each(["codex", "acp", "cursor"])(

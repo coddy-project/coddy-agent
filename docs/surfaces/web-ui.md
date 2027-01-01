@@ -50,6 +50,12 @@ https://github.com/user-attachments/assets/604d01bb-b730-4ca5-9955-a7a593891054
 
 ## First-run onboarding
 
+The provider picker and **Settings** use the [capabilities of the selected node](../reference/http-api.md#capabilities-of-the-selected-node). An Android phone can control a server that has Cursor even when the on-device agent blocks external providers. If the server cannot find a default command, check its installation on that server or choose another provider. A custom command can still work. A host policy that blocks external commands also applies to custom commands.
+
+Older servers may omit this information. Coddy keeps the existing controls and lets the server check the operation. Switching servers or reconnecting refreshes the checks. If a remote stops responding, reconnect to that server. Choosing Local changes where the next action runs.
+
+![Cursor on a server that could not find the default command](../assets/web-ui/node-capabilities-missing-dark-1280.png)
+
 ![The provider picker with Cursor selected](../assets/web-ui/onboarding-provider-dark-1280.png)
 
 *The provider picker on a fresh Coddy home, with Cursor selected (Dark, 1280 px).*
@@ -1723,7 +1729,7 @@ A held project hooks file surfaces in the transcript as a **notice-level system 
 
 A chat has four views beside the conversation: **Files**, **Terminal**, **Tasks** and **Edits**. On tablets, desktops and in Telegram, the chat header has Files, Terminal and Tasks buttons. The Tasks button shows the running and total counts when tasks exist. Git's count on the [plate over the composer](#the-plate-over-the-composer) opens Edits.
 
-In the compact phone layout outside Telegram, the title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. The compact layout has no terminal button.
+In the compact phone layout outside Telegram, the title row shows a task count only when there are tasks. If the count is absent or the title is hidden, choose **More → Background tasks**. Choose **More → Open the terminal**. If the selected node lacks a shell, the menu explains why the terminal is unavailable. Without the `git` executable you cannot create a worktree, but built-in Git operations remain available.
 
 ![A running chat: the view buttons Files and Tasks at the top, and the plate over the composer naming the repository, the branch and git's count](../assets/views-toolbar-dark-1280.png)
 

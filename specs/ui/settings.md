@@ -16,6 +16,8 @@ For the Last 7 days and Last 30 days presets, Days uses the full available width
 
 ### Settings drawer (tabbed master–detail)
 
+Provider controls share the node capability snapshot with onboarding. Distinguish a missing default executable from host policy. Editing an existing provider must not erase a custom command or credentials when a default command is absent. The target's schema and the server's authorization checks remain authoritative.
+
 The Settings footer shows two icon controls on the left, **Report a bug** (bug) and **Privacy policy** (shield). Both have localized titles and accessible names. The stacked layout shows them on the section grid, not inside a section. The web policy link opens `https://coddy.dev/privacy/agent/` with `noopener noreferrer`. With `document.documentElement.dataset.coddyMobile` set to `true`, it is a button that dispatches `coddy:mobile-privacy` on `window` for the native document view.
 
 **Report a bug** opens an opaque `ConfirmDialog` warning that issues are public, posting requires a GitHub account and reports must not contain secrets. Cancel or Escape restores focus to the bug button. **Open GitHub** is an ordinary anchor. Web and desktop link to `https://github.com/coddy-project/coddy-agent/issues/new` with `target="_blank"` and `rel="noopener noreferrer"`. The mobile app uses `/coddy/mobile/open-report` without a target, query, fragment or download attribute. Coddy neither prefills the issue nor submits any report data.

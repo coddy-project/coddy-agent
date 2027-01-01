@@ -17,6 +17,11 @@ import {
 } from "react";
 import type { HeroAccentVerb } from "./heroTitleWords";
 import { useT } from "../i18n/I18nProvider";
+import {
+  capabilityBlocked,
+  capabilityOf,
+  useCapabilities,
+} from "../capabilities";
 import type { PermissionResolvedState } from "./permissionTypes";
 import type { ToolsetControl, TurnOverride } from "./sessionSettings";
 import type { SessionGoal } from "./goal";
@@ -250,6 +255,7 @@ export function ChatScreen(props: {
   filesOpen?: boolean;
   /** Opens the terminal window of the chat. */
   onOpenTerminal?: () => void;
+  onRetryTerminalCapabilities?: () => void;
   terminalOpen?: boolean;
   /** Re-read the task rows: a background subagent's prompt was answered here. */
   onBackgroundTasksChanged?: () => void;
@@ -298,6 +304,14 @@ export function ChatScreen(props: {
   onOpenSession?: (sessionId: string) => void;
 }) {
   const { t } = useT();
+  const capabilities = useCapabilities();
+  const terminalStatus = capabilityOf(capabilities, "terminal");
+  const terminalReason =
+    capabilities.status === "loading" || capabilities.status === "failed"
+      ? t(`capability.${capabilities.status}`)
+      : capabilityBlocked(terminalStatus)
+        ? t(`capability.${terminalStatus}`)
+        : undefined;
   const messagesRef = useRef<HTMLDivElement | null>(null);
   // The transcript window (issue #338) lives in TranscriptList; the screen
   // asks it whether the newest rows are rendered and to put them back.
@@ -382,6 +396,17 @@ export function ChatScreen(props: {
   usePublishPhoneChatTools(phoneWorkspace, {
     restore: folded ? toggleTools : undefined,
     canvas: isEmpty || childChat ? undefined : props.sessionId,
+    terminal:
+      !isEmpty &&
+      !childChat &&
+      (capabilities.status === "ready" || terminalReason)
+        ? props.onOpenTerminal
+        : undefined,
+    terminalReason: !isEmpty && !childChat ? terminalReason : undefined,
+    terminalRetry:
+      capabilities.status === "failed"
+        ? props.onRetryTerminalCapabilities
+        : undefined,
     tasks:
       !isEmpty && (folded || !taskCount)
         ? props.onOpenBackgroundTasks
@@ -1578,6 +1603,9 @@ export function ChatScreen(props: {
                                 ? {
                                     onOpenTerminal: props.onOpenTerminal,
                                     terminalOpen: props.terminalOpen === true,
+                                    terminalReason,
+                                    onRetryTerminalCapabilities:
+                                      props.onRetryTerminalCapabilities,
                                   }
                                 : {}),
                             }

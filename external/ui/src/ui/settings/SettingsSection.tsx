@@ -34,6 +34,12 @@ import { BrowserSetupField } from "./BrowserSetupField";
 import { Combobox } from "./Combobox";
 import { computerUseFieldOverride } from "./ComputerUseField";
 import { CodexAuthField } from "./CodexAuthField";
+import {
+  capabilityBlocked,
+  capabilityOf,
+  commandRestriction,
+  useCapabilities,
+} from "../capabilities";
 import { CursorAuthField } from "./CursorAuthField";
 import { DevinAuthField } from "./DevinAuthField";
 import { FieldLabel } from "./FieldHint";
@@ -251,6 +257,7 @@ function neuralDeepAPIBaseOverride(
   ctx: FieldOverrideContext,
   onSignedIn: () => void,
   texts: OverrideTexts,
+  loginNotice: React.ReactNode,
 ) {
   const providerName = rowText(ctx.parentObj, "name");
   const hasExplicitKey =
@@ -265,14 +272,16 @@ function neuralDeepAPIBaseOverride(
         onChange={ctx.onChange}
         testid="neuraldeep-api-base"
       />
-      <NeuralDeepAuthField
-        onSignedIn={onSignedIn}
-        providerName={providerName}
-        hasExplicitKey={hasExplicitKey}
-        apiBase={apiBase}
-        texts={texts}
-        {...rowProxy(ctx.parentObj)}
-      />
+      {loginNotice ?? (
+        <NeuralDeepAuthField
+          onSignedIn={onSignedIn}
+          providerName={providerName}
+          hasExplicitKey={hasExplicitKey}
+          apiBase={apiBase}
+          texts={texts}
+          {...rowProxy(ctx.parentObj)}
+        />
+      )}
     </div>
   );
 }
@@ -599,6 +608,7 @@ function providerFieldOverride(
   ctx: FieldOverrideContext,
   onSignedIn: () => void,
   hostCredentials = false,
+  loginNotice: React.ReactNode = null,
 ) {
   const box = boxFor("providers", ctx);
   if (box === false || box === null) {
@@ -644,21 +654,23 @@ function providerFieldOverride(
             {translate("kimiAuth.credentialTargetConflict")}
           </p>
         ) : null}
-        {mode && rowText(ctx.parentObj, "mode") !== "platform" ? (
-          <KimiAuthField
-            providerName={rowText(ctx.parentObj, "name")}
-            mode={rowText(ctx.parentObj, "mode")}
-            region={rowText(ctx.parentObj, "region")}
-            proxy={rowText(ctx.parentObj, "proxy")}
-            identity={rowText(ctx.parentObj, "kimi_identity")}
-            onIdentity={(identity, expected) =>
-              ctx.updateParent?.(
-                { ...ctx.parentObj, kimi_identity: expected },
-                { kimi_identity: identity },
-              ) ?? false
-            }
-          />
-        ) : null}
+        {mode && rowText(ctx.parentObj, "mode") !== "platform"
+          ? (loginNotice ?? (
+              <KimiAuthField
+                providerName={rowText(ctx.parentObj, "name")}
+                mode={rowText(ctx.parentObj, "mode")}
+                region={rowText(ctx.parentObj, "region")}
+                proxy={rowText(ctx.parentObj, "proxy")}
+                identity={rowText(ctx.parentObj, "kimi_identity")}
+                onIdentity={(identity, expected) =>
+                  ctx.updateParent?.(
+                    { ...ctx.parentObj, kimi_identity: expected },
+                    { kimi_identity: identity },
+                  ) ?? false
+                }
+              />
+            ))
+          : null}
       </div>
     );
   }
@@ -714,40 +726,30 @@ function providerFieldOverride(
   }
   if (rowText(ctx.parentObj, "type") === "codex") {
     return (
-      <CodexAuthField
-        providerName={rowText(ctx.parentObj, "name")}
-        texts={box}
-        {...rowProxy(ctx.parentObj)}
-      />
+      loginNotice ?? (
+        <CodexAuthField
+          providerName={rowText(ctx.parentObj, "name")}
+          texts={box}
+          {...rowProxy(ctx.parentObj)}
+        />
+      )
     );
   }
   if (rowText(ctx.parentObj, "type") === "cursor") {
     return (
-      <CursorAuthField
-        providerName={rowText(ctx.parentObj, "name")}
-        texts={box}
-        {...rowProxy(ctx.parentObj)}
-      />
+      loginNotice ?? (
+        <CursorAuthField
+          providerName={rowText(ctx.parentObj, "name")}
+          texts={box}
+          {...rowProxy(ctx.parentObj)}
+        />
+      )
     );
   }
   if (rowText(ctx.parentObj, "type") === "devin") {
     return (
-      <DevinAuthField
-        providerName={rowText(ctx.parentObj, "name")}
-        hasExplicitKey={
-          rowText(ctx.parentObj, "api_key").trim() !== "" ||
-          rowText(ctx.parentObj, "api_key_command").trim() !== ""
-        }
-        texts={box}
-        {...rowProxy(ctx.parentObj)}
-      />
-    );
-  }
-  if (rowText(ctx.parentObj, "type") === "opencode") {
-    return (
-      <>
-        <OpenCodeAPIBaseField ctx={ctx} texts={box} />
-        <OpenCodeAuthField
+      loginNotice ?? (
+        <DevinAuthField
           providerName={rowText(ctx.parentObj, "name")}
           hasExplicitKey={
             rowText(ctx.parentObj, "api_key").trim() !== "" ||
@@ -756,10 +758,28 @@ function providerFieldOverride(
           texts={box}
           {...rowProxy(ctx.parentObj)}
         />
+      )
+    );
+  }
+  if (rowText(ctx.parentObj, "type") === "opencode") {
+    return (
+      <>
+        <OpenCodeAPIBaseField ctx={ctx} texts={box} />
+        {loginNotice ?? (
+          <OpenCodeAuthField
+            providerName={rowText(ctx.parentObj, "name")}
+            hasExplicitKey={
+              rowText(ctx.parentObj, "api_key").trim() !== "" ||
+              rowText(ctx.parentObj, "api_key_command").trim() !== ""
+            }
+            texts={box}
+            {...rowProxy(ctx.parentObj)}
+          />
+        )}
       </>
     );
   }
-  return neuralDeepAPIBaseOverride(ctx, onSignedIn, box);
+  return neuralDeepAPIBaseOverride(ctx, onSignedIn, box, loginNotice);
 }
 
 /**
@@ -900,6 +920,14 @@ function BuiltinSettingsSection(props: {
     onSessionTagsChanged,
   } = props;
   const { t } = useT();
+  const capabilities = useCapabilities();
+  const providerRestriction = (row: ProviderRow) => {
+    const type = rowText(row, "type");
+    const command =
+      rowText(asObject(row.acp), "command") ||
+      (type === "cursor" ? "agent" : "");
+    return commandRestriction(capabilities, type, command);
+  };
   const [loginRevision, refreshSignedInModels] = useReducer(
     (revision: number) => revision + 1,
     0,
@@ -1329,10 +1357,20 @@ function BuiltinSettingsSection(props: {
                   </div>
                 );
               }
+              if (
+                ctx.path === "api_base" &&
+                ctx.parentObj?.type === "cursor" &&
+                providerRestriction(ctx.parentObj)
+              )
+                return false;
+              const login = capabilityOf(capabilities, "providerLogin");
               return providerFieldOverride(
                 ctx,
                 refreshSignedInModels,
                 doc.host_credentials === true,
+                capabilityBlocked(login) ? (
+                  <p role="status">{t(`capability.${login}`)}</p>
+                ) : null,
               );
             }
           : undefined;
@@ -1381,56 +1419,65 @@ function BuiltinSettingsSection(props: {
         }
         itemFooter={
           key === "providers"
-            ? (item) => (
-                <ProviderModelList
-                  key={loginRevision}
-                  provider={item}
-                  doc={doc}
-                  rowName={String(item.name ?? "").trim()}
-                  existingModels={modelIds}
-                  onAddModel={(
-                    id,
-                    contextWindow,
-                    maxTokens,
-                    multimodal,
-                    kimiMetadata,
-                    listing,
-                  ) => {
-                    if (modelIds.includes(id)) {
-                      return;
-                    }
-                    setDoc(
-                      applyModelsChange(
-                        doc,
-                        [
-                          ...asArray(doc.models),
-                          seedLogicalModel(
-                            props_["models"]?.items,
-                            id,
-                            contextWindow,
-                            maxTokens,
-                            multimodal,
-                            kimiMetadata,
-                            listing,
-                          ),
-                        ],
-                        modelCascade,
-                      ),
-                    );
-                  }}
-                  onRemoveModel={(id) => {
-                    setDoc(
-                      applyModelsChange(
-                        doc,
-                        asArray(doc.models).filter(
-                          (m) => asObject(m).model !== id,
+            ? (item) => {
+                const reason = providerRestriction(item);
+                if (reason)
+                  return (
+                    <p className="settings-field-desc" role="status">
+                      {t(`capability.${reason}`)}
+                    </p>
+                  );
+                return (
+                  <ProviderModelList
+                    key={loginRevision}
+                    provider={item}
+                    doc={doc}
+                    rowName={String(item.name ?? "").trim()}
+                    existingModels={modelIds}
+                    onAddModel={(
+                      id,
+                      contextWindow,
+                      maxTokens,
+                      multimodal,
+                      kimiMetadata,
+                      listing,
+                    ) => {
+                      if (modelIds.includes(id)) {
+                        return;
+                      }
+                      setDoc(
+                        applyModelsChange(
+                          doc,
+                          [
+                            ...asArray(doc.models),
+                            seedLogicalModel(
+                              props_["models"]?.items,
+                              id,
+                              contextWindow,
+                              maxTokens,
+                              multimodal,
+                              kimiMetadata,
+                              listing,
+                            ),
+                          ],
+                          modelCascade,
                         ),
-                        modelCascade,
-                      ),
-                    );
-                  }}
-                />
-              )
+                      );
+                    }}
+                    onRemoveModel={(id) => {
+                      setDoc(
+                        applyModelsChange(
+                          doc,
+                          asArray(doc.models).filter(
+                            (m) => asObject(m).model !== id,
+                          ),
+                          modelCascade,
+                        ),
+                      );
+                    }}
+                  />
+                );
+              }
             : (item) => (
                 <SpecialRows
                   section={section.id}

@@ -1405,9 +1405,10 @@ func openAPISpec() map[string]interface{} {
 										"type":     "object",
 										"required": []string{"object", "version", "hostname", "permissionMode"},
 										"properties": map[string]interface{}{
-											"object":   map[string]interface{}{"type": "string", "enum": []string{"coddy.info"}},
-											"version":  map[string]interface{}{"type": "string", "example": "1.2.35"},
-											"hostname": map[string]interface{}{"type": "string", "description": "The machine's host name; empty when the system does not say."},
+											"object":       map[string]interface{}{"type": "string", "enum": []string{"coddy.info"}},
+											"version":      map[string]interface{}{"type": "string", "example": "1.2.35"},
+											"hostname":     map[string]interface{}{"type": "string", "description": "The machine's host name; empty when the system does not say."},
+											"capabilities": nodeCapabilitiesSchema(),
 											"permissionMode": map[string]interface{}{
 												"type":        "string",
 												"enum":        []string{"ask", "accept_edits", "bypass"},

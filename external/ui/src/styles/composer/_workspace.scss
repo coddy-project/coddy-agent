@@ -269,6 +269,13 @@
   color: var(--muted);
 }
 
+.workspace-menu .mode-item:disabled,
+.workspace-bar-pick:disabled,
+.workspace-bar-check:has(input:disabled):not(.is-locked) {
+  cursor: default;
+  opacity: 0.55;
+}
+
 /* A refresh of the remote branches that failed: the list under it is the one
    from before, and says so in the warning tone of the context popover - amber,
    not the failure red, since the list is still usable. */

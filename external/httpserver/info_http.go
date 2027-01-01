@@ -28,7 +28,7 @@ import (
 // sent with the first message only when it differs from this one. A session
 // switched anywhere moves it, and the client hears of that through the
 // snapshot event: session_settings carries it.
-func (s *Server) coddyInfoGet(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) coddyInfoGet(w http.ResponseWriter, r *http.Request) {
 	host, _ := os.Hostname()
 	permissionMode := config.PermModeAsk
 	if s.mgr != nil {
@@ -42,6 +42,7 @@ func (s *Server) coddyInfoGet(w http.ResponseWriter, _ *http.Request) {
 	if cfg := s.activeCfg(); cfg != nil {
 		toolsets = append(toolsets, cfg.ToolsetNames()...)
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	answer := map[string]interface{}{
 		"object":         "coddy.info",
@@ -49,6 +50,7 @@ func (s *Server) coddyInfoGet(w http.ResponseWriter, _ *http.Request) {
 		"hostname":       host,
 		"permissionMode": permissionMode,
 		"toolsets":       toolsets,
+		"capabilities":   s.nodeCapabilities(r),
 		"extension_features": []string{
 			"workspace.tabs.v1", "api.methods.v1", "assets.bytes", "backend.wazero", "tools.v1", "modes.v1", "commands.v1", "mentions.v1", "prompt.context", "events.v1", "host.llm", "channels.telnet", "schedules.wasm", "events.sessions", "sessions.actions", "tools.call", "questions.v1", "messages.transform",
 		},

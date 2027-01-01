@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { TerminalIcon } from "../chat/ChatHeader";
 import { useT } from "../i18n/I18nProvider";
 import {
   LOGOUT_CONTINUE_HREF,
@@ -913,6 +914,48 @@ export function NavRail(props: {
                   role="menu"
                   aria-label={t("nav.more")}
                 >
+                  {phone?.terminal && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="rail-more-item"
+                      data-testid="nav-chat-terminal"
+                      aria-disabled={!!phone.terminalReason}
+                      aria-describedby={
+                        phone.terminalReason
+                          ? "phone-terminal-reason"
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (phone.terminalReason) return;
+                        setMoreOpen(false);
+                        phone.terminal?.();
+                      }}
+                    >
+                      <TerminalIcon />
+                      {t("terminal.open")}
+                    </button>
+                  )}
+                  {phone?.terminal && phone.terminalReason ? (
+                    <p
+                      id="phone-terminal-reason"
+                      role="status"
+                      className="rail-more-reason"
+                    >
+                      {phone.terminalReason}
+                    </p>
+                  ) : null}
+                  {phone?.terminal && phone.terminalRetry ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="rail-more-item"
+                      data-testid="nav-terminal-retry"
+                      onClick={phone.terminalRetry}
+                    >
+                      {t("capability.retry")}
+                    </button>
+                  ) : null}
                   {phone?.canvas && (
                     <button
                       type="button"

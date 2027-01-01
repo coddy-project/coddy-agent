@@ -12,6 +12,13 @@ import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
 import { initLocale } from "./i18n/i18n";
 import { writeLastWorkspaceDir } from "./chat/workspaceCookies";
+import { setEnv } from "./env/remoteEnv";
+
+vi.mock("./terminal/TerminalPanel", () => ({
+  TerminalPanel: () => (
+    <div data-testid="test-terminal-panel">Terminal panel</div>
+  ),
+}));
 
 /**
  * The start screen has no session, so no settings snapshot says which
@@ -34,8 +41,12 @@ let failNextPost: boolean;
 let posted: Array<{ input?: string }>;
 /** While set, GET /coddy/info waits for it before it answers. */
 let holdInfo: Promise<void> | null;
+let infoOverrides: Array<Promise<Response>>;
+// The start screen's footer also reads /coddy/info on a cold mount.
+let worktreePolicy: "available" | "policy" | undefined;
 /** While set, the first send's workspace POST waits for it. */
 let holdWorkspace: Promise<void> | null;
+let gitWorkspace = false;
 
 /** A promise a test settles when it wants. */
 function deferred() {
@@ -78,6 +89,8 @@ const fetchMock = vi.fn(
     const path = String(input);
     if (path === "/coddy/events") return eventsStream();
     if (path === "/coddy/info") {
+      const override = infoOverrides.shift();
+      if (override) return override;
       if (holdInfo) await holdInfo;
       return infoMode === null
         ? json({}, 404)
@@ -86,6 +99,7 @@ const fetchMock = vi.fn(
             version: "1.2.3",
             hostname: "box",
             permissionMode: infoMode,
+            capabilities: worktreePolicy && { worktree: worktreePolicy },
           });
     }
     if (path === "/v1/responses") {
@@ -146,7 +160,18 @@ const fetchMock = vi.fn(
     if (path === "/coddy/config") return json({});
     if (path.startsWith("/coddy/slash-commands")) return json({ items: [] });
     if (path.startsWith("/coddy/workspace/context"))
-      return json({ cwd: "/workspace", is_git_repo: false });
+      return json(
+        gitWorkspace
+          ? {
+              path: "/workspace",
+              name: "workspace",
+              is_git_repo: true,
+              is_worktree: false,
+              branch: "main",
+              branches: ["main", "feature"],
+            }
+          : { cwd: "/workspace", is_git_repo: false },
+      );
     return json({}, 404);
   },
 );
@@ -157,13 +182,17 @@ beforeEach(() => {
   sessionConfiguredMode = "bypass";
   failNextPost = false;
   holdInfo = null;
+  infoOverrides = [];
+  worktreePolicy = undefined;
   holdWorkspace = null;
+  gitWorkspace = false;
   posted = [];
   version = 10;
   initLocale("en");
   localStorage.clear();
   document.cookie = "coddy_llm_model=; Path=/; Max-Age=0";
   document.cookie = "coddy_workspace_dir=; Path=/; Max-Age=0";
+  document.cookie = "coddy_worktree=; Path=/; Max-Age=0";
   history.replaceState(null, "", "/");
   fetchMock.mockClear();
   vi.stubGlobal("fetch", fetchMock);
@@ -231,6 +260,176 @@ test("the start screen's chip names the permission mode the server is configured
   // Untouched, the chip names the configured mode: nothing rides in with the
   // first message, which runs under that mode anyway.
   expect(await send("hello")).toBe("hello");
+});
+
+test("target info failure, retry and stale responses do not retain terminal access", async () => {
+  const first = deferred();
+  const stale = deferred();
+  infoOverrides.push(
+    Promise.resolve(json({ capabilities: { terminal: "available" } })),
+  );
+  history.replaceState(null, "", `/#/s/${SESSION}`);
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  await screen.findByText(`prompt in ${SESSION}`);
+  const terminal = await screen.findByTestId("chat-views-terminal");
+  await waitFor(() =>
+    expect(terminal).not.toHaveAttribute("aria-disabled", "true"),
+  );
+  infoOverrides.push(
+    stale.promise.then(() => json({ capabilities: { terminal: "available" } })),
+  );
+  await pushEvent("config_reloaded", {});
+  await waitFor(() =>
+    expect(terminal).toHaveAttribute("aria-disabled", "true"),
+  );
+  infoOverrides.push(first.promise.then(() => json({}, 503)));
+  await pushEvent("config_reloaded", {});
+  await act(async () => first.release());
+  fireEvent.click(terminal);
+  expect(await screen.findByText(/Could not check this server/)).toBeVisible();
+  infoOverrides.push(
+    Promise.resolve(json({ capabilities: { terminal: "policy" } })),
+  );
+  fireEvent.click(screen.getByText("Retry capability check"));
+  await waitFor(() =>
+    expect(terminal).toHaveAttribute("aria-disabled", "true"),
+  );
+  await act(async () => stale.release());
+  fireEvent.click(terminal);
+  expect(
+    await screen.findByText("This action is blocked by host policy."),
+  ).toBeVisible();
+});
+
+test("an info response from the previous environment cannot enable terminal", async () => {
+  const pending = deferred();
+  infoOverrides.push(
+    pending.promise.then(() =>
+      json({ capabilities: { terminal: "available" } }),
+    ),
+  );
+  history.replaceState(null, "", `/#/s/${SESSION}`);
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  await screen.findByText(`prompt in ${SESSION}`);
+  const terminal = await screen.findByTestId("chat-views-terminal");
+  expect(terminal).toHaveAttribute("aria-disabled", "true");
+  act(() =>
+    setEnv({ mode: "remote", baseUrl: "https://different.invalid", token: "" }),
+  );
+  await act(async () => pending.release());
+  expect(terminal).toHaveAttribute("aria-disabled", "true");
+  act(() => setEnv({ mode: "local" }));
+});
+
+test("a same-target info refresh preserves an open terminal until the host denies it", async () => {
+  infoOverrides.push(
+    Promise.resolve(json({ capabilities: { terminal: "available" } })),
+  );
+  history.replaceState(null, "", `/#/s/${SESSION}`);
+  render(
+    <ConfirmProvider>
+      <App />
+    </ConfirmProvider>,
+  );
+  await screen.findByText(`prompt in ${SESSION}`);
+  const terminal = await screen.findByTestId("chat-views-terminal");
+  await waitFor(() =>
+    expect(terminal).not.toHaveAttribute("aria-disabled", "true"),
+  );
+  fireEvent.click(terminal);
+  await screen.findByTestId("test-terminal-panel");
+  const pending = deferred();
+  infoOverrides.push(
+    pending.promise.then(() =>
+      json({ capabilities: { terminal: "available" } }),
+    ),
+  );
+  await pushEvent("config_reloaded", {});
+  expect(screen.getByTestId("test-terminal-panel")).toBeVisible();
+  await act(async () => pending.release());
+  expect(screen.getByTestId("test-terminal-panel")).toBeVisible();
+  infoOverrides.push(
+    Promise.resolve(json({ capabilities: { terminal: "policy" } })),
+  );
+  await pushEvent("config_reloaded", {});
+  await waitFor(() =>
+    expect(screen.queryByTestId("test-terminal-panel")).toBeNull(),
+  );
+});
+
+test("a server without the info route keeps legacy workspace actions", async () => {
+  gitWorkspace = true;
+  infoMode = null;
+  await mountHome();
+  expect(screen.getByTestId("composer-worktree-checkbox")).toBeEnabled();
+});
+
+test("a requested worktree without a branch pick never silently falls back to the main checkout", async () => {
+  gitWorkspace = true;
+  document.cookie = "coddy_worktree=1; Path=/";
+  worktreePolicy = "policy";
+  await mountHome();
+  expect(screen.getByTestId("composer-worktree-checkbox")).toBeChecked();
+  expect(
+    screen.getByTestId("composer-worktree-checkbox"),
+  ).toHaveAccessibleDescription("This action is blocked by host policy.");
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "isolated change" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await settle();
+  expect(posted).toHaveLength(0);
+  expect(
+    await screen.findByText(
+      /This action is blocked by host policy\. The message was not sent\./,
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(
+    "isolated change",
+  );
+  fireEvent.click(screen.getByTestId("composer-worktree-checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+});
+
+test("a pending worktree branch is not sent after the target denies worktrees", async () => {
+  gitWorkspace = true;
+  document.cookie = "coddy_worktree=1; Path=/";
+  worktreePolicy = "available";
+  await mountHome();
+  fireEvent.click(await screen.findByTestId("composer-branch-chip"));
+  fireEvent.click(await screen.findByTestId("workspace-branch-row-feature"));
+  worktreePolicy = "policy";
+  await pushEvent("config_reloaded", {});
+  await waitFor(() =>
+    expect(
+      screen.getByTestId("composer-worktree-checkbox").parentElement,
+    ).toHaveAttribute("title", "This action is blocked by host policy."),
+  );
+  fireEvent.change(screen.getByRole("textbox", { name: "Message" }), {
+    target: { value: "hello" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(
+    await screen.findByText(/This action is blocked by host policy/),
+  ).toBeVisible();
+  expect(posted).toHaveLength(0);
+  expect(
+    fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        String(url).endsWith("/workspace") &&
+        JSON.stringify(init?.body).includes("feature"),
+    ),
+  ).toHaveLength(0);
+  expect(document.cookie).toContain("coddy_worktree=1");
 });
 
 test("an explicit Ask first under a bypass configuration rides in with the first message", async () => {

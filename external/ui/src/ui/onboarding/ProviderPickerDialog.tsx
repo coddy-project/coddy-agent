@@ -1,6 +1,12 @@
 import { withoutDecisionsMetadata } from "../settings/decisionsModels";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../i18n/I18nProvider";
+import {
+  capabilityBlocked,
+  capabilityOf,
+  commandRestriction,
+  useCapabilities,
+} from "../capabilities";
 import { errorMessage } from "../settings/apiError";
 import { CollapsibleFieldset } from "../settings/SchemaForm";
 import { CodexAuthField } from "../settings/CodexAuthField";
@@ -76,6 +82,7 @@ function ScopedProviderPickerDialog(props: {
   onSkip: () => void;
 }) {
   const { t } = useT();
+  const capabilities = useCapabilities();
   const catalog = useProviderCatalog();
   const cards = useMemo(() => providerCards(catalog), [catalog]);
   const [selected, setSelected] = useState(cards[0]!.id);
@@ -195,9 +202,16 @@ function ScopedProviderPickerDialog(props: {
   const effectiveCommand = command.trim() || preset.commandDefault || "";
   const commandMissing =
     preset.commandTyped === true && !effectiveCommand.trim();
+  const commandBlocked = preset.commandTyped
+    ? commandRestriction(capabilities, preset.providerType, effectiveCommand)
+    : null;
+  const loginStatus = capabilityOf(capabilities, "providerLogin");
+  const loginBlocked = capabilityBlocked(loginStatus);
   const incomplete =
+    (loginBlocked && selected === "codex") ||
     apiBaseMissing ||
     commandMissing ||
+    !!commandBlocked ||
     conflict ||
     kimiCredentialConflict ||
     ((selected === "kimi" ||
@@ -396,12 +410,21 @@ function ScopedProviderPickerDialog(props: {
   }
 
   useEffect(() => {
-    if (!props.open || !managedLogin || apiKey.trim() || kimiCredentialConflict)
+    if (
+      !props.open ||
+      !managedLogin ||
+      loginBlocked ||
+      commandBlocked ||
+      apiKey.trim() ||
+      kimiCredentialConflict
+    )
       return;
     const timer = window.setTimeout(() => void fetchModels(providerRow), 100);
     return () => window.clearTimeout(timer);
   }, [
     props.open,
+    loginBlocked,
+    commandBlocked,
     managedLogin,
     apiKey,
     providerRow,
@@ -814,7 +837,8 @@ function ScopedProviderPickerDialog(props: {
                   {t("onboarding.kimi.credentialTargetConflict")}
                 </p>
               ) : null}
-              {kimiMode === "subscription" &&
+              {!loginBlocked &&
+              kimiMode === "subscription" &&
               baseDoc &&
               !kimiCredentialConflict ? (
                 <>
@@ -840,7 +864,9 @@ function ScopedProviderPickerDialog(props: {
                 keyField
               )}
             </>
-          ) : preset.commandTyped ? null : selected === "codex" ? (
+          ) : preset.commandTyped ||
+            (loginBlocked && selected === "codex") ? null : selected ===
+            "codex" ? (
             <CodexAuthField
               providerName={preset.providerName}
               proxy={proxy}
@@ -865,20 +891,22 @@ function ScopedProviderPickerDialog(props: {
                 onChange={changeApiBase}
                 testid="provider-neuraldeep-domain"
               />
-              <NeuralDeepAuthField
-                providerName={preset.providerName}
-                hasExplicitKey={apiKey.trim() !== ""}
-                apiBase={effectiveApiBase}
-                proxy={proxy}
-                texts={{ primary: "", second: "" }}
-                onConnectedChange={setManagedLogin}
-                action={setSignInAction}
-                hideAction
-                accountOnly
-              />
+              {!loginBlocked && (
+                <NeuralDeepAuthField
+                  providerName={preset.providerName}
+                  hasExplicitKey={apiKey.trim() !== ""}
+                  apiBase={effectiveApiBase}
+                  proxy={proxy}
+                  texts={{ primary: "", second: "" }}
+                  onConnectedChange={setManagedLogin}
+                  action={setSignInAction}
+                  hideAction
+                  accountOnly
+                />
+              )}
             </>
           ) : null}
-          {selected === "opencode" ? (
+          {!loginBlocked && selected === "opencode" ? (
             <OpenCodeAuthField
               providerName={preset.providerName}
               hasExplicitKey={apiKey.trim() !== ""}
@@ -890,7 +918,10 @@ function ScopedProviderPickerDialog(props: {
               accountOnly
             />
           ) : null}
-          {selected === "cursor" ? (
+          {selected === "cursor" &&
+          !commandBlocked &&
+          !loginBlocked &&
+          !capabilityBlocked(capabilityOf(capabilities, "cursor")) ? (
             <CursorAuthField
               providerName={preset.providerName}
               proxy={proxy}
@@ -901,7 +932,7 @@ function ScopedProviderPickerDialog(props: {
               accountOnly
             />
           ) : null}
-          {selected === "devin" ? (
+          {!loginBlocked && selected === "devin" ? (
             <DevinAuthField
               providerName={preset.providerName}
               hasExplicitKey={apiKey.trim() !== ""}
@@ -929,9 +960,11 @@ function ScopedProviderPickerDialog(props: {
                 data-testid="provider-command"
               />
               <span className="provider-picker-hint">
-                {commandMissing
-                  ? t("onboarding.commandRequired")
-                  : t("onboarding.commandHint")}
+                {commandBlocked
+                  ? t(`capability.${commandBlocked}`)
+                  : commandMissing
+                    ? t("onboarding.commandRequired")
+                    : t("onboarding.commandHint")}
               </span>
             </label>
           ) : null}
@@ -1037,6 +1070,16 @@ function ScopedProviderPickerDialog(props: {
               {error}
             </div>
           ) : null}
+          {loginBlocked &&
+          (["cursor", "codex", "neuraldeep", "devin", "opencode"].includes(
+            selected,
+          ) ||
+            (selected === "kimi" && kimiMode === "subscription")) &&
+          !commandBlocked ? (
+            <p className="provider-picker-hint" role="status">
+              {t(`capability.${loginStatus}`)}
+            </p>
+          ) : null}
           <NeuralDeepCleanupNotice />
           {baseLoadFailed ? (
             <button
@@ -1056,7 +1099,10 @@ function ScopedProviderPickerDialog(props: {
               type="button"
               className="settings-btn"
               onClick={signInKey.run}
-              disabled={busy || signInKey.disabled || incomplete}
+              disabled={
+                busy || signInKey.disabled || incomplete || loginBlocked
+              }
+              title={loginBlocked ? t(`capability.${loginStatus}`) : undefined}
               data-testid="provider-sign-in"
             >
               {signInKey.label}
@@ -1066,7 +1112,7 @@ function ScopedProviderPickerDialog(props: {
             <button
               type="button"
               className="provider-picker-primary"
-              disabled={busy}
+              disabled={busy || loginBlocked}
               onClick={() => void retrySavedStatus()}
             >
               {t("onboarding.retryKimiStatus")}
@@ -1087,7 +1133,10 @@ function ScopedProviderPickerDialog(props: {
               type="button"
               className="provider-picker-primary"
               onClick={signInKey.run}
-              disabled={busy || signInKey.disabled || incomplete}
+              disabled={
+                busy || signInKey.disabled || incomplete || loginBlocked
+              }
+              title={loginBlocked ? t(`capability.${loginStatus}`) : undefined}
               data-testid="provider-sign-in"
             >
               {signInKey.label}

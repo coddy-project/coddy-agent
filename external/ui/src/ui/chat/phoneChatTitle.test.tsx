@@ -13,6 +13,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { onOpenCanvas } from "../canvas/canvasBus";
 import * as breakpoints from "../shellBreakpoint";
 import { ChatScreen } from "./ChatScreen";
+import { CapabilitiesContext, capabilitiesOfInfo } from "../capabilities";
 
 afterEach(() => {
   cleanup();
@@ -23,6 +24,7 @@ afterEach(() => {
 });
 
 const browse = vi.fn();
+const retryTerminal = vi.fn();
 const plain = {
   path: "/demo",
   name: "demo",
@@ -48,6 +50,7 @@ function chat(
       onWorkspacePickFolder={() => {}}
       onOpenFiles={browse}
       onOpenTerminal={() => {}}
+      onRetryTerminalCapabilities={retryTerminal}
       backgroundTasks={tasks}
       onOpenBackgroundTasks={() => {}}
       items={
@@ -91,6 +94,67 @@ test("the phone opens the chat canvas on demand without replacing the draft", as
   } finally {
     off();
   }
+});
+
+test("phone More follows the target terminal capability and explains a denial", () => {
+  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
+  const { rerender } = render(
+    <CapabilitiesContext.Provider
+      value={{ status: "ready", terminal: "available" }}
+    >
+      {app("sess_a")}
+    </CapabilitiesContext.Provider>,
+  );
+  fireEvent.click(screen.getByTestId("nav-more"));
+  expect(screen.getByTestId("nav-chat-terminal")).toBeVisible();
+  for (const capabilities of [
+    {},
+    { terminal: "unknown" },
+    { terminal: "future" },
+  ]) {
+    rerender(
+      <CapabilitiesContext.Provider
+        value={capabilitiesOfInfo({ capabilities })}
+      >
+        {app("sess_a")}
+      </CapabilitiesContext.Provider>,
+    );
+    expect(screen.getByTestId("nav-chat-terminal")).not.toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  }
+  rerender(
+    <CapabilitiesContext.Provider
+      value={{ status: "ready", terminal: "policy" }}
+    >
+      {app("sess_a")}
+    </CapabilitiesContext.Provider>,
+  );
+  expect(screen.getByTestId("nav-chat-terminal")).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(
+    screen.getByText("This action is blocked by host policy."),
+  ).toBeVisible();
+  fireEvent.click(screen.getByTestId("nav-chat-terminal"));
+  expect(screen.getByTestId("nav-chat-terminal")).toBeVisible();
+  rerender(
+    <CapabilitiesContext.Provider value={{ status: "failed" }}>
+      {app("sess_a")}
+    </CapabilitiesContext.Provider>,
+  );
+  expect(screen.getByText(/Could not check this server/)).toBeVisible();
+  fireEvent.click(screen.getByTestId("nav-terminal-retry"));
+  expect(retryTerminal).toHaveBeenCalled();
+  rerender(
+    <CapabilitiesContext.Provider value={{ status: "legacy" }}>
+      {app("sess_a")}
+    </CapabilitiesContext.Provider>,
+  );
+  expect(screen.queryByTestId("nav-chat-terminal")).toBeNull();
 });
 
 function app(id: string, tasks: BackgroundTask[] = []) {
