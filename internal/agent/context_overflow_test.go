@@ -718,18 +718,17 @@ func TestOverflowRecoveryThatFailsEndsTheTurnWithTheExplanation(t *testing.T) {
 // the recovery folds the earlier turns the way a regular compaction does: the
 // prompt stays a message of its own and the row has nothing in front of it.
 func TestOverflowRecoveryPrefersFoldingEarlierTurns(t *testing.T) {
-	// The backend serves 41000 tokens; the earlier turns are what made the
-	// request too large, and the turn in progress is small enough to stay. The
-	// threshold is the whole window so the aim leaves room for it next to the
-	// request's fixed overhead (the system prompt and the tool definitions).
-	hundred := 100
 	p := &recoveryProvider{steps: readSteps(2), refuse: func(n int) error {
 		if n == 2 {
-			return recoveryRefusalOf(41000, 40500)
+			return recoveryRefusalOf(41000, 42500)
 		}
 		return nil
 	}}
-	f := newRecoveryFixture(t, p, config.Compaction{ThresholdPercent: hundred})
+	f := newRecoveryFixture(t, p, config.Compaction{ThresholdPercent: 100})
+	// Keep room for both reads after the fold, independent of unrelated tool
+	// schemas and the larger shell instructions on Windows.
+	f.ag.cfg.Toolsets = []config.Toolset{{Name: "notes", Tools: []string{"read"}}}
+	f.ag.cfg.Models[0].Toolset = "notes"
 	for i := 1; i <= 2; i++ {
 		f.st.AddMessage(llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf("earlier question %d", i)})
 		f.st.AddMessage(llm.Message{Role: llm.RoleAssistant, Content: fmt.Sprintf("earlier answer %d %s", i, strings.Repeat("x", 36000))})
@@ -739,9 +738,15 @@ func TestOverflowRecoveryPrefersFoldingEarlierTurns(t *testing.T) {
 	if err != nil || stop != string(acp.StopReasonEndTurn) {
 		t.Fatalf("stop=%q err=%v", stop, err)
 	}
+	if len(p.refused) != 1 || p.calls != 4 {
+		t.Fatalf("calls=%d refusals=%d, want two reads, one refusal and one retry", p.calls, len(p.refused))
+	}
 	rows := f.summaryRows()
-	if len(rows) != 1 || !strings.HasPrefix(rows[0].Content, "The earlier conversation was compacted.") {
-		t.Fatalf("summary rows = %d, want one regular row (first: %q)", len(rows), firstChars(rows[0].Content, 80))
+	if len(rows) != 1 {
+		t.Fatalf("summary rows = %d, want one regular row", len(rows))
+	}
+	if !strings.HasPrefix(rows[0].Content, "The earlier conversation was compacted.") {
+		t.Fatalf("want a regular summary, got %q", firstChars(rows[0].Content, 80))
 	}
 	again := p.seen[2]
 	text := transcriptText(again)
