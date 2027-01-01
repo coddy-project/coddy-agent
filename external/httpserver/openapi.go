@@ -6040,6 +6040,8 @@ func openAPISpec() map[string]interface{} {
 	mergeResponsesOpenAPI(doc)
 	mergeExtensionsOpenAPI(doc)
 	mergeSessionArchiveOpenAPI(doc)
+	mergeProjectArchiveOpenAPI(doc)
+	mergeProjectCopyOpenAPI(doc)
 	return doc
 }
 

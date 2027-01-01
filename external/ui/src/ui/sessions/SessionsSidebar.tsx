@@ -61,14 +61,21 @@ import {
   sessionRowShowsUnreadDot,
 } from "./sessionRowActivity";
 import type { ArchiveIntent } from "./SessionArchiveDialog";
+import type {
+  ProjectArchiveInfo,
+  ProjectArchiveIntent,
+} from "./ProjectArchiveDialog";
 import type { ArchiveRequest, ArchiveSummary } from "./sessionArchive";
 import type { SessionRow } from "./types";
 
-function ArchiveDialogLoadError() {
+function ArchiveDialogLoadError({ onClose }: { onClose: () => void }) {
   const { t } = useT();
   return (
     <p className="sessions-empty" role="alert">
       {t("sessions.archive.error", { error: t("changes.invalidResponse") })}
+      <button type="button" onClick={onClose}>
+        {t("common.close")}
+      </button>
     </p>
   );
 }
@@ -76,6 +83,18 @@ function ArchiveDialogLoadError() {
 type ArchiveDialogProps = ComponentProps<
   typeof import("./SessionArchiveDialog").SessionArchiveDialog
 >;
+
+type ProjectArchiveDialogProps = ComponentProps<
+  typeof import("./ProjectArchiveDialog").ProjectArchiveDialog
+>;
+
+const ProjectArchiveDialog = lazy<ComponentType<ProjectArchiveDialogProps>>(
+  () =>
+    import("./ProjectArchiveDialog").then(
+      ({ ProjectArchiveDialog }) => ({ default: ProjectArchiveDialog }),
+      () => ({ default: ArchiveDialogLoadError }),
+    ),
+);
 
 const SessionArchiveDialog = lazy<ComponentType<ArchiveDialogProps>>(() =>
   import("./SessionArchiveDialog").then(
@@ -197,6 +216,12 @@ export function SessionsSidebar(props: {
   /** Extra classes on the root aside (e.g. offset when Scheduler is docked). */
   className?: string;
   onClose?: () => void;
+  claimArchive?: () => boolean;
+  releaseArchive?: () => void;
+  importZip?: { file?: File };
+  onImportZipHandled?: () => void;
+  exportProject?: { id: string };
+  onExportProjectHandled?: () => void;
   archive?: {
     node: string;
     scope: string;
@@ -208,6 +233,9 @@ export function SessionsSidebar(props: {
     models: string[];
     defaultModel?: string | undefined;
     onImported: (summary: ArchiveSummary, projectId: string) => void;
+    onProjectImported?: (info: ProjectArchiveInfo, open: boolean) => void;
+    projectOpenBlocked?: boolean;
+    localCopy?: boolean;
   };
   onPick: (id: string) => void;
   onTitleSave?: (id: string, title: string) => void;
@@ -346,30 +374,83 @@ export function SessionsSidebar(props: {
     intent: ArchiveIntent;
     scope: string;
   }>();
+  const [projectArchive, setProjectArchive] = useState<{
+    intent: ProjectArchiveIntent;
+    scope: string;
+  }>();
   const archiveScope = props.archive?.scope;
+  const projectIntent =
+    projectArchive?.scope === archiveScope ? projectArchive?.intent : undefined;
   const archiveIntent =
     archiveSelection?.scope === archiveScope
       ? archiveSelection?.intent
       : undefined;
-  useRailEscapeStep(
-    "history",
-    isOpen && archiveIntent ? () => setArchiveSelection(undefined) : null,
-  );
+  const reserved = useRef(false);
+  const releaseRef = useRef(props.releaseArchive);
+  releaseRef.current = props.releaseArchive;
+  function releaseArchive() {
+    if (!reserved.current) return;
+    reserved.current = false;
+    releaseRef.current?.();
+  }
+  function closeArchive() {
+    setArchiveSelection(undefined);
+    setProjectArchive(undefined);
+    releaseArchive();
+  }
+  function claimArchive() {
+    if (reserved.current || props.claimArchive?.() === false) return false;
+    reserved.current = true;
+    return true;
+  }
+  const selectProjectArchive = (intent: ProjectArchiveIntent) => {
+    if (archiveScope !== undefined && claimArchive())
+      setProjectArchive({ intent, scope: archiveScope });
+  };
   const selectArchive = (intent: ArchiveIntent) => {
-    if (archiveScope !== undefined)
+    if (archiveScope !== undefined && claimArchive())
       setArchiveSelection({ intent, scope: archiveScope });
   };
+  useRailEscapeStep(
+    "history",
+    isOpen && (archiveIntent || projectIntent) ? closeArchive : null,
+  );
   useEffect(() => {
     setActions(null);
     setArchiveSelection(undefined);
+    setProjectArchive(undefined);
+    return releaseArchive;
   }, [archiveScope]);
+  useEffect(() => {
+    if (!props.importZip || archiveScope === undefined) return;
+    reserved.current = true;
+    setProjectArchive({
+      intent: {
+        kind: "import",
+        ...(props.importZip.file ? { file: props.importZip.file } : {}),
+      },
+      scope: archiveScope,
+    });
+    props.onImportZipHandled?.();
+  }, [props.importZip, archiveScope]);
+  useEffect(() => {
+    if (!props.exportProject || archiveScope === undefined) return;
+    reserved.current = true;
+    setProjectArchive({
+      intent: { kind: "export", id: props.exportProject.id },
+      scope: archiveScope,
+    });
+    props.onExportProjectHandled?.();
+  }, [props.exportProject, archiveScope]);
   const needsProjects =
     groupMode === "project" ||
     archiveIntent?.kind === "import" ||
+    !!projectIntent ||
     (filtersOpen && !!props.onProjectFilterChange);
   const { projects: savedProjects, failed: projectsFailed } = useSavedProjects(
     isOpen && needsProjects,
     archiveScope,
+    props.archive?.request,
   );
   const extensionFilters = useExtensionSessionFilters();
   // An extension predicate needs the actual row, not just its grouping fields.
@@ -1072,6 +1153,31 @@ export function SessionsSidebar(props: {
       data-testid="sessions"
       data-variant="drawer"
     >
+      {projectIntent && props.archive && (
+        <Suspense fallback={null}>
+          <ProjectArchiveDialog
+            intent={projectIntent}
+            node={props.archive.node}
+            projects={savedProjects}
+            models={props.archive.models}
+            projectOpenBlocked={!!props.archive.projectOpenBlocked}
+            localCopy={!!props.archive.localCopy}
+            request={props.archive.request}
+            onClose={closeArchive}
+            onSession={(file) => {
+              setProjectArchive(undefined);
+              setArchiveSelection({
+                intent: { kind: "import", cwd: "", file },
+                scope: props.archive!.scope,
+              });
+            }}
+            onImported={(info, open) => {
+              closeArchive();
+              props.archive?.onProjectImported?.(info, open);
+            }}
+          />
+        </Suspense>
+      )}
       {archiveIntent && props.archive && (
         <Suspense fallback={null}>
           <SessionArchiveDialog
@@ -1080,10 +1186,10 @@ export function SessionsSidebar(props: {
             {...props.archive}
             projects={savedProjects}
             projectsFailed={projectsFailed}
-            onClose={() => setArchiveSelection(undefined)}
+            onClose={closeArchive}
             onImported={(summary, projectId) => {
               props.archive?.onImported(summary, projectId);
-              setArchiveSelection(undefined);
+              closeArchive();
             }}
           />
         </Suspense>
@@ -1171,6 +1277,18 @@ export function SessionsSidebar(props: {
           open={filtersOpen}
           onClose={() => setFiltersOpen(false)}
           anchor={filtersAnchor}
+          {...(props.archive
+            ? {
+                onImportZip: () => selectProjectArchive({ kind: "import" }),
+                onExportProject: () =>
+                  selectProjectArchive({
+                    kind: "export",
+                    ...(projectFilter !== "all"
+                      ? { id: projectFilter.slice(8) }
+                      : {}),
+                  }),
+              }
+            : {})}
           {...(props.onProjectFilterChange
             ? {
                 projects,
@@ -1204,6 +1322,16 @@ export function SessionsSidebar(props: {
         {!props.error && visibleSessions.length === 0 && !props.hasMore ? (
           <div className="sessions-empty" data-testid="sessions-empty">
             {t("sessions.empty")}
+            {props.archive && (
+              <button
+                type="button"
+                className="confirm-dialog-btn"
+                data-testid="history-empty-import"
+                onClick={() => selectProjectArchive({ kind: "import" })}
+              >
+                {t("projectArchive.importAction")}
+              </button>
+            )}
           </div>
         ) : null}
         {groupMode === "none" && !visibleSessions.some((s) => s.pinned)
@@ -1281,6 +1409,33 @@ export function SessionsSidebar(props: {
                         className="session-group-caret"
                       />
                     </button>
+                    {props.archive && group.key.startsWith("project:") && (
+                      <button
+                        type="button"
+                        className="session-group-new"
+                        data-testid={`project-export-${group.key.slice(8)}`}
+                        title={t("projectArchive.exportAction")}
+                        aria-label={t("projectArchive.exportAction")}
+                        onClick={() =>
+                          selectProjectArchive({
+                            kind: "export",
+                            id: group.key.slice(8),
+                          })
+                        }
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.7"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 3v12m-4-4 4 4 4-4M5 17v3h14v-3" />
+                        </svg>
+                      </button>
+                    )}
                     {folder && (
                       <button
                         type="button"

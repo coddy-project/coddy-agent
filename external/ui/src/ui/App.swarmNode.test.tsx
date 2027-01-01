@@ -127,6 +127,7 @@ const nodeFetch = vi.fn(
       : requested;
     if (
       path.endsWith("/coddy/sessions/import?preview=1") ||
+      path.endsWith("/coddy/projects/import?preview=1") ||
       path.startsWith("/swarm/nodes/nested/coddy/workspace/group?")
     )
       return new Promise<Response>((_resolve, reject) => {
@@ -729,6 +730,99 @@ test("archive import uses the authenticated two-hop mount and aborts on a node s
     expect(lookup?.signal?.aborted).toBe(true);
     expect(screen.queryByRole("dialog", dialog)).not.toBeInTheDocument();
     expect(calls()).toHaveLength(1);
+  } finally {
+    cleanup();
+    Reflect.deleteProperty(proto, "showModal");
+    Reflect.deleteProperty(proto, "close");
+  }
+});
+
+test("native ZIP preview stays on the authenticated full relay mount and cancels", async () => {
+  const nested = NODE_MOUNT + "/swarm/nodes/nested";
+  setEnv({
+    mode: "remote",
+    baseUrl: nested,
+    token: "archive-token",
+    swarmRelay: RELAY,
+    swarmNode: "worker-a/nested",
+  });
+  const proto = HTMLDialogElement.prototype;
+  Object.defineProperties(proto, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+  try {
+    render(
+      <EnvScope>
+        <ConfirmProvider>
+          <App />
+        </ConfirmProvider>
+      </EnvScope>,
+    );
+    await screen.findByTestId("nav-history");
+    const file = new File(["zip"], "project.zip");
+    const received = new CustomEvent("coddy:import-zip", {
+      detail: file,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(received);
+    });
+    const competing = vi.spyOn(window, "alert").mockImplementation(() => {});
+    act(() =>
+      window.dispatchEvent(
+        new CustomEvent("coddy:export-project", { detail: PROJECT_ID }),
+      ),
+    );
+    expect(competing).toHaveBeenCalledOnce();
+    competing.mockRestore();
+    expect(received.defaultPrevented).toBe(true);
+    expect(await screen.findByText("worker-a/nested")).toBeVisible();
+    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent("coddy:import-zip", {
+          detail: new File(["zip"], "another.zip"),
+          cancelable: true,
+        }),
+      );
+    });
+    expect(alert).toHaveBeenCalledOnce();
+    alert.mockRestore();
+    expect(screen.queryByText(/another\.zip/)).toBeNull();
+    expect(
+      nodeFetch.mock.calls.filter(([url]) =>
+        String(url).includes("/coddy/projects/import"),
+      ),
+    ).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Preview archive" }));
+    await waitFor(() =>
+      expect(
+        nodeFetch.mock.calls.some(([url]) =>
+          String(url).includes("/coddy/projects/import?preview=1"),
+        ),
+      ).toBe(true),
+    );
+    const [url, init] = nodeFetch.mock.calls.find(([url]) =>
+      String(url).includes("/coddy/projects/import?preview=1"),
+    )!;
+    expect(url).toBe(nested + "/coddy/projects/import?preview=1");
+    expect(new Headers(init?.headers).get("Authorization")).toBe(
+      "Bearer archive-token",
+    );
+    expect(init?.body).toBe(file);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel transfer" }));
+    expect(init?.signal?.aborted).toBe(true);
   } finally {
     cleanup();
     Reflect.deleteProperty(proto, "showModal");

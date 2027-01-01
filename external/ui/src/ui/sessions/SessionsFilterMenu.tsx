@@ -134,6 +134,8 @@ export function SessionsFilterMenu(props: {
   onProjectFilterChange?: (value: SessionProjectFilter) => void;
   /** Local plus every configured remote; omitted when there is only this one. */
   environments?: SessionsEnvironmentOption[];
+  onImportZip?: () => void;
+  onExportProject?: () => void;
 }) {
   const { t } = useT();
   const { open, onClose } = props;
@@ -363,6 +365,28 @@ export function SessionsFilterMenu(props: {
             : undefined
         }
       >
+        {props.onImportZip && (
+          <button
+            type="button"
+            className="sessions-filter-item"
+            role="menuitem"
+            data-testid="history-import-zip"
+            onClick={pick(props.onImportZip)}
+          >
+            {t("projectArchive.importAction")}
+          </button>
+        )}
+        {props.onExportProject && (
+          <button
+            type="button"
+            className="sessions-filter-item"
+            role="menuitem"
+            data-testid="history-export-project"
+            onClick={pick(props.onExportProject)}
+          >
+            {t("projectArchive.exportAction")}
+          </button>
+        )}
         {sections.map((section) => {
           const expanded = openSection === section.key;
           return (

@@ -11,6 +11,16 @@ export const messagesEn: Record<string, string> = {
   ...canvasDraw,
   ...canvasAsk,
   ...toolPreviews,
+  "projectCopy.title": "Restored files on this device",
+  "projectCopy.summary": "Folders: {roots} · Files: {files} · Bytes: {bytes}",
+  "projectCopy.references":
+    "Chats using these folders: {chats}. Other saved projects: {shared}.",
+  "projectCopy.forget": "Forget saved entry",
+  "projectCopy.confirm": "Confirm forgetting",
+  "projectCopy.keep":
+    "Forgetting removes only the saved entry. Chats are kept and files stay in {location}. To remove files separately, first check which chats and projects use them.",
+  "projectCopy.failed":
+    "The entry could not be forgotten. Close and reopen the preview before trying again.",
   "capability.missing": "This server could not find the required executable.",
   "capability.gitMissing":
     "This server needs Git for commit history and worktrees.",
@@ -2287,6 +2297,35 @@ export const messagesEn: Record<string, string> = {
   "nav.more": "More",
   "nav.dashboard": "Dashboard",
 
+  "projectArchive.alreadyOpen":
+    "Close the current ZIP dialog before choosing another file.",
+  "projectArchive.import": "Import ZIP",
+  "projectArchive.export": "Export project",
+  "projectArchive.project": "Project",
+  "projectArchive.selectProject": "Select a project",
+  "projectArchive.sourceOnly": "Source files only",
+  "projectArchive.dotfiles": "Include hidden files except excluded paths",
+  "projectArchive.private":
+    "Archives can contain private content and are not encrypted. The selected node owns this import or export.",
+  "projectArchive.counts":
+    "Files: {files} · Chats: {chats} · Archived chats: {archived}",
+  "projectArchive.required": "Space required",
+  "projectArchive.warnings": "Warnings",
+  "projectArchive.excluded": "Excluded",
+  "projectArchive.sensitive": "Sensitive content",
+  "projectArchive.blocked": "Cannot transfer",
+  "projectArchive.models": "Models",
+  "projectArchive.conflict":
+    "This project name already exists. Choose another name.",
+  "projectArchive.name": "Project name",
+  "projectArchive.keepModels": "Keep archive models",
+  "projectArchive.imported": "Imported {name}",
+  "projectArchive.openChat": "Open restored chat",
+  "projectArchive.openProject": "Open project",
+  "projectArchive.locked":
+    "Leave the locked workspace before opening this project.",
+  "projectArchive.importAction": "Import ZIP",
+  "projectArchive.exportAction": "Export project",
   "sessions.archive.importAction": "Import session",
   "sessions.archive.exportAction": "Export",
   "sessions.archive.import": "Import session",

@@ -696,3 +696,29 @@ test("removing the last extra folder saves the same project without dangling dep
     expect(onChange).toHaveBeenCalledWith({ ...saved, folders: [] }),
   );
 });
+
+test("export from a saved project editor retains its unsaved edits", () => {
+  const group: WorkspaceGroup = {
+    id: "saved-id",
+    name: "Product",
+    folders: [],
+  };
+  const listener = vi.fn();
+  window.addEventListener("coddy:export-project", listener);
+  try {
+    render(
+      <WorkspaceGroupControl path={path} group={group} onChange={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByTestId("workspace-group-control"));
+    fireEvent.change(screen.getByLabelText("Project name"), {
+      target: { value: "Unsaved" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Export project" }));
+    expect(listener).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: "saved-id" }),
+    );
+    expect(screen.getByLabelText("Project name")).toHaveValue("Unsaved");
+  } finally {
+    window.removeEventListener("coddy:export-project", listener);
+  }
+});

@@ -318,6 +318,24 @@ func mountRemainder(r *http.Request, node string) (string, error) {
 
 // mountAllows reports whether a request may be carried to a node.
 func mountAllows(method, rest string) bool {
+	// Copy inventory and forget are local-only; the proxy supplies node credentials.
+	decoded, err := url.PathUnescape(rest)
+	if err != nil {
+		return false
+	}
+	for strings.HasPrefix(decoded, swarmdto.MountPath) {
+		_, tail, ok := strings.Cut(strings.TrimPrefix(decoded, swarmdto.MountPath), "/")
+		if !ok {
+			break
+		}
+		decoded = "/" + tail
+	}
+	if project, ok := strings.CutPrefix(decoded, "/coddy/projects/"); ok {
+		if id, action, _ := strings.Cut(project, "/"); id != "" && action == "copy" {
+			return false
+		}
+	}
+
 	for _, denied := range controlPlaneRoutes {
 		if rest == denied || strings.HasPrefix(rest, denied+"/") {
 			return false

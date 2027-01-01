@@ -98,6 +98,31 @@ beforeEach(() => {
         return Response.json({ sessions });
       if (url.pathname === "/coddy/workspace/groups")
         return Response.json({ groups: [] });
+      if (url.pathname === "/coddy/projects/import") {
+        return Response.json(
+          {
+            kind: "project",
+            id: "f".repeat(64),
+            name: "Restored",
+            cwd: "/restored",
+            roots: [],
+            files: 1,
+            bytes: 42,
+            chats: 1,
+            archived: 0,
+            requiredBytes: 42,
+            ...(url.searchParams.has("preview")
+              ? {}
+              : url.searchParams.get("name") === "Empty"
+                ? {
+                    sessionIds: [],
+                    group: { id: "f".repeat(64), name: "Empty", folders: [] },
+                  }
+                : { sessionIds: ["restored"] }),
+          },
+          { status: url.searchParams.has("preview") ? 200 : 201 },
+        );
+      }
       if (url.pathname === "/coddy/sessions/import") {
         const preview = url.searchParams.has("preview");
         expect(url.searchParams.get("cwd")).toBe(preview ? null : "/a/repo");
@@ -420,4 +445,86 @@ test("restoring an archive opens its new id without consuming a workspace draft"
     Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
     Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
   }
+});
+
+test("opening a restored project chat preserves the current draft", async () => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+  await plus("/a/repo");
+  type("unfinished draft");
+  attach("draft.txt");
+  window.dispatchEvent(
+    new CustomEvent("coddy:import-zip", {
+      detail: new File(["zip"], "project.zip", { type: "application/zip" }),
+    }),
+  );
+  const preview = await screen.findByRole("button", {
+    name: "Preview archive",
+  });
+  fireEvent.click(preview);
+  await screen.findByText("/restored");
+  fireEvent.click(screen.getByRole("button", { name: "Import" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Open restored chat" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByTestId("owner")).toHaveTextContent("restored"),
+  );
+  await plus("/a/repo");
+  expect(field().value).toBe("unfinished draft");
+  expect(files()).toBe("draft.txt");
+});
+
+test("opening an empty restored project from a chat keeps the chat draft", async () => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = true;
+      },
+    },
+    close: {
+      configurable: true,
+      value(this: HTMLDialogElement) {
+        this.open = false;
+      },
+    },
+  });
+  await chat("sess_a");
+  type("unsent reply");
+  attach("reply.txt");
+  act(() =>
+    window.dispatchEvent(
+      new CustomEvent("coddy:import-zip", {
+        detail: new File(["zip"], "empty.zip"),
+      }),
+    ),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Preview archive" }),
+  );
+  await screen.findByText("/restored");
+  fireEvent.change(screen.getByLabelText("Project name"), {
+    target: { value: "Empty" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Import" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open project" }));
+  await waitFor(() =>
+    expect(screen.getByTestId("owner")).toHaveTextContent("/restored"),
+  );
+  await chat("sess_a");
+  expect(field()).toHaveValue("unsent reply");
+  expect(files()).toBe("reply.txt");
 });

@@ -725,6 +725,22 @@ function GroupEditor(
           </p>
         ) : null}
         <footer className="workspace-modal-actions workspace-group-actions">
+          {draft.id && (
+            <button
+              type="button"
+              className="workspace-modal-btn"
+              disabled={busy}
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent("coddy:export-project", {
+                    detail: draft.id!,
+                  }),
+                )
+              }
+            >
+              {t("projectArchive.exportAction")}
+            </button>
+          )}
           {!editing ? (
             <div className="workspace-group-storage">
               {storageActions.map(({ method, label, icon }) => (
