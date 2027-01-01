@@ -231,6 +231,9 @@ func PrepareConfigYAMLWrite(paths Paths, data []byte) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := cfg.CheckProviderRoutes(); err != nil {
+		return nil, err
+	}
 	return cfg, prepareOIDCPrimary(cfg, expanded)
 }
 

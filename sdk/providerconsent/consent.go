@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/url"
 	"sync/atomic"
+
+	"github.com/EvilFreelancer/coddy-agent/sdk/providertransport"
 )
 
 // Kind identifies an HTTP destination or an opaque delegation. Approving
@@ -67,12 +69,15 @@ func Check(r Recipient) error {
 // CheckBrowserLogin covers login flows that hand a URL to a browser before
 // making any provider request of their own.
 func CheckBrowserLogin(raw string) error {
-	if process.policy.Load() == nil {
+	if process.policy.Load() == nil && !providertransport.Enabled() {
 		return nil
 	}
 	target, err := url.Parse(raw)
 	if err != nil {
 		return ErrDenied
+	}
+	if err := providertransport.CheckDestination(target); err != nil {
+		return err
 	}
 	return CheckHTTP(target)
 }

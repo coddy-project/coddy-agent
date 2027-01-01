@@ -40,3 +40,33 @@ Each command class covers all configured executables of that kind. Deny the clas
 ## After withdrawal
 
 An admitted request or stream may finish. The next covered send fails with `providerconsent.ErrDenied` at dispatch, even on an existing client. Withdrawal does not empty the [queue](message-queue.md), reject pending permissions or stop a running tool. Remove unwanted messages. To stop the turn, use `POST /coddy/sessions/{id}/cancel` on the server running it. For ACP, cancel rather than relying on a local refusal. The policy blocks even a negative permission reply, so the child may still be waiting. Local withdrawal cannot recall sent data, stop a remote turn, disconnect a remote or revoke credentials at the issuer.
+
+## HTTPS for providers
+
+To require HTTPS even on loopback, import `github.com/EvilFreelancer/coddy-agent/sdk/providertransport` and call `Install` before building clients or running startup probes. Abort startup on error. A process accepts one policy. Settings and extensions cannot relax it. Without `Install`, Coddy keeps its existing behavior, including support for local HTTP servers.
+
+```go
+if err := providertransport.Install(providertransport.Policy{}); err != nil {
+    return err
+}
+```
+
+![How Coddy checks provider connections](../assets/diagrams/provider-transport.png)
+
+Strict clients check the hostname and certificate chain against the host's trust roots. They do not inherit client certificates or custom TLS dialers. The host must trust its own Go code, including any custom network dialer. Off-device proxies also require HTTPS. A rejected proxy does not trigger a direct connection.
+
+For local models or SSH forwards, set `AllowLoopback: true` at installation. This permits HTTP only on a direct connection to a literal loopback IP, such as `http://127.0.0.1:8080` or `http://[::1]:8080`. Choose `proxy: none`. Names including `localhost` and LAN addresses do not qualify. An HTTP or SOCKS proxy on loopback can carry HTTPS provider traffic. The local HTTP hop is unencrypted. Use only a local service or tunnel whose onward route you trust.
+
+You can open an old configuration to correct it. Set `api_base` to the final address without credentials, query or fragment. Coddy validates provider routes on save and hot reload. Before sending, it checks the actual destination and selected proxy, including an inherited environment proxy. This covers catalogs, chat and streams, sign-in, token refresh and revocation, usage and retries. Coddy rejects malformed `Location` values, redirects with credentials, a query or a fragment, and any change to the scheme, host or port. The host comparison is case-sensitive. SDKs can still add query parameters to their own requests. It checks Devin and NeuralDeep login URLs before browser handoff.
+
+### Connections that need separate controls
+
+Install `providerconsent` as well to restrict recipients or deny external commands. The HTTPS policy covers only provider HTTP clients in this process. Disable other connections you cannot verify or restrict outbound traffic at the OS level.
+
+| Sender | What to check |
+| --- | --- |
+| ACP, Cursor, credential helpers, Grok and Pi commands | Child processes choose their own routes. Deny their command classes in `providerconsent` and remove `api_key_command`. |
+| Browser, shell, hooks, extensions and the `websearch`, `webfetch`, `http_request` tools | Withhold these capabilities if they must not send queries, files or command output. The browser handles navigation after handoff. |
+| MCP | Set `"disabled": true` for servers in both `mcp.json` files and decline client-supplied servers. They receive tool arguments. |
+| Gateways and OIDC | Telegram and Pachca receive messages and attachments. The identity provider receives web sign-in data. Leave `gateways.telegram.enable`, `gateways.pachca.enable` and `httpserver.login.oidc.enable` off. |
+| Remote environments and swarm | Check both the connections carrying session data and each server's own policy. To disable swarm, turn off `swarm.enable` and clear `swarm.join`. |

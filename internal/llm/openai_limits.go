@@ -35,7 +35,7 @@ type OpenAILimitsPayload struct {
 // key sends no Authorization header at all, which is what an upstream
 // without authentication expects.
 func FetchOpenAILimits(ctx context.Context, apiBase, key string, proxyOrClient any) (*OpenAILimitsPayload, error) {
-	client, err := providerHTTPClientArg(proxyOrClient)
+	client, err := providerClientForBase(apiBase, proxyOrClient)
 	if err != nil {
 		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: redactNeuralDeepSecrets(err.Error())}
 	}
@@ -111,6 +111,9 @@ func FetchOpenAILimits(ctx context.Context, apiBase, key string, proxyOrClient a
 // An empty api_base resolves to the same official OpenAI endpoint as every
 // other request class; its 404 then marks the source unsupported once.
 func OpenAIUsageForProvider(ctx context.Context, provider config.ProviderConfig) (*OpenAILimitsPayload, error) {
+	if err := config.CheckProviderRoute(provider.Type, provider.APIBase, provider.Proxy); err != nil {
+		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: err.Error()}
+	}
 	key, helperErr := provider.EffectiveAPIKeyContextErr(ctx)
 	if helperErr != nil {
 		return nil, &ProviderUsageError{Kind: ProviderUsageUnavailable, Detail: "the credential helper could not run: " + redactNeuralDeepSecrets(helperErr.Error())}

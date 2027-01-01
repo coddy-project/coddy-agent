@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/sdk/providertransport"
 )
 
 // The LLM transports: what every provider's HTTP client is built on.
@@ -251,6 +253,12 @@ func EnvironmentProxyFor(target *url.URL) (*url.URL, error) {
 func providerTransport(setting string) (http.RoundTripper, error) {
 	mode, proxyURL, err := config.ParseProxySetting(setting)
 	if err != nil {
+		if providertransport.Enabled() {
+			return nil, providertransport.ErrProxy
+		}
+		return nil, err
+	}
+	if err := providertransport.CheckProxy(nil, proxyURL); err != nil {
 		return nil, err
 	}
 	var key string
@@ -290,8 +298,36 @@ func newProviderTransport(mode config.ProxyMode, proxyURL *url.URL) (*http.Trans
 			return nil, err
 		}
 	}
+	if providertransport.Enabled() {
+		// Keep the host's trust roots, not an insecure verifier, a pinned
+		// ServerName or a custom TLS dialer from the shared default.
+		verified := &tls.Config{MinVersion: tls.VersionTLS12}
+		if t.TLSClientConfig != nil {
+			verified.RootCAs = t.TLSClientConfig.RootCAs
+		}
+		t.TLSClientConfig = verified
+		t.DialTLSContext = nil
+		t.DialTLS = nil //nolint:staticcheck // SA1019: net/http still falls back to this hook when DialTLSContext is nil.
+		if mode != config.ProxyModeNone {
+			t.Proxy = secureProviderProxy(mode, proxyURL, t.Proxy)
+		}
+	}
 	enableHTTP2Liveness(t, http2ReadIdleTimeout, http2PingTimeout)
 	return t, nil
+}
+
+func secureProviderProxy(mode config.ProxyMode, explicit *url.URL, route proxyFunc) proxyFunc {
+	return func(req *http.Request) (*url.URL, error) {
+		// Explicit SOCKS routes use DialContext, not Transport.Proxy.
+		if mode == config.ProxyModeURL && route == nil {
+			return nil, providertransport.CheckProxy(req.URL, explicit)
+		}
+		proxy, err := route(req)
+		if err != nil {
+			return nil, providertransport.ErrProxy
+		}
+		return proxy, providertransport.CheckProxy(req.URL, proxy)
+	}
 }
 
 // providerHTTPClient is the client NewProvider hands the SDKs: the shared

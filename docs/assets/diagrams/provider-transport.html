@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Host provider transport</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 34px; }
+      .flow .box { min-height: 120px; }
+    </style>
+  </head>
+  <body style="--width: 1200px">
+    <h1>Host provider transport</h1>
+    <p class="lead">The host installs the policy before creating clients. Without installation, existing routing remains unchanged.</p>
+    <div class="flow">
+      <div class="box core" id="host"><b>1. Embedding host</b><span class="sub">Install providertransport.Policy once; optionally install providerconsent.</span></div>
+      <div class="box blue" id="client"><b>2. Provider HTTP client</b><span class="sub">Completion, discovery, usage and authentication; retries and redirects return through the checks.</span></div>
+      <div class="box amber" id="check"><b>3. Dispatch checks</b><span class="sub">Destination, consent and selected proxy; strict redirects stay on the same origin.</span></div>
+      <div class="box green" id="wire"><b>4. Connection</b><span class="sub">Verified HTTPS; explicit literal-loopback exception for local routes.</span></div>
+    </div>
+    <div class="sep"></div>
+    <div class="box amber"><b>Outside this boundary</b><span class="sub">Child processes, tools, MCP, extensions, remote servers and the browser after handoff need separate host controls. Consent can deny opaque commands; it cannot enforce their transport.</span></div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#host", to: "#client", color: "ink" },
+        { from: "#client", to: "#check", color: "ink" },
+        { from: "#check", to: "#wire", color: "green" },
+      ]);
+    </script>
+  </body>
+</html>
