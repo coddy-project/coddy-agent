@@ -1040,7 +1040,8 @@ function sideways(page) {
  */
 async function startScreen(page) {
   await composer(page).waitFor();
-  await page.getByTestId("workspace-bar").waitFor({ timeout: 15000 });
+  // The folder is available before the repository details arrive.
+  await page.getByTestId("composer-branch-chip").waitFor({ timeout: 15000 });
   return page.evaluate(() => {
     const plate = document.querySelector("[data-testid=workspace-bar]");
     const card = document
@@ -3506,8 +3507,8 @@ async function scenarioFileEditing(sid) {
   // Compare the editable field with its syntax mirror and gutter at page zoom.
   for (const width of [1280, 390]) {
     await e.page.setViewportSize({ width, height: 844 });
-    if (!(await editor.isVisible()))
-      await win.getByTestId("files-toggle-tree").click();
+    // The open file stays visible. A click between the CSS change and the
+    // media query subscription catching up would reopen the mobile tree.
     await editor.waitFor({ state: "visible" });
     for (const zoom of [1, 1.25, 1.5, 2]) {
       await e.page.evaluate((z) => {

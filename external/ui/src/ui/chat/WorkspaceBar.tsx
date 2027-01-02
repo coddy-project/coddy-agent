@@ -106,7 +106,11 @@ export function WorkspaceBar(props: {
               type="button"
               className="workspace-bar-item workspace-bar-repo workspace-bar-pick"
               title={ctx.path}
-              aria-label={`${t("files.showTree")}: ${folderChipLabel(ctx)}`}
+              aria-label={
+                ctx.path
+                  ? `${t("files.showTree")}: ${folderChipLabel(ctx)}`
+                  : t("files.showTree")
+              }
               data-testid="workspace-bar-repo"
               onClick={props.onBrowseFiles}
             >
