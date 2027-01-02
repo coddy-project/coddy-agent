@@ -173,5 +173,17 @@ two agents stays two sessions, that search reaches both the work and the machine
 ring is reported once with the short route chosen, that the control plane stays off the
 mounts, and that a node which dies becomes a warning rather than an error.
 
-Run it with `examples/test_swarm.sh`. Needs `build/coddy` built with `-tags "http swarm"`; no
-model or provider is involved.
+`swarm_relay_agent_e2e.py` is self-contained and offline: real `coddy serve` processes against
+scripted loopback OpenAI stubs, with no external model involved. The stand is a dual-role relay
+(`--swarm` and `--http=true` in one process) with two workers and a connecting agent. It checks
+that a bearer token accepted by both the relay and the HTTP policies gets `agent: true` and the
+agent API on the swarm port while swarm-only, pairing and absent credentials are refused, and
+that a relay booted with `--http=false` serves no agent API. It also checks remote coordination
+- `swarm_nodes` and `swarm_dispatch` reaching both workers, including a nested coordination
+through a relay named in `httpserver.remotes` - the background dispatch waking the original
+session when its task finishes, and one worker messaging another over `swarm_message`,
+`swarm_peers` and `swarm_inbox`.
+
+For a read-only JavaScript dispatch example, see [scripts on other nodes](../docs/operate/swarm.md#read-only-scripts-on-other-nodes). The guide covers explicit parent joins and the destination HTTP opt-in.
+
+`examples/test_swarm.sh` runs both harnesses. Needs `build/coddy` built with `-tags "http swarm"`.

@@ -331,6 +331,7 @@ func (s *Server) askNode(ctx context.Context, node Node, p fanoutParams) nodeRep
 	if node.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+node.Token)
 	}
+	req.Header.Set(mountedRelayHeader, "1")
 	req.Header.Set("Accept", "application/json")
 	if isRelay {
 		req.Header.Set(SwarmPathHeader, strings.Join(p.hopPath, ","))

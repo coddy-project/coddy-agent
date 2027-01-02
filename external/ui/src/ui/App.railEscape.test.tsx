@@ -10,6 +10,9 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { ConfirmProvider } from "./components/useConfirm";
+import { EnvScope } from "./env/EnvScope";
+import { isKnownRelayHome, rememberRelayHome } from "./env/pageMemory";
+import { setEnv } from "./env/remoteEnv";
 import { initLocale } from "./i18n/i18n";
 import { RAIL_SCREENS, type RailScreenId } from "./nav/railEscape";
 import { resetSettingsConfigForTests } from "./settings/settingsConfigStore";
@@ -128,13 +131,21 @@ function heldStream() {
 
 // A relay answers the probe; the tests of the relay's own screens turn it on.
 let relay = false;
+let relayAgent = false;
+let relayProbeStatus = 200;
+let relayProbeDelay: Promise<void> | undefined;
 
 const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
   const path = String(input);
   if (path === "/coddy/events") return heldStream();
   if (path === "/swarm/info" && relay) {
+    const status = relayProbeStatus;
+    const agent = relayAgent;
+    if (relayProbeDelay) await relayProbeDelay;
+    if (status !== 200) return json({}, status);
     return json({
       swarm: true,
+      agent,
       name: "relay",
       uuid: "r-1",
       version: "1.2.3",
@@ -182,6 +193,9 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
 
 beforeEach(() => {
   relay = false;
+  relayAgent = false;
+  relayProbeStatus = 200;
+  relayProbeDelay = undefined;
   // Settings keeps a copy of the config between openings; each test starts
   // with none, as a fresh page does.
   resetSettingsConfigForTests();
@@ -194,18 +208,89 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setEnv({ mode: "local" });
   vi.unstubAllGlobals();
   history.replaceState(null, "", "/");
 });
 
-function mountInChat() {
+function mountInChat(withEnvScope = false) {
   history.replaceState(null, "", `/#/s/${SID}`);
   render(
     <ConfirmProvider>
-      <App />
+      {withEnvScope ? (
+        <EnvScope>
+          <App />
+        </EnvScope>
+      ) : (
+        <App />
+      )}
     </ConfirmProvider>,
   );
 }
+
+test("a dual-role relay keeps chat and closes its swarm map", async () => {
+  relay = true;
+  relayAgent = true;
+  mountInChat();
+  await screen.findByTestId("nav-swarm");
+  expect(screen.getByTestId("nav-history")).toBeTruthy();
+  expect(screen.queryByTestId("swarm-view")).toBeNull();
+  fireEvent.click(screen.getByTestId("nav-swarm"));
+  await screen.findByTestId("swarm-view");
+  pressEscape();
+  await backInChat("swarm-view");
+  expect(screen.getByTestId("nav-history")).toBeTruthy();
+});
+
+test("a remembered relay stays relay-only until a failed probe is retried", async () => {
+  const baseUrl = "http://relay.test";
+  setEnv({ mode: "remote", baseUrl, token: "both" });
+  rememberRelayHome(baseUrl, true);
+  relay = true;
+  relayProbeStatus = 503;
+  mountInChat();
+  expect(screen.queryByTestId("nav-history")).toBeNull();
+  await screen.findByTestId("swarm-view");
+  expect(screen.queryByTestId("nav-history")).toBeNull();
+  relayAgent = true;
+  relayProbeStatus = 200;
+  await screen.findByTestId("nav-history", {}, { timeout: 8000 });
+  expect(screen.queryByTestId("swarm-view")).toBeNull();
+});
+
+test("a confirmed non-relay answer clears a remembered relay home", async () => {
+  const baseUrl = "http://relay.test";
+  setEnv({ mode: "remote", baseUrl, token: "both" });
+  rememberRelayHome(baseUrl, true);
+  mountInChat();
+  expect(screen.queryByTestId("nav-history")).toBeNull();
+  await screen.findByTestId("nav-history");
+  expect(isKnownRelayHome(baseUrl)).toBe(false);
+});
+
+test("a superseded role probe cannot restore agent access after a token switch", async () => {
+  const baseUrl = "http://relay.test";
+  setEnv({ mode: "remote", baseUrl, token: "both" });
+  rememberRelayHome(baseUrl, true);
+  relay = true;
+  relayAgent = true;
+  let release = () => {};
+  relayProbeDelay = new Promise((resolve) => {
+    release = resolve;
+  });
+  mountInChat(true);
+  expect(fetchMock.mock.calls.some(([path]) => path === "/swarm/info")).toBe(
+    true,
+  );
+  await act(async () => {
+    relayProbeDelay = undefined;
+    relayAgent = false;
+    setEnv({ mode: "remote", baseUrl, token: "relay-only" });
+  });
+  await act(async () => release());
+  expect(screen.queryByTestId("nav-history")).toBeNull();
+  expect(screen.getByTestId("swarm-view")).toBeTruthy();
+});
 
 /** Escape as a keyboard sends it: at whatever has the focus, up to the window. */
 function pressEscape(

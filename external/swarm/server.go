@@ -31,6 +31,10 @@ type Server struct {
 	mux *http.ServeMux
 
 	registry *Registry
+	// These callbacks are set before the relay starts accepting requests.
+	localAgent        func() *LocalAgent
+	liveConfig        func() *config.Config
+	parentCredentials *ParentCredentials
 
 	// uuid identifies this relay process. It is what a chain uses to notice it
 	// has come back to itself, and what a ring is collapsed by during
@@ -108,6 +112,7 @@ func (s *Server) routes() {
 	s.registerSessionRoutes()
 	s.mux.HandleFunc("GET /swarm/statistics", s.handleStatistics)
 	s.registerTunnelRoutes()
+	s.registerPeerRoutes()
 	s.registerTopologyRoutes()
 	s.registerMountRoutes()
 	mountSPARoot(s)
@@ -130,7 +135,57 @@ func (s *Server) Close() {
 
 // Handler returns the relay's HTTP handler with CORS and the auth gate applied.
 func (s *Server) Handler() http.Handler {
-	return s.corsMiddleware(s.authGate(s.mux))
+	return s.relayHandler(true)
+}
+
+// DispatchHandler returns the in-process relay router without relay client
+// authentication. Only trusted tools may call it; the local host API still
+// requires both bearers or a signed file capability on an exact file route.
+func (s *Server) DispatchHandler() http.Handler {
+	return s.relayHandler(false)
+}
+
+func (s *Server) relayHandler(requireClientToken bool) http.Handler {
+	next := s.authGate(s.mux, requireClientToken)
+	return s.corsMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(mountedRelayHeader) != "" && relaySettingsWrite(r.Method, r.URL.EscapedPath()) {
+			writeError(w, http.StatusForbidden, relaySettingsWriteMessage)
+			return
+		}
+		if s.localAgent == nil || !isLocalAgentPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		agent := s.localAgent()
+		if agent == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if agent.SignedFile != nil && r.Header.Get(mountedRelayHeader) == "" && cleanLocalAgentPath(r) {
+			if serveFile, canvas := agent.SignedFile(r); serveFile != nil {
+				if canvas {
+					w.Header().Set("Access-Control-Allow-Origin", "*")
+				}
+				serveFile(w)
+				return
+			}
+		}
+		// Full host settings and scoped relay settings share these URLs; neither
+		// representation should be reused under different credentials.
+		if isRelaySettingsPath(r.URL.Path) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Add("Vary", "Authorization")
+		}
+		if s.permitsLocalAgent(r, agent) {
+			agent.Handler.ServeHTTP(w, r)
+			return
+		}
+		if !isRelaySettingsPath(r.URL.Path) {
+			writeUnauthorized(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
 }
 
 // seedUpstreams registers the nodes an operator configured by hand. They are
@@ -169,8 +224,11 @@ func (s *Server) seedUpstreams() error {
 // ---- handlers ----
 
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Vary", "Authorization, Origin")
 	writeJSON(w, http.StatusOK, swarmdto.Info{
 		Swarm:     true,
+		Agent:     s.localAgent != nil && s.permitsLocalAgent(r, s.localAgent()),
 		Name:      s.relayName(),
 		UUID:      s.uuid,
 		Version:   version.Get(),
@@ -267,14 +325,14 @@ func isPublicSwarmPattern(pattern string) bool {
 // Registration is exempt from the *client* token because it carries its own
 // pairing credential; the two are separate trust domains and conflating them
 // would mean every node had to hold the fleet-wide client token.
-func (s *Server) authGate(next http.Handler) http.Handler {
+func (s *Server) authGate(next http.Handler, requireClientToken bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := s.mux.Handler(r)
-		// Registration and tunnel establishment carry their own credentials -
+		// Registration, tunnel establishment and peer traffic carry their own credentials -
 		// a pairing token and a lease secret - and belong to a different trust
 		// domain than the client token. Requiring both would mean every node
 		// had to hold the fleet-wide client credential as well.
-		if isPublicSwarmPattern(pattern) || pattern == "POST /swarm/register" || pattern == "POST "+swarmdto.TunnelPath {
+		if isPublicSwarmPattern(pattern) || pattern == "POST /swarm/register" || pattern == "POST "+swarmdto.TunnelPath || isPeerPattern(pattern) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -293,11 +351,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 			return
 		}
 		tokens := s.clientTokens()
-		if len(tokens) == 0 {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if !acceptToken(tokens, credentialOf(r)) {
+		if requireClientToken && len(tokens) != 0 && !acceptToken(tokens, credentialOf(r)) {
 			writeUnauthorized(w)
 			return
 		}
@@ -306,10 +360,23 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 }
 
 func (s *Server) clientTokens() []string {
+	return s.clientTokensFrom(s.cfg)
+}
+
+func (s *Server) liveClientTokens() []string {
+	if s.liveConfig != nil {
+		if live := s.liveConfig(); live != nil {
+			return s.clientTokensFrom(live)
+		}
+	}
+	return s.clientTokens()
+}
+
+func (s *Server) clientTokensFrom(cfg *config.Config) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []string
-	if t := strings.TrimSpace(s.cfg.Swarm.AuthToken); t != "" {
+	if t := strings.TrimSpace(cfg.Swarm.AuthToken); t != "" {
 		out = append(out, t)
 	}
 	for _, t := range s.extraTokens {

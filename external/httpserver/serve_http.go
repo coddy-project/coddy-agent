@@ -95,6 +95,9 @@ func Serve(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	if opts.OnListening != nil {
+		opts.OnListening(s)
+	}
 	warmCtx, stopWarm := context.WithCancel(ctx)
 	warmDone := make(chan struct{})
 	go func() {
@@ -156,6 +159,7 @@ func configuredServerWithWakeRank(ctx context.Context, opts Options, rank agent.
 	llm.LogNeuralDeepAuthNotices(log, opts.Cfg)
 
 	s := New(opts.Cfg, opts.Mgr, log, opts.DefaultCWD)
+	s.reservedBearer = opts.ReservedBearer
 	s.turnMirror = opts.Mirror
 	if home := s.activeCfg().Paths.Home; strings.TrimSpace(home) != "" {
 		if err := wallpaper.EnsureDefaults(ctx, home); err != nil {

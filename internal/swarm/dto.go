@@ -103,8 +103,10 @@ type NodeInfo struct {
 // tell a relay from a plain agent before it holds any credential, and it
 // reports whether the registry is still filling up after a restart, so
 // "nothing registered" is distinguishable from "just started".
+// Agent is present only when the request can also use the relay's local API.
 type Info struct {
 	Swarm           bool   `json:"swarm"`
+	Agent           bool   `json:"agent,omitempty"`
 	Name            string `json:"name"`
 	UUID            string `json:"uuid"`
 	Version         string `json:"version"`

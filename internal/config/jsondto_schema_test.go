@@ -386,7 +386,7 @@ func assertJSONCoversYAML(t *testing.T, cfgT, dtoT reflect.Type, prefix string) 
 		if name == "" || name == "-" {
 			continue
 		}
-		if path := prefix + "." + name; path == "Config.providers.api_key_ref" || path == "Config.httpserver.remotes.token_ref" {
+		if path := prefix + "." + name; path == "Config.providers.api_key_ref" || path == "Config.httpserver.remotes.token_ref" || path == "Config.swarm.allow_remote_evals" {
 			if _, present := jsonFields[name]; present || f.Tag.Get("json") != "-" {
 				t.Errorf("%s must be YAML-only", path)
 			}

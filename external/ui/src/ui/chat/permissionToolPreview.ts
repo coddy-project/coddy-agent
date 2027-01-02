@@ -14,6 +14,11 @@ import { hasTranslation, t, tp } from "../i18n/i18n";
 import { parseJsonSource, type JsonEntry } from "./jsonSource";
 import { toolOperationLabel } from "./toolPreviewLabels";
 import { httpUrl, maskHttpQuery } from "./structuredToolDisplay";
+import {
+  isSwarmTool,
+  swarmPreviewArguments,
+  swarmPreviewEntries,
+} from "./swarmToolPreview";
 
 export type PermissionToolCallContext = {
   title?: string | undefined;
@@ -506,6 +511,21 @@ export function buildToolCallPreview(
   const normalized = toolName.toLowerCase();
   const args = parseArgsText(context.argsText || "") || {};
   const title = questionForTool(normalized, args);
+  if (isSwarmTool(normalized)) {
+    const { entries, source } = swarmPreviewEntries(
+      swarmPreviewArguments(normalized, args),
+    );
+    const base = {
+      toolName,
+      title,
+      header: toolDisplayName(toolName),
+      meta: [],
+      copyText: entries.length ? source : "",
+    };
+    return entries.length
+      ? { ...base, kind: "fields", entries }
+      : { ...base, kind: "action" };
+  }
   const todoPreview = buildTodoToolPreview({
     toolName,
     argsText: context.argsText,
@@ -901,11 +921,23 @@ export function buildPermissionToolPreview(
   const embeddedArgs =
     embedded && parseArgsText(embedded[1] ?? "") ? embedded[1] : undefined;
   const argsText = context?.argsText || embeddedArgs || description;
-  const preview = buildToolCallPreview(
+  let preview = buildToolCallPreview(
     { title: toolName, kind: context?.kind, argsText },
     embeddedArgs ? "" : permissionPromptDetail(payload),
   );
-  const http = toolName.toLowerCase() === "http_request";
+  const normalized = toolName.toLowerCase();
+  if (normalized === "swarm_dispatch" || normalized === "swarm_message") {
+    const args = parseArgsText(argsText);
+    if (args) {
+      const { entries, source } = swarmPreviewEntries(
+        swarmPreviewArguments(normalized, args, true),
+      );
+      if (entries.length) {
+        preview = { ...preview, kind: "fields", entries, copyText: source };
+      }
+    }
+  }
+  const http = normalized === "http_request";
   if (http && preview.kind === "code") {
     const text = maskHttpNotice(preview.text);
     return { ...preview, text, copyText: text };

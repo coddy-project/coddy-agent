@@ -1759,6 +1759,11 @@
           "description": "Permit binding off loopback without a client token.",
           "default": false
         },
+        "allow_remote_evals": {
+          "type": "boolean",
+          "description": "Opt this HTTP agent into authenticated restricted swarm evaluations through POST /coddy/swarm/evals. Disabled by default and configurable only in YAML; web settings saves preserve it. The evaluation can run JavaScript and confined workspace read, glob, grep and print_tree calls, but not shell, writes, network, desktop, MCP or extensions.",
+          "default": false
+        },
         "insecure_open_registration": {
           "type": "boolean",
           "description": "Let any caller register a node without a pairing token. Development only.",

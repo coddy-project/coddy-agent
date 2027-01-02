@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/external/browser"
@@ -15,9 +16,10 @@ import (
 // authPolicy is the effective bearer-token policy for one request, snapshotting the live
 // config plus any out-of-band tokens so PUT /coddy/config hot reloads take effect immediately.
 type authPolicy struct {
-	enabled    bool
-	tokens     []string
-	publicDocs bool
+	enabled     bool
+	tokens      []string
+	publicDocs  bool
+	httpEnabled bool
 	// login is the web sign-in form as it stands for this request. A browser
 	// that has passed it reaches the same routes a bearer token reaches.
 	login loginPolicy
@@ -71,6 +73,7 @@ func (s *Server) authPolicyNow() authPolicy {
 	if c := s.activeCfg(); c != nil {
 		pol.tokens = append(pol.tokens, c.HTTPServer.EffectiveAuthTokens()...)
 		pol.publicDocs = c.HTTPServer.PublicDocs
+		pol.httpEnabled = c.HTTPServer.IsEnabled()
 	}
 	if len(s.extraAuthTokens) > 0 {
 		pol.tokens = append(pol.tokens, s.extraAuthTokens...)
@@ -80,12 +83,81 @@ func (s *Server) authPolicyNow() authPolicy {
 	// (YAML, CLI, or env) or the web sign-in account. Either one closes the same
 	// gate, so turning on the form protects the API even with no token set.
 	pol.enabled = len(pol.tokens) > 0 || pol.login.enabled
+	// An unusable configured bearer must not turn a protected API open.
+	if s.reservedBearer != nil {
+		pol.tokens = slices.DeleteFunc(pol.tokens, s.reservedBearer)
+	}
 	return pol
 }
 
 // authGate wraps next with per-request bearer authentication. When no policy is active it is a
 // transparent pass-through, so unauthenticated deployments behave exactly as before.
 func (s *Server) authGate(next http.Handler) http.Handler {
+	return s.authGateWithBearer(next, false)
+}
+
+// SwarmAcceptedBearer returns an explicitly accepted bearer, never a cookie
+// or an opening in the normal auth gate. EventSource can supply a bearer in
+// the query on the same two routes where the direct listener accepts it.
+func (s *Server) SwarmAcceptedBearer(r *http.Request) string {
+	_, pattern := s.mux.Handler(r)
+	return s.swarmBearer(r, pattern, s.authPolicyForRequest(r))
+}
+
+// SwarmSignedFile selects only signed raw and Canvas reads. Its returned
+// function can verify this request's capability and serve the file, but
+// cannot fall back to bearer, cookie or open HTTP access.
+func (s *Server) SwarmSignedFile(r *http.Request) (func(http.ResponseWriter), bool) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return nil, false
+	}
+	_, pattern := s.mux.Handler(r)
+	var token string
+	valid := true
+	switch pattern {
+	case workspaceRawPattern:
+		var present bool
+		token, present, valid = workspaceRawAccessToken(r.URL.RawQuery)
+		if !present || isOpaqueOrigin(r) {
+			return nil, false
+		}
+	case canvasFilePattern:
+		// ServeMux hasn't populated PathValue yet.
+		token, _, _ = strings.Cut(strings.TrimPrefix(r.URL.Path, canvasFilePrefix), "/")
+	default:
+		return nil, false
+	}
+	return func(w http.ResponseWriter) {
+		s.external.mu.Lock()
+		pol := s.authPolicyForRequest(r)
+		if pol.httpEnabled && valid && s.serveFileCapability(s.mux, w, r, pattern, pol.login.oidc, token) {
+			return
+		}
+		s.external.mu.Unlock()
+		http.Error(w, "invalid file capability", http.StatusUnauthorized)
+	}, pattern == canvasFilePattern
+}
+
+func (s *Server) swarmBearer(r *http.Request, pattern string, pol authPolicy) string {
+	if !pol.httpEnabled {
+		return ""
+	}
+	auth := r.Header.Values("Authorization")
+	var token string
+	if len(auth) == 1 {
+		token = bearerToken(r)
+	} else if len(auth) == 0 && r.Method == http.MethodGet && isSSETokenPattern(pattern) {
+		if values, err := url.ParseQuery(r.URL.RawQuery); err == nil && len(values["access_token"]) == 1 {
+			token = strings.TrimSpace(values.Get("access_token"))
+		}
+	}
+	if acceptBearer(pol.tokens, token) {
+		return token
+	}
+	return ""
+}
+
+func (s *Server) authGateWithBearer(next http.Handler, requireBearer bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := s.mux.Handler(r)
 		if isOpaqueOrigin(r) && pattern != "" && pattern != "/" && pattern != canvasFilePattern {
@@ -105,6 +177,14 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 		}
 		s.external.mu.Lock()
 		pol := s.authPolicyForRequest(r)
+		// A reload can change the host's policy after the relay chose this
+		// handler. Recheck before any path that admits a request without bearer.
+		if requireBearer && s.swarmBearer(r, pattern, pol) == "" {
+			s.external.mu.Unlock()
+			w.Header().Set("WWW-Authenticate", `Bearer realm="coddy"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
 		if pattern == workspaceRawPattern {
 			token, present, valid := workspaceRawAccessToken(r.URL.RawQuery)
 			if present {

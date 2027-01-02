@@ -13,6 +13,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	"github.com/EvilFreelancer/coddy-agent/internal/swarm"
 )
 
 // maxWakesPerSession bounds how many autonomous turns one session may be woken
@@ -77,7 +78,15 @@ func (w Wake) PromptParams() acp.SessionPromptParams {
 // message is persisted with, and no provider usage refresh - nobody watches a
 // woken turn's footer.
 func (w Wake) RunOpts() *session.PromptRunOpts {
-	return &session.PromptRunOpts{SkipUsagePublish: true, BackgroundWake: w.Record(time.Now())}
+	return &session.PromptRunOpts{SkipUsagePublish: true, BackgroundWake: w.Record(time.Now()), WakeDispatchDepth: w.dispatchDepth()}
+}
+
+func (w Wake) dispatchDepth() int {
+	depth := 0
+	for _, task := range w.Tasks {
+		depth = max(depth, task.DispatchDepth)
+	}
+	return depth
 }
 
 // Record is the marker the woken turn's first message is persisted with: each
@@ -273,7 +282,9 @@ func (w *BackgroundWaker) startTurn(sessionID string, batch []bgtask.Snapshot) b
 		}
 
 		w.log.Info("background_wake_start", "session_id", sessionID, "tasks", len(batch), "attempt", attempt)
-		err := w.run(context.Background(), Wake{SessionID: sessionID, Tasks: batch})
+		wake := Wake{SessionID: sessionID, Tasks: batch}
+		ctx := swarm.WithDispatchDepth(context.Background(), wake.dispatchDepth())
+		err := w.run(ctx, wake)
 		switch {
 		case err == nil:
 			w.log.Info("background_wake_finish", "session_id", sessionID)

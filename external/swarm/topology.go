@@ -289,6 +289,7 @@ func (s *Server) childTopology(ctx context.Context, info swarmdto.NodeInfo, hops
 	if node.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+node.Token)
 	}
+	req.Header.Set(mountedRelayHeader, "1")
 	req.Header.Set(SwarmPathHeader, strings.Join(hops, ","))
 
 	res, err := node.Transport.RoundTripper().RoundTrip(req)

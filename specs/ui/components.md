@@ -62,14 +62,18 @@ Opens lightweight rename/delete UX (prompt-first until richer modals arrive).
 
 ### Swarm screen (`ui/swarm/SwarmView.tsx`)
 
-Shown at **`#/swarm`** in any environment that answers **`GET /swarm/info`**, and as the **home
-screen** when the environment is a relay itself. It is the only screen a relay has, and the map
-is the screen: there is no list of nodes under it, because everything the list did the map does.
+Swarm tool previews use the same peer rows as `subagent_peers`. Each dispatch row shows the route, timeout and any session or background task ID above the reply or error. Pair replies with assignments by position, even when several go to the same node. Decode a script's JSON string result once. Display messages and agent replies as literal text. Keep the relay or parent join and background options visible without repeating task prompts or code in the transcript. The permission preview shows the full prompt and JavaScript code for every task, including mixed batches, together with the target and routing fields. Case variants of these fields remain visible in approval even when the server rejects them.
 
-- **Relay as home.** A relay serves no sessions, no workspace and no model - of an agent's API it
+Shown at **`#/swarm`** in any environment that answers **`GET /swarm/info`**. A relay that
+reports **`agent: true`** for the current credential keeps its ordinary agent screens and opens
+the map over them. A relay without that capability uses the map as its home screen. The map
+has no separate list of nodes because it provides the list's actions.
+
+- **Relay as home.** A relay without agent capability serves no sessions, no workspace and no model - of an agent's API it
   serves only its own settings (**`/coddy/config*`**, see **The relay's own Settings** under **Settings drawer**). **`App.tsx`**
-  tracks this as **`atSwarmRoot`** (the swarm probe answered and the environment is not a node
-  reached *through* a relay). While it is true the composer and **`ChatScreen`** are not rendered,
+  tracks this as **`atSwarmRoot`** (the swarm probe answered without **`agent: true`** and the environment is not a node
+  reached *through* a relay). The probe uses the active environment's authentication; the relay-only
+  decision is not remembered by URL across credentials. While it is true the composer and **`ChatScreen`** are not rendered,
   and the rail hides **History** and **Scheduler** - a drawer of sessions that cannot exist is
   furniture for a room nobody can enter. The map is the home screen: the **Swarm** entry of the
   rail stays lit while the map is on screen, whichever address shows it, and the brand, which

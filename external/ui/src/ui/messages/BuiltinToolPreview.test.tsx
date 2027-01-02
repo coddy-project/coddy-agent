@@ -51,6 +51,276 @@ test("every built-in tool has an action label in each language", () => {
   }
 });
 
+test.each([
+  [
+    "swarm_nodes",
+    { relay: "office" },
+    { nodes: [{ node: "worker", kind: "agent", online: true }] },
+    "worker",
+    "Nodes",
+    "Узлы",
+  ],
+  [
+    "swarm_dispatch",
+    {
+      relay: "office",
+      tasks: [
+        { node: "worker", session_id: "sess_1", prompt: "PRIVATE_PROMPT" },
+      ],
+      background: true,
+    },
+    { results: [{ node: "worker", task_id: "bg_1" }] },
+    "bg_1",
+    "Task",
+    "Задача",
+  ],
+  [
+    "swarm_peers",
+    {},
+    {
+      joins: [
+        {
+          join: "join:1",
+          relay: "office",
+          peers: [{ name: "worker", kind: "agent" }],
+        },
+      ],
+    },
+    "join:1",
+    "Parent relays",
+    "Родительские релеи",
+  ],
+  [
+    "swarm_message",
+    { to: "worker", message: "Hello", relay: "office" },
+    { sent: true },
+    "worker",
+    "Message sent",
+    "Сообщение отправлено",
+  ],
+  [
+    "swarm_inbox",
+    { relay: "office" },
+    { untrusted: true, messages: [{ from: "worker", message: "Hello" }] },
+    "Hello",
+    "Messages",
+    "Сообщения",
+  ],
+] as const)(
+  "%s shows localized swarm previews",
+  (title, args, result, target, enLabel, ruLabel) => {
+    for (const locale of UI_LOCALE_IDS) {
+      setLocale(locale);
+      expect(toolDisplayName(title)).not.toBe(title);
+      const argsWithExtra = { ...args, token: "PRIVATE_TOKEN" };
+      const transcript = call(title, argsWithExtra, JSON.stringify(result));
+      const card = within(transcript).getByTestId("structured-tool-card");
+      expect(card).toHaveTextContent(target);
+      expect(card).toHaveTextContent(locale === "ru" ? ruLabel : enLabel);
+      if (title === "swarm_dispatch") {
+        expect(
+          within(card).getByRole("list", {
+            name: locale === "ru" ? "Результаты" : "Results",
+            hidden: true,
+          }),
+        ).toHaveTextContent("bg_1");
+      }
+      expect(card.querySelector("pre")).toBeNull();
+      expect(card).not.toHaveTextContent(/"(?:node|name|from|task_id)"\s*:/);
+      expect(card).not.toHaveTextContent(/PRIVATE_(PROMPT|TOKEN)/);
+      const argsText = JSON.stringify(argsWithExtra);
+      for (const preview of [
+        buildToolCallPreview({ title, argsText }),
+        approval(title, `Arguments: ${argsText}`),
+      ]) {
+        expect(preview.header).toBe(toolDisplayName(title));
+        expect(preview.kind).toBe(
+          title === "swarm_peers" ? "action" : "fields",
+        );
+        expect(JSON.stringify(preview)).not.toContain("PRIVATE_TOKEN");
+        if ("relay" in args)
+          expect(JSON.stringify(preview)).toContain(args.relay);
+      }
+      cleanup();
+    }
+  },
+);
+
+test.each(["swarm_dispatch", "swarm_message"])(
+  "%s approval shows the full outgoing text without expanding the transcript preview",
+  (title) => {
+    const text = "Long outgoing text ".repeat(80) + "END_OF_OUTGOING_TEXT";
+    const args =
+      title === "swarm_dispatch"
+        ? { tasks: [{ node: "worker", prompt: text }] }
+        : { to: "worker", message: text };
+    const argsText = JSON.stringify(args);
+    expect(
+      JSON.stringify(buildToolCallPreview({ title, argsText })),
+    ).not.toContain("END_OF_OUTGOING_TEXT");
+    expect(approval(title, `Arguments: ${argsText}`).copyText).toContain(text);
+    const gate = render(
+      <I18nProvider>
+        <PermissionPromptSection
+          itemId="gate"
+          payload={{
+            sessionId: "s",
+            toolCall: {
+              title: `Run: ${title}`,
+              toolCallId: "c",
+              content: [{ content: { text: `Arguments: ${argsText}` } }],
+            },
+            options: [],
+          }}
+          onResolved={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    expect(
+      gate.container.querySelector(".permission-preview"),
+    ).toHaveTextContent(text);
+  },
+);
+
+test("swarm mixed dispatch approval shows every target and full code without duplicating payloads in the transcript", () => {
+  const code = "return '" + "x".repeat(500) + "END_CODE';";
+  const prompt = "PRIVATE_PROMPT_".repeat(50) + "END_PROMPT";
+  const args = {
+    join: "join:2",
+    tasks: [
+      { node: "child/worker", code, timeout_seconds: 30 },
+      { node: "other", prompt, session_id: "sess_1" },
+    ],
+    background: true,
+    notify_on_finish: false,
+  };
+  for (const locale of UI_LOCALE_IDS) {
+    setLocale(locale);
+    const text = JSON.stringify(args);
+    const preview = approval("swarm_dispatch", `Arguments: ${text}`);
+    expect(preview.copyText).toContain(code);
+    expect(preview.copyText).toContain(prompt);
+    expect(preview.copyText).toContain("join:2");
+    expect(preview.copyText).toContain("child/worker");
+    expect(preview.copyText).toContain("timeout_seconds");
+    const gate = render(
+      <I18nProvider>
+        <PermissionPromptSection
+          itemId="gate"
+          payload={{
+            sessionId: "s",
+            toolCall: {
+              title: "Run: swarm_dispatch",
+              toolCallId: "c",
+              content: [{ content: { text: `Arguments: ${text}` } }],
+            },
+            options: [],
+          }}
+          onResolved={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    expect(
+      gate.container.querySelector(".permission-preview"),
+    ).toHaveTextContent(code);
+    const transcript = call(
+      "swarm_dispatch",
+      args,
+      JSON.stringify({
+        results: [
+          { node: "child/worker", text: '{"value":42}' },
+          { node: "other", error: "failed", task_id: "bg_1" },
+        ],
+      }),
+    );
+    expect(transcript).toHaveTextContent("join:2");
+    expect(transcript).toHaveTextContent("child/worker");
+    expect(transcript).toHaveTextContent("42");
+    expect(transcript).toHaveTextContent("bg_1");
+    expect(transcript).not.toHaveTextContent("END_CODE");
+    expect(transcript).not.toHaveTextContent("END_PROMPT");
+    cleanup();
+  }
+});
+
+test("swarm approval does not mask case-variant dispatch targets or code", () => {
+  const args = {
+    JOIN: "parent",
+    TASKS: [{ NODE: "child/worker", CODE: "return 123" }],
+  };
+  const text = JSON.stringify(args);
+  const preview = approval("swarm_dispatch", `Arguments: ${text}`);
+  expect(preview.copyText).toContain("parent");
+  expect(preview.copyText).toContain("child/worker");
+  expect(preview.copyText).toContain("return 123");
+});
+
+test("dispatch uses one peer row per assignment and decodes script strings only", () => {
+  const quoted = JSON.stringify("1: build passed\n2: ready\n");
+  const root = call(
+    "swarm_dispatch",
+    {
+      tasks: [
+        { node: "worker2", code: "PRIVATE_CODE", timeout_seconds: 10 },
+        { node: "worker2", prompt: "PRIVATE_PROMPT" },
+        { node: "east", prompt: "PRIVATE_PROMPT" },
+      ],
+    },
+    JSON.stringify({
+      results: [
+        { node: "worker2", text: quoted },
+        { node: "worker2", text: quoted, session_id: "sess_test" },
+        { node: "east", error: "Not available" },
+      ],
+    }),
+  );
+  const card = within(root).getByTestId("structured-tool-card");
+  const rows = card.querySelectorAll(".peer-row");
+  expect(rows).toHaveLength(3);
+  expect(
+    rows[0]!.querySelector(".peer-identity .bgtask-tag"),
+  ).toHaveTextContent("worker2");
+  expect(rows[0]!.querySelector(".structured-tool-text")?.textContent).toBe(
+    "1: build passed\n2: ready\n",
+  );
+  expect(rows[0]).toHaveTextContent("10");
+  expect(rows[1]!.querySelector(".structured-tool-text")?.textContent).toBe(
+    quoted,
+  );
+  expect(rows[1]).toHaveTextContent("sess_test");
+  expect(rows[2]!.querySelector(".structured-tool-warning")).toHaveTextContent(
+    "Not available",
+  );
+  expect(card.textContent?.match(/worker2/g)).toHaveLength(2);
+  expect(card).not.toHaveTextContent(/PRIVATE|timeout_seconds|session_id/);
+});
+
+test("swarm inbox uses the peer layout and keeps messages literal", () => {
+  const message = "[see note](https://example.test/)\n<b>hello</b>";
+  const root = call(
+    "swarm_inbox",
+    {},
+    JSON.stringify({ untrusted: true, messages: [{ from: "east", message }] }),
+  );
+  const row = root.querySelector(".peer-row")!;
+  expect(row.querySelector(".peer-identity")).toHaveTextContent("east");
+  expect(row.querySelector(".structured-tool-text")?.textContent).toBe(message);
+  expect(row.querySelector("a,b")).toBeNull();
+});
+
+test("swarm peers retain nested routes", () => {
+  const root = call(
+    "swarm_peers",
+    {},
+    JSON.stringify({
+      joins: [
+        { join: "join:1", peers: [{ name: "child/worker", kind: "agent" }] },
+      ],
+    }),
+  );
+  expect(root).toHaveTextContent("child/worker");
+});
+
 test("the browser call and permission show the same localized action and destination", () => {
   const args = {
     action: "navigate",

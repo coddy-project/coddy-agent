@@ -61,11 +61,21 @@ export async function probeSwarm(
   signal?: AbortSignal,
   relay?: RelayTarget,
 ): Promise<SwarmInfo | null> {
+  return (await probeSwarmRole(signal, relay)) ?? null;
+}
+
+/** Null is a negative answer; undefined means the role could not be checked. */
+export async function probeSwarmRole(
+  signal?: AbortSignal,
+  relay?: RelayTarget,
+): Promise<SwarmInfo | null | undefined> {
   try {
     const info = await getJSON<SwarmInfo>("/swarm/info", signal, relay);
-    return info && info.swarm ? info : null;
-  } catch {
-    return null;
+    if (info?.swarm === true) return info;
+    return info?.swarm === false ? null : undefined;
+  } catch (error) {
+    if (error instanceof SwarmHttpError && error.status === 404) return null;
+    return undefined;
   }
 }
 

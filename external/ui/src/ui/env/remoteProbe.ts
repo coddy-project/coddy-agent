@@ -1,11 +1,9 @@
 // What a remote environment answers, asked from the browser (issue #401).
 //
-// One question used to be asked of every remote: GET /v1/models. A relay serves
-// no /v1 at all - it answers 404 whatever the token - so a healthy relay was
-// always red, and a relay was called up by a second question that needs no
-// token at all (/swarm/info), which made one without a token look healthy. A
-// browser that the remote's CORS does not admit got no answer whatsoever, and
-// that was reported the same way as a machine that is switched off.
+// GET /v1/models checks agent access, not whether the same address also
+// serves a relay. The public /swarm/info identifies a relay but does not
+// prove the caller can use it. A browser blocked by CORS needs a separate
+// check to distinguish that refusal from an offline machine.
 //
 // probeRemote asks as many questions as it takes to tell those apart, and the
 // menu, the chip and the banner all read the one answer.
@@ -57,8 +55,7 @@ function isRefusal(status: number): boolean {
  * token, so when the caller holds none the request stays a simple one and
  * costs no preflight. A relay reached through its parent's mount sits behind
  * the parent's client token - there the same route refuses a request that
- * carries no credential at all - so a held token goes along; the public route
- * ignores it either way.
+ * carries no credential at all - so a held token goes along.
  */
 async function isRelay(
   base: string,
@@ -129,10 +126,9 @@ export async function probeRemote(
     };
   }
   if (models.ok) {
-    return { reach: "up", relay: false };
+    return { reach: "up", relay: await isRelay(base, token, timeoutMs) };
   }
-  // A 401 is an agent refusing the token; a 404 is what a relay says to any
-  // /v1 request. The public swarm route tells which of the two this is.
+  // Both a 401 and a 404 can still mean the token has relay-only access.
   const relay = await isRelay(base, token, timeoutMs);
   if (!relay) {
     return { reach: isRefusal(models.status) ? "unauthorized" : "down", relay };

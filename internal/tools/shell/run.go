@@ -167,7 +167,7 @@ func executeRunCommandWithShell(ctx context.Context, argsJSON string, env *tooli
 		if sc.finished() {
 			return sc.completedResult(), nil
 		}
-		adopted, adoptErr := adoptForeground(sc, args, env)
+		adopted, adoptErr := adoptForeground(ctx, sc, args, env)
 		if adopted != nil {
 			return joinNotice(adoptionNotice(adopted.snap, timeout, args.Description), adopted.prefix), nil
 		}

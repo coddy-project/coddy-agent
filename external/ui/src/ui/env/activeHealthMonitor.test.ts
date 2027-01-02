@@ -17,7 +17,11 @@ vi.mock("./remoteEnv", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./remoteEnv")>();
   return {
     ...actual,
-    localFetch: () => {
+    localFetch: (url: string) => {
+      // Hold the health checks, not the follow-up check for a dual-role relay.
+      if (holding && url.endsWith("/swarm/info")) {
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }
       if (holding) {
         return new Promise<Response>((resolve, reject) => {
           held.push((r) => (r instanceof Error ? reject(r) : resolve(r)));

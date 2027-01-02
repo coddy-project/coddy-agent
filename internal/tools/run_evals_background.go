@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/evalscript"
+	"github.com/EvilFreelancer/coddy-agent/internal/swarm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools/shell"
 )
@@ -48,12 +48,20 @@ func startBackgroundEval(ctx context.Context, args runEvalsArgs, timeout int, en
 	wantsWake := args.NotifyOnFinish == nil || *args.NotifyOnFinish
 	code := args.Code
 	snap, err := pool.Launch(bgtask.Spec{
-		SessionID: env.SessionID, Kind: bgtask.KindAutomation, Label: label,
+		DispatchDepth: swarm.DispatchDepth(ctx),
+		SessionID:     env.SessionID, Kind: bgtask.KindAutomation, Label: label,
 		Command: code, CWD: env.CWD, ToolCallID: env.ToolCallID,
 		TimeoutSeconds: timeout, ExpectedSeconds: expected,
 		NotifyOnFinish: wantsWake && shell.WakeAvailable(pool, env),
 	}, func(_ string, out io.Writer) (bgtask.Handle, error) {
-		return launchBackgroundEval(runner, code, timeout, out), nil
+		return bgtask.RunFunc(func(ctx context.Context) error {
+			result, err := runner(ctx, code, timeout)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(out, result)
+			return err
+		}), nil
 	})
 	if err != nil {
 		return "", err
@@ -68,38 +76,3 @@ func backgroundEvalLabel(description string) string {
 	}
 	return label
 }
-
-type backgroundEvalHandle struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
-}
-
-func launchBackgroundEval(runner tooling.EvalRunner, code string, timeout int, out io.Writer) *backgroundEvalHandle {
-	// Only the pool decides when to stop or time out this task. A turn's context
-	// can carry mutable turn state and ends independently of detached work.
-	ctx, cancel := context.WithCancel(context.Background())
-	h := &backgroundEvalHandle{cancel: cancel, done: make(chan struct{})}
-	go func() {
-		defer close(h.done)
-		defer cancel()
-		result, err := runner(ctx, code, timeout)
-		if err == nil {
-			_, err = fmt.Fprintln(out, result)
-		}
-		h.err = err
-	}()
-	return h
-}
-
-func (h *backgroundEvalHandle) Wait() (int, error) {
-	<-h.done
-	if h.err != nil {
-		return 1, h.err
-	}
-	return 0, nil
-}
-
-func (h *backgroundEvalHandle) Stop(time.Duration) error    { h.cancel(); return nil }
-func (h *backgroundEvalHandle) PID() int                    { return 0 }
-func (h *backgroundEvalHandle) ProcessStartedAt() time.Time { return time.Time{} }

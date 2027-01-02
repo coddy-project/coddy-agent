@@ -27,6 +27,8 @@ func KnownToolNames() []string {
 	r := NewRegistry()
 	registerSchedulerTools(r, &config.Config{Scheduler: config.SchedulerConfig{Enabled: true}})
 	registerBrowserTools(r, &config.Config{Browser: config.BrowserConfig{Enable: true}})
+	registerSwarmTools(r, &config.Config{Swarm: config.SwarmConfig{Enabled: true}})
+	registerSwarmTools(r, &config.Config{Swarm: config.SwarmConfig{Join: []config.SwarmJoin{{}}}})
 	// The publishing tools are registered only where the operator turned the
 	// published-preview channel on, and a toolset may name them whatever this
 	// machine's configuration says today.

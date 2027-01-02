@@ -20,6 +20,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
 	"github.com/EvilFreelancer/coddy-agent/internal/subagents"
+	"github.com/EvilFreelancer/coddy-agent/internal/swarm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 	"github.com/EvilFreelancer/coddy-agent/internal/tools"
 )
@@ -1526,6 +1527,7 @@ func (a *Agent) launchChildRun(ctx context.Context, rt SubagentRuntime, l childL
 		agentInfo.Branch = l.worktree.Branch
 	}
 	spec := bgtask.Spec{
+		DispatchDepth:   swarm.DispatchDepth(ctx),
 		SessionID:       parentID,
 		Kind:            bgtask.KindAgent,
 		Label:           l.label,

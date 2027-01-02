@@ -261,11 +261,14 @@ func (s *Server) rewriteFor(node Node, target *url.URL, rest string) func(*httpu
 			out.Header.Del(h)
 		}
 		// A client must not be able to forge the chain's own bookkeeping.
+		// Dispatch depth is only a restriction and must survive the hop or
+		// the worker could start another round of delegated calls.
 		for h := range out.Header {
-			if strings.HasPrefix(strings.ToLower(h), "x-coddy-swarm-") {
+			if strings.HasPrefix(strings.ToLower(h), "x-coddy-swarm-") && !strings.EqualFold(h, swarmdto.DispatchDepthHeader) {
 				out.Header.Del(h)
 			}
 		}
+		out.Header.Set(mountedRelayHeader, "1")
 
 		// The caller's credential is replaced, never forwarded: it authorises
 		// them against this relay and means nothing to the node. For a media
