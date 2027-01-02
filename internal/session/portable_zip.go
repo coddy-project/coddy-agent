@@ -2,6 +2,7 @@ package session
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -232,6 +233,10 @@ func writeArchive(ctx context.Context, out io.Writer, dir string, manifest archi
 // v1 uses a single ordinary ZIP directory without ZIP64 or a comment. Bound
 // it before archive/zip allocates a File for every directory record.
 func archiveDirectory(f *os.File, n int64) (*zip.Reader, error) {
+	return boundedZipDirectory(f, n, 2, false)
+}
+
+func boundedZipDirectory(f *os.File, n int64, minimum int, allowComment bool) (*zip.Reader, error) {
 	var end [22]byte
 	if n < int64(len(end)) {
 		return nil, ErrArchiveInvalid
@@ -240,8 +245,23 @@ func archiveDirectory(f *os.File, n int64) (*zip.Reader, error) {
 	if _, err := f.ReadAt(end[:], offset); err != nil {
 		return nil, err
 	}
+	const signature = "PK\x05\x06"
 	le := binary.LittleEndian
-	if string(end[:4]) != "PK\x05\x06" || le.Uint32(end[4:]) != 0 || le.Uint16(end[20:]) != 0 {
+	// git archive appends a commit ID as a ZIP comment. Search at most
+	// the 16-bit comment length and validate the same record as archive/zip.
+	if allowComment && string(end[:4]) != signature {
+		tail := make([]byte, min(n, 65535+int64(len(end))))
+		if _, err := f.ReadAt(tail, n-int64(len(tail))); err != nil {
+			return nil, err
+		}
+		i := bytes.LastIndex(tail[:len(tail)-len(end)+len(signature)], []byte(signature))
+		if i < 0 {
+			return nil, ErrArchiveInvalid
+		}
+		copy(end[:], tail[i:])
+		offset = n - int64(len(tail)-i)
+	}
+	if string(end[:4]) != signature || le.Uint32(end[4:]) != 0 || int64(le.Uint16(end[20:])) != n-offset-int64(len(end)) {
 		return nil, ErrArchiveInvalid
 	}
 	size := int64(le.Uint32(end[12:]))
@@ -249,7 +269,7 @@ func archiveDirectory(f *os.File, n int64) (*zip.Reader, error) {
 	if size > 8<<20 || count > archiveFiles+1 {
 		return nil, ErrArchiveLimit
 	}
-	if size+int64(le.Uint32(end[16:])) != offset || count < 2 {
+	if size+int64(le.Uint32(end[16:])) != offset || count < minimum {
 		return nil, ErrArchiveInvalid
 	}
 	z, err := zip.NewReader(f, n)
@@ -375,6 +395,15 @@ func readArchiveIndex(ctx context.Context, f *os.File, n int64, files map[string
 }
 
 func extractArchiveEntry(ctx context.Context, root *os.Root, entry *zip.File, e archiveEntry) error {
+	mode := os.FileMode(0600)
+	_, leaf := splitBundlePath(strings.TrimPrefix(e.Path, "session/"))
+	if strings.HasPrefix(leaf, "assets/") || (strings.HasPrefix(leaf, "artifacts/") && leaf != "artifacts/manifest.json") {
+		mode = 0400
+	}
+	return extractZipFile(ctx, root, entry, e, mode)
+}
+
+func extractZipFile(ctx context.Context, root *os.Root, entry *zip.File, e archiveEntry, mode os.FileMode) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -386,11 +415,6 @@ func extractArchiveEntry(ctx context.Context, root *os.Root, entry *zip.File, e 
 	path := filepath.FromSlash(e.Path)
 	if err := root.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
-	}
-	mode := os.FileMode(0600)
-	_, leaf := splitBundlePath(strings.TrimPrefix(e.Path, "session/"))
-	if strings.HasPrefix(leaf, "assets/") || (strings.HasPrefix(leaf, "artifacts/") && leaf != "artifacts/manifest.json") {
-		mode = 0400
 	}
 	f, err := root.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
@@ -407,7 +431,7 @@ func extractArchiveEntry(ctx context.Context, root *os.Root, entry *zip.File, e 
 		}
 		return fmt.Errorf("%w: %w", ErrArchiveInvalid, err)
 	}
-	if n != e.Size || hex.EncodeToString(hash.Sum(nil)) != e.SHA256 {
+	if n != e.Size || e.SHA256 != "" && hex.EncodeToString(hash.Sum(nil)) != e.SHA256 {
 		return ErrArchiveInvalid
 	}
 	return nil

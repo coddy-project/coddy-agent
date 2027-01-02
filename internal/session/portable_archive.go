@@ -479,11 +479,14 @@ func (tree archiveTree) info(manifest archiveManifest, size int64) ArchiveInfo {
 }
 
 func (tree archiveTree) prepare(ctx context.Context, dest *ArchiveDestination, store *FileStore, files []archiveEntry) error {
+	return tree.prepareWithIDs(ctx, dest, store, files, make(map[string]string, len(tree)))
+}
+
+func (tree archiveTree) prepareWithIDs(ctx context.Context, dest *ArchiveDestination, store *FileStore, files []archiveEntry, ids map[string]string) error {
 	remaining := int64(archiveBytes)
 	for _, f := range files {
 		remaining -= f.Size
 	}
-	ids := make(map[string]string, len(tree))
 	for i, n := range tree {
 		ids[n.meta.ID] = n.id
 		if n.parent >= 0 {

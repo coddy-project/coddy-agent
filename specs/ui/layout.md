@@ -119,16 +119,17 @@ A phone gives the shell 360 to 430 CSS px. Everything below lives in one **`@med
 - **The `+`** (**`.session-group-new`**) is an **18px** icon in a **34x32px** box. It is **visible at
   rest**, not revealed on hover: a way to start work in this folder or project is worth a glance,
   not a hunt with the pointer. There is no row count - the rows are right there to be looked at.
-- **Folder actions** live in a **⋮** menu immediately to the left of **`+`** on folder headings
-  under **Group by → Folder**. The button matches a session row's **⋮** in size and opacity.
+- **Folder and project actions** share a **⋮** menu immediately to the left of **`+`**. The button matches a session row's **⋮** in size and opacity.
   It brightens on heading hover, keyboard focus or while the menu is open.
-  Right-clicking the folder heading opens the same menu.
-  **Import session** opens the dialog with the full folder path
+  Right-clicking either heading opens the same menu. A saved project offers **Import session**
+  with the project preselected and **Export project**. A folder also offers export for the projects
+  identified by its chats, including off-page hints. Ask which one only if there are several.
+  On a folder, **Import session** opens the dialog with the full folder path
   filled in and **No project** selected. Selecting a saved project fills in its primary
   folder from the receiving server. If the folder is unknown, the dialog asks for an
   absolute path, which the server verifies. Selecting **No project** restores the original folder.
-  Project, pinned, date, tag and **No project** headings have no group menu. The History
-  heading and empty view have no import action.
+  Pinned, date, tag and **No project** headings have no group menu. The filter menu ends with
+  **Import project**, even in empty History. The empty view has no separate import button.
 - **Hover brightens text, never a plate.** Both the heading and the **`+`** transition their **colour**
   only (140ms): a band appearing under the pointer makes a heading read like a row that can be opened.
 - **A folder name more than one heading carries** gets the full path under it

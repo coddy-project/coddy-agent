@@ -15,7 +15,7 @@ import type { HistoryProject } from "./projectFilter";
 
 export type ArchiveIntent =
   | { kind: "export"; id: string }
-  | { kind: "import"; cwd: string };
+  | { kind: "import"; cwd: string; projectId?: string; file?: File };
 const MAX_BUFFERED_ARCHIVE_BYTES = 64 * 1024 * 1024;
 
 // The preview excludes the manifest and ZIP framing. Leave the same 32 MiB
@@ -144,7 +144,9 @@ export function SessionArchiveDialog({
   const heading = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const work = useRef<AbortController | null>(null);
-  const [file, setFile] = useState<File>();
+  const [file, setFile] = useState<File | undefined>(
+    intent.kind === "import" ? intent.file : undefined,
+  );
   const [preview, setPreview] = useState<ArchiveSummary>();
   const [error, setError] = useState("");
   const [action, setAction] = useState<ArchiveAction>();
@@ -248,7 +250,17 @@ export function SessionArchiveDialog({
         return;
       }
       let target: DestinationFile | undefined;
+      const nativeSave = (
+        window as Window & {
+          coddyArchiveSave?: (
+            response: Response,
+            filename: string,
+            signal: AbortSignal,
+          ) => Promise<void>;
+        }
+      ).coddyArchiveSave;
       if (
+        !nativeSave &&
         operation === "export" &&
         intent.kind === "export" &&
         (preview?.bytes ?? 0) > AUTO_DOWNLOAD_BYTES
@@ -325,6 +337,12 @@ export function SessionArchiveDialog({
         response.headers.get("Content-Disposition"),
         `coddy-session-${intent.kind === "export" ? intent.id : "archive"}.zip`,
       );
+      if (nativeSave) {
+        await nativeSave(response, filename, signal);
+        signal.throwIfAborted();
+        onClose();
+        return;
+      }
       const total = Number(response.headers.get("Content-Length")) || 0;
       const tooLarge = () => new Error(t("sessions.archive.bufferLimit"));
       // Without a readable stream the body cannot be bounded safely.
@@ -377,7 +395,8 @@ export function SessionArchiveDialog({
   }
 
   useEffect(() => {
-    if (!importing) void transfer("preview");
+    if (importing && intent.projectId) void selectProject(intent.projectId);
+    if (!importing || file) void transfer("preview", file);
     // The intent is fixed for this mounted dialog.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -435,7 +454,7 @@ export function SessionArchiveDialog({
             <input
               className="settings-input"
               type="file"
-              accept=".zip,application/zip"
+              accept=".zip,application/zip,application/x-zip-compressed"
               disabled={busy}
               onChange={(event) => {
                 const selected = event.currentTarget.files?.[0];
