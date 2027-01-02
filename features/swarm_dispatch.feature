@@ -19,3 +19,9 @@ Feature: Agents delegate work through a swarm relay
     Given a configured relay named "office" with two workers
     When the controller delegates in the background without requesting a wake
     Then the next turn can collect the worker's answer by task ID
+
+  Scenario: Keep the available worker's answer when its partner is offline
+    Given a configured relay named "office" with two workers
+    And the east worker is offline
+    When it delegates a different task to each worker in parallel
+    Then the controller sees an error for east and the answer and session for inner/west

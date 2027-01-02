@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ func TestSwarmDispatchFeature(t *testing.T) {
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
 			var registry *Registry
 			var reply string
+			var eastOffline atomic.Bool
 			pool := bgtask.New(bgtask.Config{})
 			t.Cleanup(pool.StopAll)
 			env := &Env{SessionID: "sess_controller", Background: pool, BackgroundEnabled: true}
@@ -66,6 +68,10 @@ func TestSwarmDispatchFeature(t *testing.T) {
 						_, _ = fmt.Fprint(w, `{"nodes":[{"uuid":"1","online":true,"kind":"agent"},{"uuid":"2","online":true,"kind":"agent"}],"routes":{"1":{"path":["east"]},"2":{"path":["inner","west"]}}}`)
 						return
 					case "POST /root/swarm/nodes/east/v1/responses":
+						if eastOffline.Load() {
+							w.WriteHeader(http.StatusBadGateway)
+							return
+						}
 						select {
 						case <-west:
 						case <-r.Context().Done():
@@ -93,6 +99,7 @@ func TestSwarmDispatchFeature(t *testing.T) {
 				t.Cleanup(srv.Close)
 				registry = swarmClient(srv.URL + "/root")
 			})
+			sc.Step(`^the east worker is offline$`, func() { eastOffline.Store(true) })
 			sc.Step(`^the agent discovers the workers through "office"$`, func() error {
 				return call("swarm_nodes", `{"relay":"office"}`)
 			})
@@ -104,6 +111,23 @@ func TestSwarmDispatchFeature(t *testing.T) {
 			})
 			sc.Step(`^it delegates a different task to each worker in parallel$`, func() error {
 				return call("swarm_dispatch", `{"relay":"office","tasks":[{"node":"east","prompt":"first"},{"node":"inner/west","prompt":"second"}]}`)
+			})
+			sc.Step(`^the controller sees an error for east and the answer and session for inner/west$`, func() error {
+				var got struct {
+					Results []struct {
+						Node, Text, Error string
+						ID                string `json:"session_id"`
+					}
+				}
+				if err := json.Unmarshal([]byte(reply), &got); err != nil || len(got.Results) != 2 {
+					return fmt.Errorf("expected two results, got %s", reply)
+				}
+				east, west := got.Results[0], got.Results[1]
+				if east.Node != "east" || !strings.Contains(east.Error, "502") || east.Text != "" || east.ID != "" ||
+					west.Node != "inner/west" || west.Error != "" || west.Text != "second" || west.ID != "sess_second" {
+					return fmt.Errorf("partial results: %s", reply)
+				}
+				return nil
 			})
 			sc.Step(`^the answers identify each worker and its session in request order$`, func() error {
 				var got struct {

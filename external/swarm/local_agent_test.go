@@ -10,6 +10,19 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
 )
 
+func TestSwarmLocalAgentPath(t *testing.T) {
+	for _, target := range []string{"/v1/models", "/coddy/sessions/", "/coddy/files/a%20b", "/coddy/files/.env"} {
+		if !cleanLocalAgentPath(httptest.NewRequest(http.MethodGet, target, nil)) {
+			t.Errorf("refused canonical URL %q", target)
+		}
+	}
+	for _, target := range []string{"/coddy/./files", "/v1/%2e%2e/coddy/config", "/v1//models", "/coddy/files//", "/v1/%2Fmodels", "/v1/%5cmodels"} {
+		if cleanLocalAgentPath(httptest.NewRequest(http.MethodGet, target, nil)) {
+			t.Errorf("accepted ambiguous URL %q", target)
+		}
+	}
+}
+
 func TestSwarmRelayParentCredentialStaysReservedAfterReplacingRelay(t *testing.T) {
 	const upstream = "used-by-parent"
 	var reserved ParentCredentials

@@ -30,6 +30,12 @@ Feature: Structured tool cards
   Scenario: A parent sends an instruction to a running subagent
     Then a steering call shows the recipient, message, queue receipt and transcript link
 
+  Scenario: Read the results of several swarm assignments
+    Then the swarm card pairs each task with its node and answer without raw JSON
+
+  Scenario: Read a message from a swarm peer
+    Then the inbox card shows the sender and the literal message in a peer row
+
   Scenario: Documentation presents references and sections
     Then the documentation search card lists matching sections
     And the documentation read card renders the section with a link to the reader

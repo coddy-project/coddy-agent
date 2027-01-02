@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,13 +19,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cucumber/godog"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
+	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
+	"github.com/EvilFreelancer/coddy-agent/internal/hooks"
+	"github.com/EvilFreelancer/coddy-agent/internal/hooks/hooktest"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
@@ -169,6 +174,7 @@ func (f *relayAgentFixture) prompt(token string) (string, error) {
 func TestSwarmRelayAgentFeature(t *testing.T) {
 	suite := godog.TestSuite{Name: "swarm_relay_agent", ScenarioInitializer: func(sc *godog.ScenarioContext) {
 		var f *relayAgentFixture
+		registerSwarmRelayStories(t, sc)
 		var probe []byte
 		var sessionID string
 		const shared = "common-bearer"
@@ -652,4 +658,396 @@ func TestSwarmRelayAgentSignedFileCapabilities(t *testing.T) {
 	if err != nil || status != http.StatusUnauthorized {
 		t.Errorf("disabled HTTP API still serves Canvas through the relay: %d %v", status, err)
 	}
+}
+
+const (
+	storyToken      = "story-bearer"
+	storyPair       = "story-pairing"
+	storyAlpha      = "inventory total: 17"
+	storyBeta       = "validation status: clean"
+	storyBackground = "index rebuilt: 42 records"
+)
+
+type storyResult struct {
+	Node      string `json:"node"`
+	SessionID string `json:"session_id"`
+	TaskID    string `json:"task_id"`
+	Text      string `json:"text"`
+	Error     string `json:"error"`
+	Notify    bool   `json:"notify_on_finish"`
+}
+
+func storyResults(text string) ([]storyResult, error) {
+	var out struct {
+		Results []storyResult `json:"results"`
+	}
+	err := json.Unmarshal([]byte(text), &out)
+	return out.Results, err
+}
+
+func TestHelperHook(t *testing.T) {
+	if !hooktest.Main(flag.Args()) {
+		t.Skip("hook subprocess only")
+	}
+}
+
+func startStoryAgent(t *testing.T, model http.Handler, relayPort int, setup func(*config.Config)) *relayAgentFixture {
+	t.Helper()
+	stub := httptest.NewServer(model)
+	t.Cleanup(stub.Close)
+	home := t.TempDir()
+	path := filepath.Join(home, "config.yaml")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`providers:
+  - name: scripted
+    type: openai
+    api_base: %q
+    api_key: unused
+models:
+  - model: scripted/story
+    stream: false
+agent:
+  model: scripted/story
+  max_turns: 8
+`, stub.URL+"/v1")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli := config.CLIPaths{Config: path, Home: home, CWD: t.TempDir()}
+	cfg, err := config.LoadFromCLI(cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.HTTPServer.AuthToken = storyToken
+	relay := relayPort != 0
+	cfg.Swarm.Enabled = relay
+	cfg.Swarm.Host = "127.0.0.1"
+	cfg.Swarm.AuthToken = storyToken
+	cfg.Swarm.PairingTokens = []string{storyPair}
+	if setup != nil {
+		setup(cfg)
+	}
+	if err := hooktest.Write(filepath.Join(home, "hooks.json"), hooktest.Entry{Event: hooks.EventPreToolUse, Matcher: "^swarm_dispatch$", Handlers: []hooks.Handler{hooktest.Handler("allow")}}); err != nil {
+		t.Fatal(err)
+	}
+	rt := &serve.Runtime{}
+	if err := rt.Init(serve.Options{CLI: cli, Cfg: cfg, NeedsSessions: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { bgtask.Default().SubscribeKeyed(bgtask.WakeWatcherKey, nil) })
+	direct := freeLoopbackPort(t)
+	for direct == relayPort {
+		direct = freeLoopbackPort(t)
+	}
+	directAddr, swarmAddr := fmt.Sprintf("127.0.0.1:%d", direct), fmt.Sprintf("127.0.0.1:%d", relayPort)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	count := 0
+	t.Cleanup(func() {
+		stop()
+		for range count {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("story agent failed to stop")
+			}
+		}
+	})
+	for _, sub := range subsystems(rt, subsystemDeps{home: home, metrics: newMetricsWiring(rt), httpListenAddr: func(*config.Config) string { return directAddr }, swarmListenAddr: func(*config.Config) string { return swarmAddr }}) {
+		if sub.Kind == serve.KindHTTP || (relay && sub.Kind == serve.KindSwarm) {
+			count++
+			go func() { done <- sub.Run(ctx, cfg) }()
+		}
+	}
+	if !eventuallyListening(t, direct) || (relay && !eventuallyListening(t, relayPort)) {
+		t.Fatal("story listener did not start")
+	}
+	return &relayAgentFixture{runtime: rt, cfg: cfg, directURL: "http://" + directAddr, relayURL: "http://" + swarmAddr, client: &http.Client{Timeout: 15 * time.Second}}
+}
+
+// Registration alone does not mean the outbound tunnel can carry a turn yet.
+func waitForStoryTunnels(hub *relayAgentFixture, first, second string) error {
+	deadline := time.Now().Add(15 * time.Second)
+	var list struct{ Nodes []swarmdto.NodeInfo }
+	for time.Now().Before(deadline) {
+		status, _, body, err := hub.get(hub.relayURL, "/swarm/nodes", storyToken, "")
+		if err != nil || status != http.StatusOK {
+			return fmt.Errorf("list registered agents: HTTP %d %s (%v)", status, body, err)
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			return err
+		}
+		online := make(map[string]string)
+		for _, node := range list.Nodes {
+			if node.Online && node.Kind == swarmdto.KindAgent && node.Transport == swarmdto.TransportTunnel && node.URL == "" {
+				online[node.Name] = node.InstanceUUID
+			}
+		}
+		if a, b := online[first], online[second]; a != "" && b != "" && a != b {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return fmt.Errorf("expected independent tunnels for %s and %s: %+v", first, second, list.Nodes)
+}
+
+type storyModelMessage struct{ Role, Content string }
+
+type storyReply struct{ text, tool, args string }
+
+func storyCall(tool, args string) storyReply { return storyReply{tool: tool, args: args} }
+func storyText(text string) storyReply       { return storyReply{text: text} }
+
+func storyModel(script func(context.Context, string, []string) storyReply) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Messages []storyModelMessage }
+		if r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.Error(w, "unexpected model request", http.StatusBadRequest)
+			return
+		}
+		var user string
+		var tools []string
+		for _, message := range req.Messages {
+			switch message.Role {
+			case "user":
+				if !strings.HasPrefix(message.Content, "<turn_context>") {
+					user = message.Content
+				}
+			case "tool":
+				tools = append(tools, message.Content)
+			}
+		}
+		reply := script(r.Context(), user, tools)
+		msg := map[string]any{"role": "assistant", "content": reply.text}
+		finish := "stop"
+		if reply.tool != "" {
+			finish = "tool_calls"
+			msg["tool_calls"] = []any{map[string]any{"id": fmt.Sprintf("call_%d", len(tools)), "type": "function", "function": map[string]string{"name": reply.tool, "arguments": reply.args}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": "story", "object": "chat.completion", "model": "story", "choices": []any{map[string]any{"index": 0, "message": msg, "finish_reason": finish}}})
+	}
+}
+
+func storyRelayModel(_ context.Context, user string, tools []string) storyReply {
+	switch {
+	case user == "coordinate inventory and validation":
+		if len(tools) == 0 {
+			return storyCall("swarm_dispatch", `{"tasks":[{"node":"worker1","prompt":"count inventory"},{"node":"worker2","prompt":"validate entries"}]}`)
+		}
+	case user == "rebuild the index in background":
+		if len(tools) == 0 {
+			return storyCall("swarm_dispatch", `{"background":true,"notify_on_finish":true,"tasks":[{"node":"worker2","prompt":"rebuild index"}]}`)
+		}
+	case strings.Contains(user, "background task"):
+		if len(tools) == 1 {
+			results, err := storyResults(tools[0])
+			if err == nil && len(results) == 1 && results[0].TaskID != "" {
+				args, _ := json.Marshal(map[string]string{"task_id": results[0].TaskID})
+				return storyCall("background_output", string(args))
+			}
+		}
+	case user == "open an unrelated chat":
+		return storyText("unrelated chat ready")
+	default:
+		return storyText("unexpected relay prompt: " + user)
+	}
+	if len(tools) > 0 {
+		return storyText(tools[len(tools)-1])
+	}
+	return storyText("missing tool result")
+}
+
+func storyPrompt(f *relayAgentFixture, base, prompt string) (string, string, error) {
+	payload, _ := json.Marshal(map[string]any{"model": "agent", "input": prompt, "stream": false})
+	status, headers, body, err := f.request(http.MethodPost, base, "/v1/responses", storyToken, "", string(payload))
+	if err != nil || status != http.StatusOK {
+		return "", "", fmt.Errorf("story turn: HTTP %d: %s (%v)", status, body, err)
+	}
+	var response struct {
+		Output []struct{ Text string }
+	}
+	if err := json.Unmarshal(body, &response); err != nil {
+		return "", "", err
+	}
+	var text strings.Builder
+	for _, item := range response.Output {
+		text.WriteString(item.Text)
+	}
+	if text.Len() == 0 {
+		return "", "", fmt.Errorf("empty story answer: %s", body)
+	}
+	id := headers.Get("X-Coddy-Session-ID")
+	if id == "" {
+		return "", "", fmt.Errorf("story turn returned no session ID")
+	}
+	return id, text.String(), nil
+}
+
+func registerSwarmRelayStories(t *testing.T, sc *godog.ScenarioContext) {
+	var hub, remote *relayAgentFixture
+	var original, other, taskID, answer string
+	var gate, entered chan struct{}
+	var release func()
+	var otherBefore []byte
+	transcript := func(id string) ([]byte, error) {
+		code, _, body, err := hub.get(hub.relayURL, "/coddy/sessions/"+id+"/messages?limit=30", storyToken, "")
+		if err != nil || code != 200 {
+			return nil, fmt.Errorf("transcript %s: HTTP %d: %s (%v)", id, code, body, err)
+		}
+		var page struct{ Messages json.RawMessage }
+		if err := json.Unmarshal(body, &page); err != nil {
+			return nil, err
+		}
+		return page.Messages, nil
+	}
+	sc.Step(`^a scripted swarm with a remote agent, a relay agent, and two workers$`, func() error {
+		gate, entered = make(chan struct{}), make(chan struct{})
+		var releaseOnce, enteredOnce sync.Once
+		release = func() { releaseOnce.Do(func() { close(gate) }) }
+		relayPort := freeLoopbackPort(t)
+		relayURL := fmt.Sprintf("http://127.0.0.1:%d", relayPort)
+		for _, name := range []string{"worker1", "worker2"} {
+			startStoryAgent(t, storyModel(func(ctx context.Context, user string, _ []string) storyReply {
+				switch {
+				case name == "worker1" && user == "count inventory":
+					return storyText(storyAlpha)
+				case name == "worker2" && user == "validate entries":
+					return storyText(storyBeta)
+				case name == "worker2" && user == "rebuild index":
+					enteredOnce.Do(func() { close(entered) })
+					select {
+					case <-gate:
+						return storyText(storyBackground)
+					case <-ctx.Done():
+						return storyText("worker cancelled")
+					}
+				default:
+					return storyText("unexpected worker prompt: " + user)
+				}
+			}), 0, func(cfg *config.Config) {
+				cfg.Swarm.Join = []config.SwarmJoin{{URL: relayURL, Name: name, PairingToken: storyPair, Token: storyToken}}
+			})
+		}
+		remote = startStoryAgent(t, storyModel(func(_ context.Context, user string, tools []string) storyReply {
+			if user != "request both worker results" {
+				return storyText("unexpected remote prompt: " + user)
+			}
+			if len(tools) == 0 {
+				return storyCall("swarm_dispatch", `{"relay":"hub","tasks":[{"prompt":"coordinate inventory and validation"}]}`)
+			}
+			return storyText(tools[len(tools)-1])
+		}), 0, func(cfg *config.Config) {
+			cfg.HTTPServer.Remotes = []config.HTTPRemote{{Name: "hub", URL: relayURL, Token: storyToken}}
+		})
+		// The runtime owns a process-wide wake subscription. The relay is the
+		// last runtime started so it owns the subscription in this fixture.
+		hub = startStoryAgent(t, storyModel(storyRelayModel), relayPort, nil)
+		t.Cleanup(release)
+		return waitForStoryTunnels(hub, "worker1", "worker2")
+	})
+	sc.Step(`^the remote agent asks the relay agent to delegate to both workers$`, func() error {
+		var err error
+		_, answer, err = storyPrompt(remote, remote.directURL, "request both worker results")
+		return err
+	})
+	sc.Step(`^the remote agent receives the distinct results of both workers$`, func() error {
+		relay, err := storyResults(answer)
+		if err != nil || len(relay) != 1 || relay[0].SessionID == "" || relay[0].Error != "" {
+			return fmt.Errorf("expected one successful relay agent turn: %s (%v)", answer, err)
+		}
+		workers, err := storyResults(relay[0].Text)
+		if err != nil || len(workers) != 2 {
+			return fmt.Errorf("expected two worker results: %s (%v)", relay[0].Text, err)
+		}
+		for i, want := range []string{storyAlpha, storyBeta} {
+			got := workers[i]
+			if got.Node != fmt.Sprintf("worker%d", i+1) || got.Text != want || got.SessionID == "" || got.Error != "" {
+				return fmt.Errorf("unexpected worker result: %+v", got)
+			}
+		}
+		return nil
+	})
+	sc.Step(`^the user dispatches a blocked background worker with notification from the relay agent$`, func() error {
+		var text string
+		var err error
+		original, text, err = storyPrompt(hub, hub.relayURL, "rebuild the index in background")
+		if err != nil {
+			return err
+		}
+		results, err := storyResults(text)
+		if err != nil || len(results) != 1 || results[0].Node != "worker2" || !results[0].Notify || results[0].TaskID == "" || results[0].Error != "" {
+			return fmt.Errorf("expected notified background task: %s (%v)", text, err)
+		}
+		taskID = results[0].TaskID
+		select {
+		case <-entered:
+			return nil
+		case <-time.After(10 * time.Second):
+			return fmt.Errorf("background worker did not reach the model gate")
+		}
+	})
+	sc.Step(`^the user opens a new chat$`, func() error {
+		var text string
+		var err error
+		other, text, err = storyPrompt(hub, hub.relayURL, "open an unrelated chat")
+		if err != nil {
+			return err
+		}
+		if other == original || text != "unrelated chat ready" {
+			return fmt.Errorf("expected a distinct unrelated chat, got %s: %q", other, text)
+		}
+		otherBefore, err = transcript(other)
+		return err
+	})
+	sc.Step(`^the background worker finishes$`, func() { release() })
+	sc.Step(`^only the original session wakes with the original task ID and worker result without another user message$`, func() error {
+		var body []byte
+		deadline := time.Now().Add(12 * time.Second)
+		for time.Now().Before(deadline) {
+			var err error
+			body, err = transcript(original)
+			if err != nil {
+				return err
+			}
+			var messages []llm.Message
+			if err := json.Unmarshal(body, &messages); err != nil {
+				return err
+			}
+			users, wakes := 0, 0
+			answered := false
+			for _, msg := range messages {
+				if msg.Role == llm.RoleUser {
+					if msg.BackgroundWake == nil {
+						users++
+						continue
+					}
+					wakes++
+					tasks := msg.BackgroundWake.Tasks
+					if len(tasks) != 1 || tasks[0].ID != taskID {
+						return fmt.Errorf("unexpected wake: %+v", msg.BackgroundWake)
+					}
+				}
+				if wakes > 0 && msg.Role == llm.RoleAssistant && strings.Contains(msg.Content, storyBackground) {
+					answered = true
+				}
+			}
+			if users != 1 || wakes > 1 {
+				return fmt.Errorf("unexpected turn counts after dispatch: %d user, %d wake", users, wakes)
+			}
+			if answered {
+				after, err := transcript(other)
+				if err != nil {
+					return err
+				}
+				if !bytes.Equal(otherBefore, after) {
+					return fmt.Errorf("unrelated transcript changed: before %s, after %s", otherBefore, after)
+				}
+				return nil
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		return fmt.Errorf("original session did not answer wake for %s: %s", taskID, body)
+	})
 }

@@ -36,6 +36,8 @@ func TestStructuredToolCardsFeature(t *testing.T) {
 	const taskFile = "src/ui/messages/BackgroundTaskToolCard.test.tsx"
 	const viewportCSS = "src/ui/chat/permissionPreviewViewportCss.test.ts"
 	steps := map[string][2]string{
+		`^the swarm card pairs each task with its node and answer without raw JSON$`:        {previewFile, "dispatch uses one peer row per assignment and decodes script strings only"},
+		`^the inbox card shows the sender and the literal message in a peer row$`:           {previewFile, "swarm inbox uses the peer layout and keeps messages literal"},
 		`^a steering call shows the recipient, message, queue receipt and transcript link$`: {"src/ui/messages/SteerCard.test.tsx", "steering reads as one message to the named child"},
 		`^a call with fields does not repeat the summary in a box title$`:                   {previewFile, "the summary owns the action, the card starts with the fields"},
 		`^a command shows the task row inside the disclosure$`:                              {taskFile, "run_command renders the panel task row only inside the expanded call"},

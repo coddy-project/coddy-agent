@@ -30,24 +30,32 @@ func registerPeerTarget(t *testing.T, s *Server, kind, name, url, token string) 
 }
 
 func TestSwarmPeerRoutesFeature(t *testing.T) {
-	var upper, lower *Server
-	var alice, leaf, child string
-	var reply *httptest.ResponseRecorder
-	var count atomic.Int32
 	suite := godog.TestSuite{Name: "swarm_peer_routes", Options: &godog.Options{Strict: true, Format: "progress", TestingT: t, Paths: []string{"../../features/swarm_peer_routes.feature"}}, ScenarioInitializer: func(sc *godog.ScenarioContext) {
-		sc.Step(`^an upper agent and a lower relay with its own agent$`, func() {
-			upper, lower = peerFixture(t, "hub"), peerFixture(t, "branch")
-			alice = peerRegisterFixture(t, upper, "alice", swarmdto.KindAgent, "")
+		var upper, lower *Server
+		var alice, leaf, child string
+		var reply *httptest.ResponseRecorder
+		var count atomic.Int32
+		registerWorker := func(parent *Server, name string) string {
 			worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count.Add(1)
 				var in map[string]any
 				if r.Method != "POST" || r.URL.RequestURI() != "/coddy/swarm/evals" || r.Header.Get("Authorization") != "Bearer worker-token" || r.Header.Get(swarmdto.PeerNodeHeader) != "" || r.Header.Get(SwarmPathHeader) != "" || json.NewDecoder(r.Body).Decode(&in) != nil || len(in) != 2 || in["code"] != "return 21*2" || in["timeout_seconds"] != float64(5) {
-					t.Error("leaf got the wrong request")
+					t.Errorf("%s got the wrong request", name)
 				}
 				_, _ = fmt.Fprint(w, `{"result":42,"private":"ignore"}`)
 			}))
 			t.Cleanup(worker.Close)
-			leaf = registerPeerTarget(t, lower, swarmdto.KindAgent, "leaf", worker.URL, "worker-token")
+			return registerPeerTarget(t, parent, swarmdto.KindAgent, name, worker.URL, "worker-token")
+		}
+		sc.Step(`^alice and bob are agents on the same relay$`, func() {
+			upper = peerFixture(t, "hub")
+			alice = peerRegisterFixture(t, upper, "alice", swarmdto.KindAgent, "")
+			registerWorker(upper, "bob")
+		})
+		sc.Step(`^an upper agent and a lower relay with its own agent$`, func() {
+			upper, lower = peerFixture(t, "hub"), peerFixture(t, "branch")
+			alice = peerRegisterFixture(t, upper, "alice", swarmdto.KindAgent, "")
+			leaf = registerWorker(lower, "leaf")
 			branch := httptest.NewServer(lower.Handler())
 			t.Cleanup(branch.Close)
 			child = registerPeerTarget(t, upper, swarmdto.KindRelay, "lower", branch.URL, peersTestClient)
@@ -62,15 +70,20 @@ func TestSwarmPeerRoutesFeature(t *testing.T) {
 			}
 			return nil
 		})
-		sc.Step(`^the upper agent submits a script to lower/leaf$`, func() {
-			reply = peerRequestFixture(upper, "POST", "/swarm/peers/evals", "alice", alice, `{"to":"lower/leaf","code":"return 21*2","timeout_seconds":5}`, "")
-		})
-		sc.Step(`^only the leaf receives the script and its own credential$`, func() error {
+		submit := func(route string) {
+			body := fmt.Sprintf(`{"to":%q,"code":"return 21*2","timeout_seconds":5}`, route)
+			reply = peerRequestFixture(upper, http.MethodPost, swarmdto.PeerEvalPath, "alice", alice, body, "")
+		}
+		sc.Step(`^alice submits a script to bob through their relay$`, func() { submit("bob") })
+		sc.Step(`^the upper agent submits a script to lower/leaf$`, func() { submit("lower/leaf") })
+		checkResult := func() error {
 			if count.Load() != 1 || reply.Code != 200 || strings.TrimSpace(reply.Body.String()) != `{"result":42}` {
 				return fmt.Errorf("calls %d, response %d %s", count.Load(), reply.Code, reply.Body)
 			}
 			return nil
-		})
+		}
+		sc.Step(`^alice receives the result from bob without using a relay client token$`, checkResult)
+		sc.Step(`^only the leaf receives the script and its own credential$`, checkResult)
 		sc.Step(`^a lower agent cannot list or address the upper agent$`, func() error {
 			list := peerRequestFixture(lower, "GET", "/swarm/peers", "leaf", leaf, "", "")
 			if list.Code != 200 || strings.Contains(list.Body.String(), "alice") || strings.Contains(list.Body.String(), "hub") {

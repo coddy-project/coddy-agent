@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
-	"path"
 	"strings"
 	"sync"
 
@@ -28,9 +27,17 @@ func isLocalAgentPath(p string) bool {
 }
 
 func cleanLocalAgentPath(r *http.Request) bool {
-	escaped := strings.ToLower(r.URL.EscapedPath())
-	return !strings.ContainsAny(r.URL.Path, "\\") && !strings.Contains(escaped, "%2f") &&
-		strings.TrimSuffix(r.URL.Path, "/") == path.Clean(r.URL.Path)
+	p, absolute := strings.CutPrefix(r.URL.Path, "/")
+	if !absolute || strings.Contains(p, `\`) || strings.Contains(strings.ToLower(r.URL.EscapedPath()), "%2f") {
+		return false
+	}
+	// Reject ambiguous routes before choosing an API, never rewrite them.
+	for segment := range strings.SplitSeq(strings.TrimSuffix(p, "/"), "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) permitsLocalAgent(r *http.Request, agent *LocalAgent) bool {
