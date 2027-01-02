@@ -1146,14 +1146,16 @@ export function ChatScreen(props: {
     enabled: !!props.onOpenEdits && props.workspaceCtx?.is_git_repo !== false,
     toolActivity: finishedToolCalls(props.items),
   });
-  // The session owns its folder. A phone keeps it within reach even without
-  // git and while the server is resolving the new chat's workspace.
+  // The picker and Files work before the Git details arrive. History's first
+  // root is the selected chat's cwd, a label only, never a request scope.
+  const folderPath =
+    props.chatWorkspacePath || (props.sessionId && props.pathRoots?.[0]) || "";
   const workspaceCtx =
     props.workspaceCtx ??
-    (phoneWorkspace && props.onWorkspacePickFolder
+    (props.onWorkspacePickFolder
       ? {
-          path: props.chatWorkspacePath ?? "",
-          name: props.chatWorkspacePath
+          path: folderPath,
+          name: folderPath
             ? ""
             : t(
                 props.workspaceLocked
