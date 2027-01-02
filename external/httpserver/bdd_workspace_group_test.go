@@ -225,7 +225,9 @@ func TestWorkspaceGroupHTTPCheckoutConflicts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := bddGit(s.folders["repo"], "remote", "remove", "origin"); err != nil {
+	// A repository with no remotes can create a local branch at HEAD.
+	// A configured but unreachable origin must still fail closed.
+	if err := bddGit(s.folders["repo"], "remote", "set-url", "origin", t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

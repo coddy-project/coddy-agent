@@ -103,3 +103,60 @@ func TestWorkspaceGraphTimesOut(t *testing.T) {
 		t.Fatalf("timeout message = %q", message)
 	}
 }
+
+func TestWorkspaceHistoryAndWorktreeWithoutGitCLI(t *testing.T) {
+	s := newWorkspaceFetchState(t)
+	mustStep(t, s.gitRepo("repo", "main"))
+	mustStep(t, s.sessionRootedAt("repo"))
+	t.Setenv("PATH", t.TempDir())
+	mustStep(t, s.requestGitGraph())
+	mustStep(t, s.graphShowsHEAD("main"))
+	mustStep(t, s.alreadySwitchedToWorktree("feature/no-cli"))
+	mustStep(t, s.requestContext())
+	if s.body["is_worktree"] != true || s.body["branch"] != "feature/no-cli" {
+		t.Fatalf("session did not enter the requested worktree: %v", s.body)
+	}
+	mustStep(t, s.requestGitGraph())
+	mustStep(t, s.graphShowsHEAD("feature/no-cli"))
+	mustStep(t, s.sessionRootedAt("repo"))
+	mustStep(t, s.requestContext())
+	if s.body["is_worktree"] == true || s.body["branch"] != "main" {
+		t.Fatalf("main checkout changed: %v", s.body)
+	}
+}
+
+func TestWorkspaceLocalWorktreeStartsAtSessionHEAD(t *testing.T) {
+	for _, backend := range []string{"native", "builtin"} {
+		t.Run(backend, func(t *testing.T) {
+			s := newWorkspaceFetchState(t)
+			mustStep(t, s.gitRepo("repo", "main"))
+			mustStep(t, bddGit(s.folders["repo"], "remote", "remove", "origin"))
+			mustStep(t, s.sessionRootedAt("repo"))
+			mustStep(t, s.alreadySwitchedToWorktree("topic/first"))
+			mustStep(t, s.requestContext())
+			dir, ok := s.body["path"].(string)
+			if !ok || dir == "" {
+				t.Fatalf("no worktree folder in %v", s.body)
+			}
+			mustStep(t, bddGit(dir, "-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "--allow-empty", "-m", "worktree-only"))
+			mustStep(t, s.requestGitGraph())
+			mustStep(t, s.graphShowsHEAD("topic/first"))
+			first := s.body["commits"].([]any)[0].(map[string]any)["hash"]
+			if backend == "builtin" {
+				t.Setenv("PATH", t.TempDir())
+			}
+			mustStep(t, s.alreadySwitchedToWorktree("topic/second"))
+			mustStep(t, s.requestGitGraph())
+			if s.status != http.StatusOK {
+				t.Fatalf("graph: %d %v", s.status, s.body)
+			}
+			for _, row := range s.body["commits"].([]any) {
+				c := row.(map[string]any)
+				if stringsContainsRef(c["refs"], "HEAD") && stringsContainsRef(c["refs"], "topic/second") && c["hash"] == first && first != nil {
+					return
+				}
+			}
+			t.Fatalf("second worktree did not start at %v: %v", first, s.body)
+		})
+	}
+}

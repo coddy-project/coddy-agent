@@ -85,9 +85,10 @@ func TestNodeCapabilitiesFeature(t *testing.T) {
 				}
 				return json.NewDecoder(res.Body).Decode(&doc)
 			})
-			sc.Step(`^the node offers session ZIP and built-in Git but no terminal or worktree creation$`, func() error {
+			sc.Step(`^the node offers session ZIP, Git history and worktrees without a terminal or Git executable$`, func() error {
 				c := doc.Capabilities
-				if c["sessionZip"] != "available" || c["git"] != "available" || c["terminal"] != "missing" || c["worktree"] != "missing" {
+				if c["sessionZip"] != "available" || c["git"] != "available" || c["terminal"] != "missing" ||
+					c["gitCli"] != "missing" || c["gitHistory"] != "available" || c["worktree"] != "available" {
 					return fmt.Errorf("unexpected target capabilities: %v", c)
 				}
 				return nil

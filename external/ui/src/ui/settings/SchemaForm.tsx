@@ -943,6 +943,7 @@ export type SchemaFormGroup = {
   description?: string | undefined;
   paths?: string[] | undefined;
   collapsible?: boolean | undefined;
+  footer?: ((value: Record<string, unknown>) => ReactNode) | undefined;
 };
 
 /** The final rows of one form and where its original labels and order were. */
@@ -1357,6 +1358,12 @@ export function SchemaForm(props: {
   );
   const renderGroup = (g: SchemaFormGroup, fields: [string, JsonSchema][]) => {
     const testid = `settings-group-${g.id}`;
+    const body = (
+      <>
+        {fields.map(renderEntry)}
+        {g.footer?.(value)}
+      </>
+    );
     return g.collapsible ? (
       <CollapsibleFieldset
         key={`group:${g.id}`}
@@ -1365,7 +1372,7 @@ export function SchemaForm(props: {
         testid={testid}
         anchor={groupAnchor(i18nDomain, g.id)}
       >
-        {fields.map(renderEntry)}
+        {body}
       </CollapsibleFieldset>
     ) : (
       <fieldset
@@ -1375,9 +1382,7 @@ export function SchemaForm(props: {
         data-settings-anchor={groupAnchor(i18nDomain, g.id)}
       >
         <LegendWithHint label={g.legend} description={g.description} />
-        <div className="settings-form-group-body">
-          {fields.map(renderEntry)}
-        </div>
+        <div className="settings-form-group-body">{body}</div>
       </fieldset>
     );
   };

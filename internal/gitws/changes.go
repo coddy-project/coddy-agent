@@ -23,9 +23,8 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 )
 
-// maxCompareBytes caps what the comparison reads of one file, on the disk side
-// and on the commit side alike: a file over it is an error, never "unchanged".
-// 16 MiB is far above any migration script.
+// maxCompareBytes caps buffered comparisons on either side. The built-in
+// backend may scan files up to 64 MiB without buffering to check if unchanged.
 const maxCompareBytes = 16 << 20
 
 // FileBaseline is the state of the tracked files under some folders of a
@@ -49,9 +48,10 @@ type FileBaseline struct {
 // compared, by text: CRLF against LF and a mode change are no difference, and a
 // file whose index entry is assume-unchanged or skip-worktree is compared like
 // the rest. A question that cannot be answered is an error, never an empty
-// answer: no repository (ErrNotRepository), no commit, a cancelled ctx, a file
-// over maxCompareBytes, and no git binary (ErrNeedsGitBinary, with no built-in
-// fallback: see the package documentation).
+// answer: no repository (ErrNotRepository), no commit, a cancelled ctx, or a
+// changed file over maxCompareBytes. The built-in backend also returns an
+// error for a matching committed file over 64 MiB even when unchanged; the
+// Git backend need not read unchanged files and can therefore succeed.
 func Baseline(ctx context.Context, dir string, folders []string) (FileBaseline, error) {
 	head, dirty, err := changedFromCommit(ctx, dir, "HEAD", folders)
 	if err != nil {
@@ -109,7 +109,7 @@ func changedFromCommit(ctx context.Context, dir, rev string, folders []string) (
 		return "", nil, fmt.Errorf("%w: %s", ErrNotRepository, dir)
 	}
 	if !GitAvailable() {
-		return "", nil, fmt.Errorf("compare %s with a commit: %w", dir, ErrNeedsGitBinary)
+		return builtinChangedFromCommit(ctx, dir, rev, folders)
 	}
 	out, err := runGitRawContext(ctx, dir, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 	if err != nil {

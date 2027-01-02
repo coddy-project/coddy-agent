@@ -91,11 +91,11 @@ func History(ctx context.Context, dir string, offset, limit int) (HistoryPage, e
 	if !IsRepo(dir) {
 		return page, ErrNotRepository
 	}
-	if !GitAvailable() {
-		return page, ErrNeedsGitBinary
-	}
 	if offset < 0 || offset > 100000 || limit < 1 || limit > 500 {
 		return page, fmt.Errorf("invalid history page")
+	}
+	if !GitAvailable() {
+		return builtinHistory(ctx, dir, offset, limit)
 	}
 	// An unborn repository has no commits, but is still a valid graph.
 	head, _ := historyRun(ctx, dir, "rev-parse", "--verify", "HEAD")

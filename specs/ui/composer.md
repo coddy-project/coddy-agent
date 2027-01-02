@@ -79,7 +79,7 @@ A session can carry a goal (`/goal <objective>`, **`docs/features/session-superv
 
 ### Workspace picks on the plate (folder / branch / worktree)
 
-Use the selected server's `worktree` capability for creation and `gitCli` for command-only operations. Do not remove folder selection or built-in Git when the CLI is absent. A blocked request to create a worktree must not switch the branch in place.
+Use the selected agent's `worktree` capability for creation and `gitHistory` for the graph, including through nested relays. For the graph, fall back to `gitCli` only when an older agent omits `gitHistory`. `gitCli` reports executable availability. Do not remove folder selection or built-in Git when the CLI is absent. A blocked request to create a worktree must not switch the branch in place.
 
 The composer card has no chip row: before the chat starts, the folder, the branch and the worktree are **picks** on the plate over the card (**Bar over the composer**, below), built by **`Composer`** in pick mode (**`WorkspaceBar`**, **`.workspace-bar--pick`**). **`WorkspaceChips.tsx`** (helpers in **`chat/workspaceContext.ts`**) renders them inside **`.workspace-bar-picks`**; data from **`GET /coddy/workspace/context`** (session header, or **`?path=`** preview before a session exists).
 

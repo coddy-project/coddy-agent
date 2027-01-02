@@ -34,7 +34,7 @@ type LinkedWorktree struct {
 // answer ErrNotLinkedWorktree.
 func WorktreeOf(dir string) (LinkedWorktree, error) {
 	if !GitAvailable() {
-		return LinkedWorktree{}, fmt.Errorf("find the worktree of %s: %w", dir, ErrNeedsGitBinary)
+		return builtinWorktreeOf(dir)
 	}
 	top, err := runGit(dir, "rev-parse", "--show-toplevel")
 	if err != nil || top == "" {
@@ -86,6 +86,9 @@ type WorktreeState struct {
 // InspectWorktree reads what wt holds that removing it would touch. It
 // changes nothing.
 func InspectWorktree(wt LinkedWorktree) (WorktreeState, error) {
+	if !GitAvailable() {
+		return builtinInspectWorktree(wt)
+	}
 	var st WorktreeState
 	if gitDir, err := runGit(wt.Path, "rev-parse", "--absolute-git-dir"); err == nil {
 		if _, err := os.Stat(filepath.Join(gitDir, "locked")); err == nil {
@@ -329,6 +332,9 @@ type Removal struct {
 // work of its own stays, and Removal.BranchKept says why. Run it from outside
 // wt.
 func RemoveWorktree(wt LinkedWorktree, discard bool) (Removal, error) {
+	if !GitAvailable() {
+		return builtinRemoveWorktree(wt, discard)
+	}
 	if err := CheckRemovable(wt, discard); err != nil {
 		return Removal{}, err
 	}
@@ -367,7 +373,16 @@ func RemoveWorktree(wt LinkedWorktree, discard bool) (Removal, error) {
 // a branch one of them held can be opened in a worktree again.
 func PruneWorktrees(dir string) error {
 	if !GitAvailable() {
-		return nil
+		_, _, common, err := worktreeRepository(dir)
+		if err != nil {
+			return err
+		}
+		unlock, err := lockBuiltinWorktrees(common)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		return pruneBuiltinWorktrees(common)
 	}
 	_, err := runGit(dir, "worktree", "prune")
 	return err

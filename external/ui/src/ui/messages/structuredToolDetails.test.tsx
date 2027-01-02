@@ -128,3 +128,42 @@ test("a memory listing of the root has a heading", () => {
   const withPath = card("coddy_memory_list", { path: "global:notes" }, "");
   expect(headingText(withPath)).toContain("global:notes");
 });
+
+test("git tool keeps network destination and arguments out of its heading", () => {
+  const args = {
+    action: "push",
+    branch: "topic",
+    url: "https://example.test/repo",
+    message: "private message",
+    staged: false,
+    limit: 3,
+  };
+  const el = card("git_tool", args, "done");
+  expect(headingText(el)).toContain("push");
+  expect(headingText(el)).toContain("topic");
+  expect(headingText(el)).not.toContain(args.url);
+  expect(headingText(el)).not.toContain(args.message);
+  expect(el.textContent).toContain(args.url);
+  expect(el.textContent).toContain(args.message);
+  expect(el.textContent).toContain("false");
+  expect(el.textContent).toContain("3");
+});
+
+test("git tool localizes actions and shows paths and revision", () => {
+  setLocale("ru");
+  const el = card("git_tool", {
+    action: "add",
+    paths: ["src/a.ts", "src/b.ts"],
+    revision: "HEAD",
+  });
+  expect(headingText(el)).toContain("добавление");
+  expect(el.textContent).toContain("src/a.ts");
+  expect(el.textContent).toContain("src/b.ts");
+  expect(el.textContent).toContain("HEAD");
+});
+
+test("git tool preserves patch lines and indentation", () => {
+  const patch = "@@ -1 +1 @@\n-  old\n+  new";
+  const el = card("git_tool", { action: "diff" }, patch);
+  expect(el.querySelector("pre")?.textContent).toBe(patch);
+});

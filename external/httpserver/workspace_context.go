@@ -555,7 +555,7 @@ func (s *Server) applyBranchSwitch(ctx context.Context, st *session.State, branc
 	}
 	branch = strings.TrimSpace(branch)
 	if useWorktree {
-		path, _, err := gitws.EnsureWorktree(info.RepoRoot, branch)
+		path, _, err := gitws.EnsureWorktree(cwd, branch)
 		if err != nil {
 			return http.StatusConflict, err
 		}

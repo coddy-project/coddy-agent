@@ -28,9 +28,9 @@ import (
 // the API client, and by 100 KB from 2_000_000 when main sat 49 bytes under
 // it and the line number gutter of the edits window's diffs needed 279. Vite
 // 8.4 increases the entry further; issue #568 tracks reducing the initial
-// bundle. The rendererMarkers check still catches either renderer regardless
-// of its size.
-const appJSBudget = 2_500_000
+// bundle. Project archives and Git tool cards took the entry past 2_500_000.
+// The rendererMarkers check still catches either renderer regardless of size.
+const appJSBudget = 3_000_000
 
 // systemChunkBudget is the most the System tab's chunk may weigh: the page, its
 // charts and the formatting of the status document, which only that tab uses.

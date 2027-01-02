@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/go-git/go-git/v5/plumbing"
 )
 
 // OwnWork says what wt holds of its own that removing it would lose, or ""
@@ -60,6 +62,23 @@ func HoldsNothing(wt LinkedWorktree) (bool, error) {
 // commitsOfItsOwn counts the commits of rev that no branch other than branch,
 // no remote branch and no tag holds: what deleting branch would lose.
 func commitsOfItsOwn(dir, branch, rev string) (int, error) {
+	if !GitAvailable() {
+		repo, err := openRepo(dir)
+		if err != nil {
+			return 0, err
+		}
+		var tip plumbing.Hash
+		if rev == "HEAD" {
+			tip, err = builtinCommitOf(repo, plumbing.HEAD)
+		} else {
+			tip = plumbing.NewHash(rev)
+		}
+		if err != nil {
+			return 0, err
+		}
+		commits, err := builtinUniqueCommits(repo, tip, branch, false, false)
+		return len(commits), err
+	}
 	// --exclude drops the branch itself from the --branches that follows; a
 	// branch name holds none of the characters a glob would read.
 	out, err := runGit(dir, "rev-list", "--count", rev, "--not", "--exclude="+branch, "--branches", "--remotes", "--tags")
@@ -71,11 +90,17 @@ func commitsOfItsOwn(dir, branch, rev string) (int, error) {
 
 // BranchTip names the commit the local branch points at.
 func BranchTip(dir, branch string) (string, error) {
+	if !GitAvailable() {
+		return builtinTip(dir, plumbing.NewBranchReferenceName(branch))
+	}
 	return runGit(dir, "rev-parse", "--verify", "-q", "refs/heads/"+branch+"^{commit}")
 }
 
 // HeadOf names the commit HEAD of the checkout at dir is on.
 func HeadOf(dir string) (string, error) {
+	if !GitAvailable() {
+		return builtinTip(dir, plumbing.HEAD)
+	}
 	return runGit(dir, "rev-parse", "--verify", "-q", "HEAD^{commit}")
 }
 
@@ -99,4 +124,16 @@ func deleteBranchIfHeld(dir, branch string) (deleted bool, kept string) {
 		return false, fmt.Sprintf("branch %s stays: %v", branch, err)
 	}
 	return true, ""
+}
+
+func builtinTip(dir string, name plumbing.ReferenceName) (string, error) {
+	repo, err := openRepo(dir)
+	if err != nil {
+		return "", err
+	}
+	tip, err := builtinCommitOf(repo, name)
+	if err != nil {
+		return "", err
+	}
+	return tip.String(), nil
 }

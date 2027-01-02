@@ -202,7 +202,7 @@ Everything a child may do is derived from the parent at spawn time and can only 
 
 ## A worktree of its own
 
-A child works in the parent's folder unless isolation says otherwise, so its edits land next to the parent's and next to those of every other child running in parallel. With `isolation: worktree` in its definition, or `"isolation":"worktree"` in the `spawn_agent` call, the child works in a git worktree of its own:
+A child works in the parent's folder unless isolation says otherwise, so its edits land next to the parent's and next to those of every other child running in parallel. With `isolation: worktree` in its definition, or `"isolation":"worktree"` in the `spawn_agent` call, the child works in a git worktree of its own. If the `git` executable is absent, Coddy creates the worktree through its built-in backend:
 
 - the worktree is created under the main checkout's `.coddy/worktrees/` on a new branch `subagent/<name>-<id>` (the end of the child session id), at the commit the parent's checkout is on, with no fetch and no `origin` needed. The parent's uncommitted changes are not there. The files the main checkout's `.worktreeinclude` names are copied in ([Files git does not carry](worktrees.md#files-git-does-not-carry));
 - a parent working in a subfolder of its checkout hands the child the same subfolder of the worktree. The child's rules, skills and MCP servers are those of that folder, and what the main checkout approved holds there ([What a worktree shares with its main checkout](worktrees.md#what-a-worktree-shares-with-its-main-checkout));

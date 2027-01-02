@@ -2,7 +2,6 @@ package gitws
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,9 +23,6 @@ func TestCreateAndSwitchWithoutGit(t *testing.T) {
 	}
 	if err := CreateAndSwitch(dir, "main"); err == nil {
 		t.Fatal("replaced an existing branch")
-	}
-	if _, err := History(context.Background(), dir, 0, 100); !errors.Is(err, ErrNeedsGitBinary) {
-		t.Fatalf("history error = %v", err)
 	}
 }
 

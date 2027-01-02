@@ -416,10 +416,9 @@ test.each(["cursor", "acp"])(
 
 test("a missing Cursor CLI does not start login and preserves a custom ACP executable", () => {
   const form = structuredClone(schema);
-  form.properties!.providers!.items!.properties!.api_base = {
-    type: "string",
-    title: "API base",
-  };
+  const fields = form.properties!.providers!.items!.properties!;
+  fields.api_base = { type: "string", title: "API base" };
+  fields.timeout_ms = { type: "integer", title: "Timeout" };
   stubProviderModels();
   const view = (custom: boolean) => (
     <CapabilitiesContext.Provider value={{ cursor: "missing" }}>
@@ -442,9 +441,18 @@ test("a missing Cursor CLI does not start login and preserves a custom ACP execu
   const { rerender } = render(view(false));
   fireEvent.click(screen.getByTestId("settings-master-item-0"));
   expect(screen.queryByTestId("cursor-auth-field")).toBeNull();
-  expect(screen.getByText(/required executable/)).toBeVisible();
+  const warning = screen.getByText(/required executable/);
+  const advanced = screen.getByTestId("settings-group-advanced-toggle");
+  expect(warning).toBeVisible();
+  expect(
+    warning.compareDocumentPosition(advanced) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(advanced);
+  expect(warning).toBeVisible();
   expect(screen.queryByTestId("provider-models")).toBeNull();
   rerender(view(true));
+  expect(screen.queryByText(/required executable/)).toBeNull();
   expect(screen.getByTestId("provider-models")).toBeVisible();
 });
 

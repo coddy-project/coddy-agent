@@ -666,3 +666,17 @@ test("config calls preview the key or the staged commands, not their JSON", () =
     buildToolCallPreview({ title: "config_commit", argsText: "{}" }),
   ).toMatchObject({ kind: "action" });
 });
+
+test("git approval shows the network destination and hides it from the compact target", () => {
+  const args = {
+    action: "push",
+    branch: "topic",
+    url: "https://example.test/repo",
+    message: "private message",
+  };
+  const context = { title: "git_tool", argsText: JSON.stringify(args) };
+  expect(toolCallTargetText(context)).toContain("topic");
+  expect(toolCallTargetText(context)).not.toContain(args.url);
+  expect(toolCallTargetText(context)).not.toContain(args.message);
+  expect(JSON.stringify(buildToolCallPreview(context))).toContain(args.url);
+});

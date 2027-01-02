@@ -43,6 +43,7 @@ import { choiceProps, useChoicePopup } from "./useChoicePopup";
 import {
   capabilityBlocked,
   capabilityOf,
+  gitHistoryStatus,
   useCapabilities,
   worktreeRestriction,
   CapabilitiesRetryContext,
@@ -86,12 +87,12 @@ export function WorkspaceChips(props: Props) {
   const retryCapabilities = useContext(CapabilitiesRetryContext);
   const gitStatus = capabilityOf(capabilities, "git");
   const worktreeStatus = capabilityOf(capabilities, "worktree");
-  const gitCliStatus = capabilityOf(capabilities, "gitCli");
+  const historyStatus = gitHistoryStatus(capabilities);
   const unavailable =
     capabilities.status === "loading" || capabilities.status === "failed"
       ? capabilities.status
       : null;
-  const gitCliBlocked = !!unavailable || capabilityBlocked(gitCliStatus);
+  const historyBlocked = !!unavailable || capabilityBlocked(historyStatus);
   const gitBlocked = !!unavailable || capabilityBlocked(gitStatus);
   const worktreeBlocked = gitBlocked || capabilityBlocked(worktreeStatus);
   const pickRestriction = worktreeRestriction(capabilities, props.worktreePref);
@@ -435,13 +436,13 @@ export function WorkspaceChips(props: Props) {
                         </span>
                       ) : null}
                     </div>
-                    {worktreeBlocked || gitCliBlocked ? (
+                    {worktreeBlocked || historyBlocked ? (
                       <div className="workspace-branch-warning" role="status">
                         {worktreeStatus === "missing" &&
-                        gitCliStatus === "missing"
+                        historyStatus === "missing"
                           ? t("capability.gitMissing")
                           : t(
-                              `capability.${worktreeBlocked ? worktreeStatus : gitCliStatus}`,
+                              `capability.${worktreeBlocked ? worktreeStatus : historyStatus}`,
                             )}
                       </div>
                     ) : null}
@@ -555,10 +556,10 @@ export function WorkspaceChips(props: Props) {
                       type="button"
                       data-choice-action
                       className="mode-item workspace-git-action"
-                      disabled={gitCliBlocked}
+                      disabled={historyBlocked}
                       title={
-                        gitCliBlocked
-                          ? t(`capability.${unavailable ?? gitCliStatus}`)
+                        historyBlocked
+                          ? t(`capability.${unavailable ?? historyStatus}`)
                           : undefined
                       }
                       onClick={() => {
@@ -590,7 +591,7 @@ export function WorkspaceChips(props: Props) {
           onClose={closeGitDialog}
         />
       ) : null}
-      {!gitBlocked && !gitCliBlocked && gitDialog === "graph" ? (
+      {!gitBlocked && !historyBlocked && gitDialog === "graph" ? (
         <GitGraphDialog path={ctx.path} onClose={closeGitDialog} />
       ) : null}
       <WorkspaceFolderModal

@@ -31,27 +31,24 @@ import (
 // openRepo opens the repository holding dir, following a `.git` file into a
 // linked worktree and the commondir behind it the way git itself does.
 func openRepo(dir string) (*git.Repository, error) {
-	gitDir, commonDir, linked := gitDirs(dir)
-	if !linked || gitDir == commonDir {
+	gitDir, commonDir, ok := gitDirs(dir)
+	if !ok {
+		return git.PlainOpen(dir)
+	}
+	if gitDir == commonDir {
 		return git.PlainOpenWithOptions(dir, &git.PlainOpenOptions{DetectDotGit: true})
 	}
-	// go-git v5.19.2's common-directory discovery leaves commondir open.
-	// Reuse the paths gitDirs already read and closed, so Windows can remove
-	// or replace the worktree immediately after a repository operation.
 	root, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	for {
-		if _, err := os.Stat(filepath.Join(root, ".git")); err == nil {
-			break
-		}
-		parent := filepath.Dir(root)
-		if parent == root {
-			return nil, git.ErrRepositoryNotExists
-		}
-		root = parent
+	root, _, ok = nearestDotGit(root)
+	if !ok {
+		return nil, git.ErrRepositoryNotExists
 	}
+	// go-git v5.19.2's common-directory discovery leaves commondir open.
+	// Reuse the paths gitDirs already read and closed, so Windows can remove
+	// or replace the worktree immediately after a repository operation.
 	fs := dotgit.NewRepositoryFilesystem(osfs.New(gitDir), osfs.New(commonDir))
 	return git.Open(filesystem.NewStorage(fs, cache.NewObjectLRUDefault()), osfs.New(root))
 }
@@ -114,13 +111,13 @@ func gitDirs(dir string) (gitDir, commonDir string, ok bool) {
 		// git dir that is its own common dir.
 		return "", "", false
 	}
-	return gitDir, commonDir, true
+	return filepath.Clean(gitDir), filepath.Clean(commonDir), true
 }
 
 // headRefBranch reads a git dir's HEAD file and reports the branch it names,
 // empty when HEAD is detached or unreadable.
 func headRefBranch(gitDir string) string {
-	body, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	body, err := readSmallFile(filepath.Join(gitDir, "HEAD"), pointerFileLimit)
 	if err != nil {
 		return ""
 	}
@@ -148,43 +145,72 @@ func builtinWorktrees(commonDir string) []Worktree {
 			Main:   true,
 		})
 	}
-	admin := filepath.Join(commonDir, "worktrees")
-	entries, err := os.ReadDir(admin)
-	if err != nil {
-		return list
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		wtDir := filepath.Join(admin, e.Name())
-		// gitdir names the .git file inside the checkout, so its parent is
-		// the worktree's own root. Unreadable entries are skipped: a pruned
-		// or half-written worktree must not blank the whole listing.
-		body, err := os.ReadFile(filepath.Join(wtDir, "gitdir"))
-		if err != nil {
-			continue
-		}
-		dotGit := strings.TrimSpace(string(body))
-		if !filepath.IsAbs(dotGit) {
-			dotGit = filepath.Join(wtDir, dotGit)
-		}
-		list = append(list, Worktree{
-			Path:   filepath.Dir(dotGit),
-			Branch: headRefBranch(wtDir),
-		})
+	for _, entry := range builtinWorktreeEntries(commonDir) {
+		list = append(list, entry.Worktree)
 	}
 	return list
+}
+
+type builtinWorktreeEntry struct {
+	Worktree
+	admin string
+}
+
+func builtinWorktreeEntries(common string) []builtinWorktreeEntry {
+	root := filepath.Join(common, "worktrees")
+	if info, err := os.Lstat(root); err != nil || !info.IsDir() {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var worktrees []builtinWorktreeEntry
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		admin := filepath.Join(root, entry.Name())
+		storedCommon, ok := worktreePointer(admin, "commondir")
+		if !ok || storedCommon != common {
+			continue
+		}
+		dotGit, ok := worktreePointer(admin, "gitdir")
+		if !ok || filepath.Base(dotGit) != ".git" {
+			continue
+		}
+		_, err := os.Lstat(filepath.Join(admin, "locked"))
+		worktrees = append(worktrees, builtinWorktreeEntry{Worktree: Worktree{
+			Path: filepath.Dir(dotGit), Branch: headRefBranch(admin), Locked: !os.IsNotExist(err),
+		}, admin: admin})
+	}
+	return worktrees
+}
+
+func worktreePointer(admin, name string) (string, bool) {
+	body, err := readSmallFile(filepath.Join(admin, name), pointerFileLimit)
+	if err != nil {
+		return "", false
+	}
+	path := strings.TrimSpace(string(body))
+	if path == "" || strings.ContainsAny(path, "\n\r\x00") {
+		return "", false
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(admin, path)
+	}
+	return filepath.Clean(path), true
 }
 
 // builtinBaseBranch reads origin/HEAD without contacting the remote, like the
 // git path's `symbolic-ref` call.
 func builtinBaseBranch(repo *git.Repository) string {
-	ref, err := repo.Reference(plumbing.NewRemoteHEADReferenceName("origin"), true)
-	if err != nil {
+	ref, err := repo.Reference(plumbing.NewRemoteHEADReferenceName("origin"), false)
+	if err != nil || ref.Type() != plumbing.SymbolicReference {
 		return ""
 	}
-	return strings.TrimPrefix(ref.Name().String(), "refs/remotes/origin/")
+	branch, _ := strings.CutPrefix(ref.Target().String(), "refs/remotes/origin/")
+	return branch
 }
 
 // builtinDescribe is Describe without the git binary: the worktree root comes

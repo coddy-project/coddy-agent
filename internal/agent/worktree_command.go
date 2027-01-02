@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -214,9 +213,6 @@ func (a *Agent) worktreeCommandReply(ctx context.Context, c worktreeCommand) str
 // worktree_list answers the model).
 func worktreeStatus(env *tools.Env) string {
 	listing, err := tools.ListWorktrees(env)
-	if errors.Is(err, gitws.ErrNeedsGitBinary) {
-		return fmt.Sprintf("The chat works in %s; /worktree %s.\n\n%s", env.CWD, gitws.ErrNeedsGitBinary, worktreeUsage)
-	}
 	if err != nil {
 		return fmt.Sprintf("The chat works in %s, which is not in a git repository.\n\n%s", env.CWD, worktreeUsage)
 	}

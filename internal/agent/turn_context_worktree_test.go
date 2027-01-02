@@ -34,7 +34,7 @@ func TestPromptCacheWebUIWorktreeGuidanceWithoutGit(t *testing.T) {
 	for _, tc := range []struct {
 		cwd  string
 		want bool
-	}{{main, false}, {linked, true}, {t.TempDir(), false}} {
+	}{{main, true}, {linked, true}, {t.TempDir(), false}} {
 		st.SetCWD(tc.cwd)
 		sys := a.buildSystemPromptParts("agent", nil, nil)
 		runtime := a.buildTurnRuntimeContext(sys)

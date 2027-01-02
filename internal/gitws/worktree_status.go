@@ -37,7 +37,7 @@ type WorktreeStatus struct {
 // checkout and origin's default branch. It only reads.
 func ListWorktreeStatus(dir string) (mainCheckout, base string, list []WorktreeStatus, err error) {
 	if !GitAvailable() {
-		return "", "", nil, fmt.Errorf("list the worktrees of %s: %w", dir, ErrNeedsGitBinary)
+		return builtinListWorktreeStatus(dir)
 	}
 	worktrees := listWorktrees(dir)
 	if len(worktrees) == 0 {

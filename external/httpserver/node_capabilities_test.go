@@ -25,7 +25,7 @@ func TestNodeCapabilities(t *testing.T) {
 	ts := newStatusTestServer(t, cfg, nil)
 	got, _ := readInfo(t, ts)["capabilities"].(map[string]any)
 	for key, want := range map[string]string{
-		"shell": "missing", "terminal": "missing", "git": "available", "gitCli": "missing", "worktree": "missing",
+		"shell": "missing", "terminal": "missing", "git": "available", "gitCli": "missing", "gitHistory": "available", "worktree": "available",
 		"acp": "unknown", "cursor": "missing", "pi": "missing", "providerLogin": "available", "attention": "available",
 		"sessionZip": "available", "projectZip": "unsupported", "hostCredentials": "unsupported", "remoteForward": "unsupported",
 	} {
@@ -47,7 +47,7 @@ func TestNodeCapabilities(t *testing.T) {
 	}
 	info := readInfo(t, ts)
 	got, _ = info["capabilities"].(map[string]any)
-	for _, key := range []string{"shell", "terminal", "gitCli", "worktree", "cursor", "pi"} {
+	for _, key := range []string{"shell", "terminal", "gitCli", "gitHistory", "worktree", "cursor", "pi"} {
 		if got[key] != "available" {
 			t.Errorf("installed: %s = %v, want available", key, got[key])
 		}

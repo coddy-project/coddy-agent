@@ -159,17 +159,25 @@ func TestBuiltinLinkedWorktreeReleasesCommonDirectoryFile(t *testing.T) {
 	}
 }
 
-// Opening a worktree needs `git worktree add`, which the built-in
-// implementation does not have: it says so instead of half-building one.
 func TestEnsureWorktreeWithoutGitBinary(t *testing.T) {
 	dir := initRepo(t)
 	hideGitBinary(t)
 	path, created, err := EnsureWorktree(dir, "feature/login")
-	if !errors.Is(err, ErrNeedsGitBinary) {
-		t.Fatalf("EnsureWorktree = %q, %t, %v; want ErrNeedsGitBinary", path, created, err)
+	if err != nil || !created {
+		t.Fatalf("EnsureWorktree = %q, %t, %v; want a new worktree", path, created, err)
 	}
-	if _, statErr := os.Stat(WorktreesRoot(dir)); !os.IsNotExist(statErr) {
-		t.Fatalf("the worktrees folder was created anyway: %v", statErr)
+	if got := mustGit(t, path, "symbolic-ref", "HEAD"); got != "refs/heads/feature/login" {
+		t.Fatalf("linked HEAD = %q", got)
+	}
+	if main, ok := MainCheckoutFolder(path); !ok || !samePath(main, dir) {
+		t.Fatalf("MainCheckoutFolder = %q, %t", main, ok)
+	}
+	if got := mustGit(t, dir, "worktree", "list", "--porcelain"); !strings.Contains(got, "worktree "+filepath.ToSlash(path)) {
+		t.Fatalf("Git does not list the built-in worktree: %s", got)
+	}
+	mustGit(t, dir, "remote", "remove", "origin")
+	if again, created, err := EnsureWorktree(path, "feature/login"); err != nil || created || again != path {
+		t.Fatalf("offline reopen = %q, %t, %v", again, created, err)
 	}
 }
 

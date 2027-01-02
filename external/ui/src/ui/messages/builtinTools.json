@@ -48,6 +48,7 @@
   "edit",
   "git_branch_create",
   "git_branch_list",
+  "git_tool",
   "glob",
   "grep",
   "http_request",

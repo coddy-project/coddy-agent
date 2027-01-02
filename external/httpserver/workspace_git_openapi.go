@@ -8,7 +8,7 @@ func workspaceGraphOpenAPI() map[string]interface{} {
 	return map[string]interface{}{
 		"summary":     "Read the Git commit graph",
 		"operationId": "coddyWorkspaceGraphGet",
-		"description": "Read-only topological history of the repository's branches, remote branches and tags, plus HEAD, including a detached HEAD; stash and notes are left out. Requires the git executable. No fetch. Returns an empty array for an unborn repository. A read is bounded to 20 seconds and gives 400 when it runs over. Path overrides the session folder as in workspace/context. Offset pagination should be restarted with offset 0 after repository changes.",
+		"description": "Read-only topological history of the repository's branches, remote branches and tags, plus HEAD, including a detached HEAD; stash and notes are left out. Uses the system git executable when available and the built-in backend otherwise. Check capabilities.gitHistory in /coddy/info, not gitCli. No fetch. Returns an empty array for an unborn repository. A read is bounded to 20 seconds and gives 400 when it runs over. Path overrides the session folder as in workspace/context. Offset pagination should be restarted with offset 0 after repository changes.",
 		"parameters": []interface{}{
 			map[string]interface{}{"name": "path", "in": "query", "schema": str},
 			map[string]interface{}{"name": "X-Coddy-Session-ID", "in": "header", "schema": str},

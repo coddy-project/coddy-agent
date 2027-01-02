@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
+	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 )
 
 // WorktreeIncludeFile names, at the root of a main checkout and in .gitignore
@@ -28,8 +30,8 @@ const WorktreeIncludeFile = ".worktreeinclude"
 // whose .gitignore does not cover it (an older branch, an ignore rule not yet
 // committed) never gets a copy git would offer to commit. A file git tracks is
 // never copied (the branch has its own), nor an untracked file git does not
-// ignore, a link, or a file the worktree already has. No include file, or no
-// git binary, copies nothing.
+// ignore, a link, or a file the worktree already has. Without an include file
+// nothing is copied.
 func CopyWorktreeIncludes(main, worktree string) ([]string, error) {
 	files, err := includedFiles(main, filepath.Join(main, WorktreeIncludeFile))
 	if err != nil || len(files) == 0 {
@@ -184,13 +186,13 @@ func makeParents(src, dst *os.Root, dir string, made map[string]os.FileMode) (bo
 // includedFiles lists, relative to dir in slash form and sorted, the files of
 // the checkout at dir that the include file (in .gitignore syntax) names and
 // that git ignores there: untracked regular paths, never a folder git did not
-// enter. No include file, or no git binary, lists nothing.
+// enter. Without an include file, nothing is listed.
 func includedFiles(dir, include string) ([]string, error) {
 	if fi, err := os.Lstat(include); err != nil || !fi.Mode().IsRegular() {
 		return nil, nil
 	}
 	if !GitAvailable() {
-		return nil, nil
+		return builtinIncludedFiles(dir, include)
 	}
 	// The untracked files the include file names, then those of them git
 	// ignores: both lists are git's own reading of the patterns.
@@ -216,6 +218,20 @@ func includedFiles(dir, include string) ([]string, error) {
 func ignoredIn(dir string, rels []string) ([]string, error) {
 	if len(rels) == 0 {
 		return nil, nil
+	}
+	if !GitAvailable() {
+		ignore, err := loadWorktreeIgnore(dir)
+		if err != nil {
+			return nil, err
+		}
+		var files []string
+		for _, rel := range rels {
+			if ignore.matches(rel) {
+				files = append(files, rel)
+			}
+		}
+		sort.Strings(files)
+		return files, nil
 	}
 	ignored, code, err := runGitStdin(dir, []byte(strings.Join(rels, "\x00")+"\x00"), "check-ignore", "--stdin", "-z")
 	if err != nil && code != 1 { // 1: none of them is ignored
@@ -343,4 +359,129 @@ func runGitStdin(dir string, stdin []byte, args ...string) ([]byte, int, error) 
 		return out, code, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return out, 0, nil
+}
+
+// builtinIncludedFiles reads include candidates only from this checkout.
+// A nested repository may have its own ignore policy and files; skip it.
+func builtinIncludedFiles(dir, include string) ([]string, error) {
+	patterns, err := worktreePatterns(include, nil)
+	if err != nil || len(patterns) == 0 {
+		return nil, err
+	}
+	matcher := gitignore.NewMatcher(patterns)
+	ignore, err := loadWorktreeIgnore(dir)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	err = filepath.WalkDir(dir, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || name == dir {
+			return err
+		}
+		if entry.Name() == ".git" {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			if name == WorktreesRoot(dir) {
+				return filepath.SkipDir
+			}
+			if _, err := os.Lstat(filepath.Join(name, ".git")); !os.IsNotExist(err) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() && entry.Type()&os.ModeSymlink == 0 {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, name)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if safeRelative(rel) && matcher.Match(strings.Split(rel, "/"), false) && ignore.matches(rel) {
+			files = append(files, rel)
+		}
+		return nil
+	})
+	sort.Strings(files)
+	return files, err
+}
+
+type worktreeIgnore struct {
+	root     string
+	tracked  map[string]bool
+	patterns map[string][]gitignore.Pattern
+}
+
+func loadWorktreeIgnore(dir string) (*worktreeIgnore, error) {
+	repo, err := openRepo(dir)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return nil, err
+	}
+	tracked := map[string]bool{}
+	for _, entry := range idx.Entries {
+		tracked[entry.Name] = true
+	}
+	return &worktreeIgnore{root: dir, tracked: tracked, patterns: map[string][]gitignore.Pattern{"": builtinExcludePatterns(dir)}}, nil
+}
+
+func builtinExcludePatterns(dir string) []gitignore.Pattern {
+	patterns := globalExcludes()
+	if _, common, ok := gitDirs(dir); ok {
+		if local := excludesFileOf(filepath.Join(common, "config")); local != "" {
+			if !filepath.IsAbs(local) {
+				local = filepath.Join(dir, local)
+			}
+			patterns, _ = worktreePatterns(local, nil)
+		}
+		if info, err := worktreePatterns(filepath.Join(common, "info", "exclude"), nil); err == nil {
+			patterns = append(patterns, info...)
+		}
+	}
+	return patterns
+}
+
+func worktreePatterns(file string, domain []string) ([]gitignore.Pattern, error) {
+	body, err := readSmallFile(file, configFileLimit)
+	if err != nil {
+		return nil, err
+	}
+	var patterns []gitignore.Pattern
+	for line := range strings.SplitSeq(string(body), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "#") {
+			patterns = append(patterns, gitignore.ParsePattern(line, domain))
+		}
+	}
+	return patterns, nil
+}
+
+func (i *worktreeIgnore) matches(rel string) bool {
+	if !safeRelative(rel) || i.tracked[rel] {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	var patterns []gitignore.Pattern
+	patterns = append(patterns, i.patterns[""]...)
+	for n := range parts {
+		dir := strings.Join(parts[:n], "/")
+		key := dir + "/.gitignore"
+		local, ok := i.patterns[key]
+		if !ok {
+			local, _ = worktreePatterns(filepath.Join(i.root, filepath.FromSlash(dir), ".gitignore"), parts[:n:n])
+			i.patterns[key] = local
+		}
+		patterns = append(patterns, local...)
+		if gitignore.NewMatcher(patterns).Match(parts[:n+1], n < len(parts)-1) {
+			return true
+		}
+	}
+	return false
 }
