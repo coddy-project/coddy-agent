@@ -34,6 +34,10 @@ Feature: The views of a chat
     And the start screen opens on the folder and the worktree choice remembered in this browser
     And the start screen shows the branch the folder is on now
 
+  Scenario: The folder stays usable while workspace details load
+    Then switching chats keeps the new folder available before its workspace context arrives
+    And a new chat offers the folder picker before its workspace context arrives
+
   Scenario: Starting another chat after working in a linked worktree
     Then a new chat restores the main checkout instead of a remembered worktree
 

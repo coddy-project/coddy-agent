@@ -291,6 +291,137 @@ test("the folder chip opens Files for the desktop chat and follows browser histo
   });
 });
 
+async function switchWhileContextLoads(branch?: string) {
+  useRealChatScreen = true;
+  const other = "sess_notes";
+  const cwd = "/work/notes";
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.startsWith("/coddy/sessions?")) {
+      return json({
+        sessions: [
+          { id: SID, cwd: "/work/code" },
+          { id: other, cwd },
+        ],
+      });
+    }
+    if (path.startsWith(`/coddy/sessions/${SID}/messages`)) {
+      return json({
+        session_id: SID,
+        messages: [{ role: "user", content: "First chat" }],
+      });
+    }
+    if (path.startsWith(`/coddy/sessions/${other}/messages`)) {
+      return json({
+        session_id: other,
+        messages: [{ role: "user", content: "Second chat" }],
+      });
+    }
+    if (path.startsWith("/coddy/workspace/context")) {
+      if (new Headers(init?.headers).get("X-Coddy-Session-ID") === other) {
+        await pending;
+        return json({
+          path: "/work/journal",
+          name: "journal",
+          is_git_repo: !!branch,
+          branch,
+          is_worktree: false,
+        });
+      }
+      return json({
+        path: "/work/code",
+        name: "code",
+        is_git_repo: true,
+        branch: "main",
+      });
+    }
+    return baseFetch(input, init);
+  });
+  mountAt(chatHash);
+  await screen.findByTestId("workspace-bar-branch");
+  await act(async () => {
+    window.location.hash = `#/s/${other}`;
+  });
+  await screen.findByText("Second chat");
+  const chip = screen.getByTestId("workspace-bar-repo");
+  expect(chip).toHaveAttribute("title", cwd);
+  expect(chip).toHaveTextContent("notes");
+  expect(screen.queryByTestId("workspace-bar-branch")).toBeNull();
+  expect(screen.queryByTestId("chat-views-files")).toBeNull();
+  fireEvent.click(chip);
+  expect(window.location.hash).toBe(`#/s/${other}/files`);
+  await act(async () => release());
+  await waitFor(() => expect(chip).toHaveAttribute("title", "/work/journal"));
+  expect(chip).toHaveTextContent("journal");
+  expect(screen.getByTestId("workspace-bar-repo")).toBe(chip);
+  expect(screen.queryByTestId("chat-views-files")).toBeNull();
+}
+
+test("switching chats keeps the new folder available before its workspace context arrives", async () => {
+  await switchWhileContextLoads();
+  expect(screen.queryByTestId("workspace-bar-branch")).toBeNull();
+});
+
+test("the branch after switching belongs to the new chat", async () => {
+  await switchWhileContextLoads("feature/journal");
+  expect(screen.getByTestId("workspace-bar-branch")).toHaveTextContent(
+    "feature/journal",
+  );
+});
+
+test("Files stays available by session ID when the folder is unknown and context fails", async () => {
+  useRealChatScreen = true;
+  fetchMock.mockImplementation(async (input, init) => {
+    const path = String(input);
+    if (path.startsWith(`/coddy/sessions/${SID}/messages`)) {
+      return json({
+        session_id: SID,
+        messages: [{ role: "user", content: "Check my files" }],
+      });
+    }
+    if (path.startsWith("/coddy/workspace/context")) return json({}, 503);
+    return baseFetch(input, init);
+  });
+  mountAt(chatHash);
+  const chip = await screen.findByTestId("workspace-bar-repo");
+  expect(chip).toHaveAccessibleName(t("files.showTree"));
+  expect(screen.queryByTestId("chat-views-files")).toBeNull();
+  fireEvent.click(chip);
+  expect(await screen.findByTestId("files-view")).toBeVisible();
+  expect(window.location.hash).toBe(`${chatHash}/files`);
+});
+
+test("a new chat offers the folder picker before its workspace context arrives", async () => {
+  useRealChatScreen = true;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  fetchMock.mockImplementation(async (input, init) => {
+    if (String(input).startsWith("/coddy/workspace/context")) {
+      await pending;
+      return json({
+        path: "/work/code",
+        name: "code",
+        is_git_repo: true,
+        branch: "main",
+      });
+    }
+    return baseFetch(input, init);
+  });
+  mountAt("");
+  const chip = screen.getByTestId("composer-workspace-chip");
+  fireEvent.click(chip);
+  expect(screen.getByTestId("workspace-open-folder")).toBeVisible();
+  expect(screen.queryByTestId("composer-branch-chip")).toBeNull();
+  await act(async () => release());
+  expect(await screen.findByTestId("composer-branch-chip")).toHaveTextContent(
+    "main",
+  );
+  expect(screen.getByTestId("composer-workspace-chip")).toBe(chip);
+  expect(screen.getByTestId("workspace-open-folder")).toBeVisible();
+});
+
 test("cancelled Draw navigation restores the node address", async () => {
   const nodeHash = `${boardHash}&node=card-1`;
   mountAt(nodeHash);

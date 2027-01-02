@@ -151,6 +151,8 @@ A running chat's branch control opens this read-only graph; it never switches th
 
 ### Bar over the composer
 
+The folder button works at every width while the workspace context loads or if the request fails. The plate shows the pending pick or the selected chat's folder from History, falling back to the action label when the path is unknown. This label never sets the request scope. The branch and worktree controls wait for the current workspace context.
+
 Before the chat starts the plate offers the workspace as a choice (**Workspace picks on the plate**, above). Once a chat runs, where it works is a fact rather than a choice, so the picks give way to a plate over the docked composer (**`WorkspaceBar.tsx`**, **`.workspace-bar`**, **`data-testid="workspace-bar"`**), the way Claude's app names the repository, the branch and the diff above its composer.
 
 - **Placement**: a plate cut like a queued message (**`.composer-queue-item`**: the glass panel's fill, border and blur, a **12px** radius), joined to the top edge of the composer card. **`Composer`** renders it through its **`cardTop`** slot right before the card, which then squares its top corners (**`composer-card--joined`**); the plate has the card's width and no bottom border, so the card's top border is the seam between them, and a message queue stacks above the pair. One line that never wraps: **12px** text at a **66%** text tint, **14px** between items, an item shrinking with an ellipsis before anything is pushed out. The icons sit on the middle of the lowercase letters and a pixel above it (**`top: -1px`**): the glyphs carry their ink low and read as sunk on the middle.
