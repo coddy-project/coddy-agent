@@ -99,14 +99,14 @@ test("the plate's first item lines up with the placeholder", () => {
   const top = css.slice(
     0,
     css.indexOf(
-      "@media (max-width: 599px), (any-hover: none) and (any-pointer: coarse) {\n  .workspace-bar {",
+      "@media (max-width: 1199px), (any-hover: none) and (any-pointer: coarse) {\n  .workspace-bar {",
     ),
   );
   expect(
     left(top, ".workspace-bar--pick") + padX(top, ".workspace-bar-pick,"),
   ).toBe(fieldLeft);
   const touchStart = css.indexOf(
-    "@media (max-width: 599px), (any-hover: none) and (any-pointer: coarse) {\n  .workspace-bar {",
+    "@media (max-width: 1199px), (any-hover: none) and (any-pointer: coarse) {\n  .workspace-bar {",
   );
   const touch = css.slice(touchStart, css.indexOf("\n}\n", touchStart));
   expect(

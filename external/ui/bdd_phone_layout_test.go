@@ -14,7 +14,6 @@ func TestWebUIPhoneFeature(t *testing.T) {
 	const layout = "src/ui/phoneLayoutCss.test.ts"
 	const nav = "src/ui/nav/NavRail.test.tsx"
 	const grid = "src/ui/layoutGridCss.test.ts"
-	const breakpoints = "src/ui/shellBreakpoint.test.ts"
 	const wrap = "src/ui/messages/transcriptWrapCss.test.ts"
 	const toolRow = "src/ui/messages/ToolCallMessage.test.tsx"
 	suite := godog.TestSuite{
@@ -32,8 +31,12 @@ func TestWebUIPhoneFeature(t *testing.T) {
 			sc.Step(`^a phone opening a file uses the compact bar before the transcript arrives$`, func() error {
 				return runVitestScenario(phoneChat, "a phone opening a file uses the compact bar before the transcript arrives")
 			})
-			sc.Step(`^on a phone reopening Files shows the tree and keeps remembered tabs$`, func() error {
-				return runVitestScenario("src/ui/files/FilesView.test.tsx", "on a phone reopening Files shows the tree and keeps remembered tabs")
+			sc.Step(`^on phones and tablets reopening Files shows the tree and keeps remembered tabs$`, func() error {
+				const file = "src/ui/files/FilesView.test.tsx"
+				if err := runVitestScenario(file, "at 390px reopening Files shows the tree and keeps remembered tabs"); err != nil {
+					return err
+				}
+				return runVitestScenario(file, "at 820px reopening Files shows the tree and keeps remembered tabs")
 			})
 			sc.Step(`^a new phone chat offers the folder menu before the workspace loads$`, func() error {
 				return runVitestScenario(phoneChat, "a new phone chat offers the folder menu before the workspace loads")
@@ -131,11 +134,8 @@ func TestWebUIPhoneFeature(t *testing.T) {
 			sc.Step(`^the start screen never widens the page$`, func() error {
 				return runVitestScenario(layout, "the start screen never widens the page the hero column is a track that cannot grow past its container")
 			})
-			sc.Step(`^the phone tier ends at 599px and the tablet tier starts at 600px$`, func() error {
-				if err := runVitestScenario(breakpoints, "the phone tier is the compact window class: up to 599px"); err != nil {
-					return err
-				}
-				return runVitestScenario(breakpoints, "the tiers come in order: phone, tablet, desktop, wide")
+			sc.Step(`^a tablet uses the phone chat tools and scrolls messages inside the chat$`, func() error {
+				return runVitestScenario(phoneChat, "a tablet uses the phone chat tools and scrolls messages inside the chat")
 			})
 			sc.Step(`^every width the stylesheet asks about is an edge of the grid or a threshold it lists$`, func() error {
 				for _, name := range []string{

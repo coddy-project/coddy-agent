@@ -30,13 +30,13 @@ test("inline artifact cards are compact cubes with low clamped file names", () =
 
 test("phone artifact cards retain an accessible action trigger", () => {
   expect(css).toMatch(
-    /@media \(max-width: 599px\)[\s\S]*\.tool-artifact-card\s*\{[^}]*width:\s*min\(118px, calc\(50vw - 28px\)\)/,
+    /@media \(max-width: 1199px\)[\s\S]*\.tool-artifact-card\s*\{[^}]*width:\s*min\(118px, calc\(50vw - 28px\)\)/,
   );
   expect(css).toMatch(
-    /@media \(max-width: 599px\)[\s\S]*\.tool-artifact-card\s*\{[^}]*height:\s*132px/,
+    /@media \(max-width: 1199px\)[\s\S]*\.tool-artifact-card\s*\{[^}]*height:\s*132px/,
   );
   expect(css).toMatch(
-    /@media \(max-width: 599px\)[\s\S]*\.inline-artifact-menu-trigger\s*\{[^}]*opacity:\s*1/,
+    /@media \(max-width: 1199px\)[\s\S]*\.inline-artifact-menu-trigger\s*\{[^}]*opacity:\s*1/,
   );
 });
 
@@ -78,7 +78,7 @@ test("the actions trigger mirrors the extension badge from the badge's numbers",
   expect(trigger).toMatch(/place-items:\s*center/);
   // A phone's trigger is a larger target and stays centred on the badge.
   expect(css).toMatch(
-    /@media \(max-width: 599px\)[\s\S]*\.tool-artifact-card\s*\{[^}]*--artifact-trigger-size:\s*32px/,
+    /@media \(max-width: 1199px\)[\s\S]*\.tool-artifact-card\s*\{[^}]*--artifact-trigger-size:\s*32px/,
   );
 });
 

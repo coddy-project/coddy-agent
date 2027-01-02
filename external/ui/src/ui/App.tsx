@@ -217,10 +217,7 @@ import { UpdateProvider } from "./update/UpdateProvider";
 const StatisticsView = lazy(() => import("./statistics/StatisticsView"));
 const DashboardView = lazy(() => import("./dashboard/DashboardView"));
 import { refreshDashboardConfig, useDashboardConfig } from "./dashboard/config";
-import {
-  phoneMaxWidthMediaQuery,
-  shellStackMaxWidthMediaQuery,
-} from "./shellBreakpoint";
+import { snapshotShellStack as isStackedShell } from "./shellBreakpoint";
 import { SwarmView } from "./swarm/SwarmView";
 import { probeSwarm } from "./swarm/api";
 import {
@@ -630,13 +627,6 @@ async function fetchJSON<T>(
 
 function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(16).slice(2)}`;
-}
-
-function isStackedShell(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia(shellStackMaxWidthMediaQuery).matches
-  );
 }
 
 const idleTabs = () => () => {};
@@ -4909,7 +4899,7 @@ export function App() {
     },
     // A canvas of the chat changed: the open boards read again. A page the
     // agent put on a .canvas file, or a file it opened, opens in the Files
-    // window on it, unless a window or a screen is up, and never on a phone,
+    // window on it, unless a window or a screen is up, and never on mobile,
     // where the chat stays and the tool card offers the file instead.
     canvasChanged: (event: CanvasChangedEvent) => {
       if (event.sessionId !== sessionId.trim()) return;
@@ -4921,7 +4911,7 @@ export function App() {
       )
         return;
       if (!event.file) return;
-      if (window.matchMedia?.(phoneMaxWidthMediaQuery).matches) return;
+      if (isStackedShell()) return;
       if (
         filesOpen ||
         changesViewerOpen ||
@@ -5777,10 +5767,7 @@ export function App() {
     }
     setSessionLoading(true);
     setActiveDraftId("");
-    const keepTasksOpen =
-      tasksOpen &&
-      sessionsOpen &&
-      !window.matchMedia(shellStackMaxWidthMediaQuery).matches;
+    const keepTasksOpen = tasksOpen && sessionsOpen && !isStackedShell();
     openSessionFromRoute(id, {
       historySidebar,
       tasksOpen: keepTasksOpen,

@@ -12,10 +12,7 @@ import {
 import { ChatScreen } from "./ChatScreen";
 import type { BackgroundTask } from "../tasks/types";
 import type { TranscriptItem } from "./types";
-import {
-  phoneMaxWidthMediaQuery,
-  shellStackMaxWidthMediaQuery,
-} from "../shellBreakpoint";
+import { shellStackMaxWidthMediaQuery } from "../shellBreakpoint";
 
 afterEach(() => cleanup());
 
@@ -1081,10 +1078,10 @@ test("the empty hero has no scroll-to-bottom button", () => {
 function stubPhoneTier() {
   const phone = Object.assign(new EventTarget(), { matches: true });
   vi.stubGlobal("matchMedia", (query: string) =>
-    query === phoneMaxWidthMediaQuery
+    query === shellStackMaxWidthMediaQuery
       ? phone
       : Object.assign(new EventTarget(), {
-          matches: query === shellStackMaxWidthMediaQuery,
+          matches: false,
         }),
   );
   return (matches: boolean) => {
@@ -1247,9 +1244,9 @@ test("a phone chat without VisualViewport uses innerHeight and follows only whil
   }
 });
 
-test("changing tier cancels pending writes to the old scrollport", () => {
-  const setPhone = stubPhoneTier();
-  setPhone(false);
+test("changing tier in Telegram cancels pending writes to the old scrollport", () => {
+  document.documentElement.dataset.telegramMiniApp = "true";
+  const setMobile = stubPhoneTier();
   const frames = fakeFrameClock();
   const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   try {
@@ -1261,7 +1258,7 @@ test("changing tier cancels pending writes to the old scrollport", () => {
       clientHeight: 400,
     });
     frames.advance(16); // One of the two document-follow frames is still pending.
-    setPhone(true);
+    setMobile(false);
     expect(viewport.scrollTop).toBe(800);
     frames.advance(16);
     expect(scrollTo).not.toHaveBeenCalled();
@@ -1273,13 +1270,14 @@ test("changing tier cancels pending writes to the old scrollport", () => {
     const jumpPosition = viewport.scrollTop;
     expect(jumpPosition).toBeGreaterThan(200);
     expect(jumpPosition).toBeLessThan(800);
-    setPhone(false);
+    setMobile(true);
     frames.advance(500);
     frames.advance(16);
     expect(viewport.scrollTop).toBe(jumpPosition);
     expect(scrollTo).toHaveBeenCalled();
   } finally {
     cleanup();
+    delete document.documentElement.dataset.telegramMiniApp;
     scrollTo.mockRestore();
     frames.restore();
     vi.unstubAllGlobals();

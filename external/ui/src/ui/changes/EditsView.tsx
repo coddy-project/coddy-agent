@@ -6,17 +6,11 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { useT } from "../i18n/I18nProvider";
 import { useEscapeCloses } from "../components/useEscapeCloses";
 import { useRightDockEscape } from "../components/useRightDock";
-import {
-  phoneMaxWidthMediaQuery,
-  serverSnapshotShellStack,
-  snapshotShellStack,
-  subscribeShellStack,
-} from "../shellBreakpoint";
+import { useFileTree } from "../files/useFileTree";
 import {
   IconExpand,
   IconMore,
@@ -138,15 +132,6 @@ function usePatches(
   return patches;
 }
 
-/** A phone shows the tree or the diffs, one at a time (styles/screens/_files-narrow.scss). */
-function onPhone(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia(phoneMaxWidthMediaQuery).matches
-  );
-}
-
 /** The last segment of the workspace folder, the way the window names it. */
 function folderName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
@@ -182,14 +167,13 @@ export function EditsView(props: {
   // Read as the window opens rather than at module load, so a choice made in
   // another tab is picked up.
   const [view, setView] = useState<DiffView>(readDiffViewCookie);
-  // A phone opens on the diffs; the tree switch brings the list over them.
-  const [treeOpen, setTreeOpen] = useState(() => !onPhone());
+  const { narrow, treeOpen, toggleTree, setMobileTree } = useFileTree();
   const [expandedWindow, setExpandedWindow] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [active, setActive] = useState("");
   const [, setViewedVersion] = useState(0);
-  // A file picked in the tree, scrolled to once the diffs are on screen (on a
-  // phone the tree gives way to them first).
+  // A file picked in the tree, scrolled to once the diffs are on screen (on
+  // mobile the tree gives way to them first).
   const [jump, setJump] = useState<{ path: string; seq: number } | null>(null);
 
   const sectionRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -206,11 +190,6 @@ export function EditsView(props: {
   // Two columns of code need width the stacked shell does not have, so the
   // narrow layout reads every diff inline and hides the choice rather than
   // offering one that makes the diff unreadable.
-  const narrow = useSyncExternalStore(
-    subscribeShellStack,
-    snapshotShellStack,
-    serverSnapshotShellStack,
-  );
   const effectiveView: DiffView = narrow ? "unified" : view;
 
   // Escape closes the window when nothing nearer took it: the confirmation
@@ -296,7 +275,7 @@ export function EditsView(props: {
       next.delete(path);
       return next;
     });
-    if (onPhone()) setTreeOpen(false);
+    setMobileTree(false);
     setJump((prev) => ({ path, seq: (prev?.seq ?? 0) + 1 }));
   };
 
@@ -422,7 +401,7 @@ export function EditsView(props: {
                 ? "changes.viewer.hideFiles"
                 : "changes.viewer.showFiles",
             )}
-            onClick={() => setTreeOpen((v) => !v)}
+            onClick={toggleTree}
           >
             <IconTree />
           </button>

@@ -89,7 +89,7 @@
 // First-run provider setup and the guided tour.
 @use "styles/onboarding";
 
-// The phone tier, after the stacked-shell rules it narrows.
+// Compact mobile controls, after the base stacked-shell rules.
 @use "styles/shell/phone";
 
 // The windows over the chat: Files, the canvas, the edits.

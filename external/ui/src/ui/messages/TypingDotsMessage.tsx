@@ -11,9 +11,9 @@ import { formatTurnTokens } from "../chat/turnProgress";
 import { formatGenerationSpeed } from "../chat/generationSpeed";
 import { useT } from "../i18n/I18nProvider";
 import {
-  subscribePhone,
-  snapshotPhone,
-  serverSnapshotPhone,
+  subscribeShellStack,
+  snapshotShellStack,
+  serverSnapshotShellStack,
 } from "../shellBreakpoint";
 
 /** States that are blocked on the user, where a climbing step counter would be a lie. */
@@ -300,13 +300,13 @@ export function TurnTasksSegment(props: {
   onOpen?: () => void;
 }) {
   const { t, tp } = useT();
-  const phone = useSyncExternalStore(
-    subscribePhone,
-    snapshotPhone,
-    serverSnapshotPhone,
+  const mobile = useSyncExternalStore(
+    subscribeShellStack,
+    snapshotShellStack,
+    serverSnapshotShellStack,
   );
   const fullLabel = tp("tasks.running", props.count);
-  const label = phone ? tp("tasks.runningCompact", props.count) : fullLabel;
+  const label = mobile ? tp("tasks.runningCompact", props.count) : fullLabel;
   if (!props.onOpen) {
     return (
       <span

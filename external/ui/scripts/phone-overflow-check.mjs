@@ -46,7 +46,7 @@ if (BROWSER_PATH && ENGINE !== "chromium") {
 // The verification widths of the grid: the phones the issue names (Galaxy S21,
 // iPhone 13 mini, Honor X9d, a large phone), a phone's upper edge, the tablet
 // tier's edges and an iPad, and a desktop window.
-const WIDTHS = [360, 375, 390, 393, 430, 599, 600, 834, 1199, 1280];
+const WIDTHS = [360, 375, 390, 393, 430, 599, 600, 834, 1199, 1200, 1280];
 const LANGS = ["ru", "en"];
 // Built-in tools with a short label: their rows keep one line at every width.
 const SHORT_LABEL_ROWS = [
@@ -446,7 +446,7 @@ try {
         continue;
       }
       const taskLabel =
-        width <= 599
+        width <= 1199
           ? lang === "ru"
             ? "1 задача"
             : "1 task"
@@ -454,7 +454,7 @@ try {
             ? "Выполняется 1 задача"
             : "1 running task";
       check(
-        `${at} the task label follows the phone tier`,
+        `${at} the task label follows the stacked-shell tier`,
         got.taskCount === taskLabel,
         got.taskCount,
       );

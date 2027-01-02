@@ -744,7 +744,7 @@
   font-weight: 600;
 }
 
-@media (max-width: 599px) {
+@media (max-width: 1199px) {
   .tool-artifact-card {
     --artifact-trigger-size: 32px;
     width: min(118px, calc(50vw - 28px));

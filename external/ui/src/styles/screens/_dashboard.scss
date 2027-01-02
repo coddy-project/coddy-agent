@@ -694,46 +694,12 @@
   background: color-mix(in srgb, #f87171 14%, transparent);
 }
 
-@media (max-width: 959px) {
+@media (max-width: 1199px) {
   .dashboard-body {
     padding: 10px;
     gap: 10px;
   }
-}
 
-@media (min-width: 600px) and (max-width: 959px) {
-  .dashboard-columns {
-    display: flex;
-    flex-direction: column;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    gap: 10px;
-  }
-
-  .dashboard-column {
-    flex: none;
-    padding: 8px;
-  }
-
-  .dashboard-column-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    flex: none;
-    overflow: visible;
-    scrollbar-gutter: auto;
-  }
-
-  .dashboard-column-list:has(.dashboard-column-empty) {
-    display: none;
-  }
-
-  .dashboard-column:has(.dashboard-column-empty) .dashboard-column-note {
-    display: none;
-  }
-}
-
-@media (max-width: 599px) {
   // Leave a sliver of the next list visible. Only the board pans sideways.
   .dashboard-columns {
     display: flex;

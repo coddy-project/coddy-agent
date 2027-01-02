@@ -55,7 +55,7 @@ test("the head takes the height and inset every window's head takes", () => {
 
 test("the command line has no Run button and does not zoom an iPhone", () => {
   expect(css).not.toMatch(/\.terminal-input-row button/);
-  const at = css.indexOf("@media (max-width: 599px) {\n  .terminal-input-row");
+  const at = css.indexOf("@media (max-width: 1199px) {\n  .terminal-input-row");
   expect(at).toBeGreaterThanOrEqual(0);
   expect(squash(css.slice(at, css.indexOf("}", at)))).toContain(
     "font-size: 16px",

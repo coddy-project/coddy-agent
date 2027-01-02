@@ -326,6 +326,46 @@ test("a file header collapses only its own diff", async () => {
   );
 });
 
+test("resizing keeps the diff visible and restores the desktop tree preference", async () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", (query: string) =>
+    query === "(max-width: 1199px)" ? media : new EventTarget(),
+  );
+  const resize = (width: number) =>
+    act(() => {
+      media.matches = width <= 1199;
+      media.dispatchEvent(new Event("change"));
+    });
+  open();
+  await screen.findByTestId("dv-file-src/a.ts");
+  const tree = () => screen.queryByTestId("edits-tree");
+  expect(tree()).toBeTruthy();
+  resize(1199);
+  expect(tree()).toBeNull();
+  resize(1200);
+  expect(tree()).toBeTruthy();
+  fireEvent.click(screen.getByTestId("edits-toggle-tree"));
+  resize(1199);
+  fireEvent.click(screen.getByTestId("edits-toggle-tree"));
+  expect(tree()).toBeTruthy();
+  resize(1200);
+  expect(tree()).toBeNull();
+});
+
+test("at tablet widths the tree opens on demand and a file pick returns to diffs", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: 820 <= Number(/max-width: (\d+)px/.exec(query)?.[1]),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  open();
+  await screen.findByTestId("dv-file-src/a.ts");
+  expect(screen.queryByTestId("edits-tree")).toBeNull();
+  fireEvent.click(screen.getByTestId("edits-toggle-tree"));
+  fireEvent.click(screen.getByTestId("edits-tree-file-src/a.ts"));
+  expect(screen.queryByTestId("edits-tree")).toBeNull();
+});
+
 // The tree beside the diffs holds the changed files and nothing else: the
 // folders they sit in, each file with git's status, no other file of the
 // workspace.

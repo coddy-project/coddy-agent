@@ -588,8 +588,12 @@
   }
 }
 @media (max-width: 1199px) {
+  .ext-workspace-tabs {
+    padding-inline: 6px;
+  }
   .ext-workspace-tabs button {
     min-height: 40px;
+    padding-inline: 9px;
   }
 }
 
@@ -607,14 +611,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-@media (max-width: 599px) {
-  .ext-workspace-tabs {
-    padding-inline: 6px;
-  }
-  .ext-workspace-tabs button {
-    padding-inline: 9px;
-  }
 }
 
 .pv-settings,

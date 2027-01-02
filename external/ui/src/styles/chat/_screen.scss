@@ -222,7 +222,7 @@
 }
 
 /* The look of the top bar's buttons around an 18px icon: 36px high in a
-   desktop header, the top bar's own 42px on a tablet and 40px on a phone
+   desktop header and 40px on mobile
    (further down). Files is a square of that size around its icon, and so is
    Tasks around its dot until the chat has tasks to count. */
 .chat-view-btn {
@@ -344,19 +344,8 @@
   opacity: 1;
 }
 
-/* The stacked shell's top bar has 42px buttons, a phone's 40px: the header's
-   take the same size there, Files a square of it. */
+/* The stacked shell uses the top bar's 40px button size. */
 @media (max-width: 1199px) {
-  .chat-view-btn {
-    height: 42px;
-  }
-
-  .chat-view-btn--icon {
-    width: 42px;
-  }
-}
-
-@media (max-width: 599px) {
   .chat-views {
     gap: 4px;
   }

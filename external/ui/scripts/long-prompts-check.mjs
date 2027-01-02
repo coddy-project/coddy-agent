@@ -6,10 +6,9 @@
  *
  * jsdom has no layout, so the vitest suite pins the wiring (ComposerHeight,
  * ChatScreen, UserMessage tests) and this harness checks what it adds up to on
- * screen, with a mouse on a desktop and with a finger on phones held upright
- * and sideways:
+ * screen, with a mouse on desktop and a finger on phones and tablets:
  *
- * - the field grows to two lines on phones and eight elsewhere, capped
+ * - the field grows to two lines on mobile and eight on desktop, capped
  *   at 40% of the visible viewport, never under its floor;
  * - the expand control stands right over the composer's right edge and the
  *   jump to the newest message, when it shows, one slot above it; on phones
@@ -45,12 +44,13 @@ const URL_BASE = (process.env.CODDY_URL || "http://127.0.0.1:18081").replace(
 const ENGINE = process.env.CODDY_ENGINE || "chromium";
 const BROWSER_PATH = process.env.CODDY_BROWSER_PATH || "";
 
-// [width, height, touch]: a desktop with a mouse, phones upright and sideways.
+// [width, height, touch]: a desktop with a mouse, phones and a tablet.
 const VIEWPORTS = [
   [1280, 860, false],
   [390, 844, true],
   [320, 568, true],
   [844, 390, true],
+  [834, 1112, true],
 ];
 
 let playwright;
@@ -295,7 +295,7 @@ try {
       );
       await page.fill(
         "#composer",
-        "A draft that wraps without Return. ".repeat(5),
+        "A draft that wraps without Return. ".repeat(12),
       );
       const wrapped = await geometry(page);
       check(
@@ -355,11 +355,23 @@ try {
     );
     if (open.phoneChatScroll === "inner") {
       const toggle = '[data-testid="phone-chat-tools-toggle"]';
-      await page.tap(toggle);
-      await page.waitForFunction(
-        () => document.querySelector(".chat-scroll-sticky-head").inert,
-      );
-      await page.waitForTimeout(100);
+      // The title and the editor resize in separate frames. Wait for both
+      // rather than sampling the editor partway through the change.
+      const toggleTitle = async (folded) => {
+        await page.tap(toggle);
+        await page.waitForFunction(
+          ({ folded, height }) => {
+            const head = document.querySelector(".chat-scroll-sticky-head");
+            const field = document.querySelector("#composer");
+            if (!head || head.inert !== folded || !field) return false;
+            const delta = field.getBoundingClientRect().height - height;
+            return folded ? delta > 0 : Math.abs(delta) <= 1;
+          },
+          { folded, height: open.field.height },
+          { timeout: 5000 },
+        );
+      };
+      await toggleTitle(true);
       const hidden = await geometry(page);
       check(
         `${at}: the folded title cannot scroll the transcript sideways`,
@@ -371,8 +383,7 @@ try {
           hidden.expand.top >= hidden.pill.bottom &&
           hidden.draft === open.draft,
       );
-      await page.tap(toggle);
-      await page.waitForTimeout(100);
+      await toggleTitle(false);
       const restored = await geometry(page);
       check(
         `${at}: the tools reopen above the expanded editor`,

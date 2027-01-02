@@ -209,31 +209,3 @@
     grid-column: 1;
   }
 }
-
-/* A tablet wide enough for both puts On this page beside the page, where the
-   desktop has it and where the sheet would otherwise be empty. The page takes
-   the rest of the width; the outline keeps the desktop's column, at least what
-   the header's actions need in Russian (about 182px). The contents stay folded
-   above the page, and the search keeps the full width of the header. */
-@media (min-width: 900px) and (max-width: 1199px) {
-  .docs-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(190px, 210px);
-    grid-template-areas: "toc outline" "page outline";
-    column-gap: 32px;
-  }
-  .docs-outline {
-    position: sticky;
-    max-height: calc(100cqh - 2 * var(--docs-top));
-    overflow: auto;
-  }
-  .docs-outline-toggle {
-    display: none;
-  }
-  .docs-outline-title {
-    display: block;
-  }
-  .docs-outline ul {
-    display: flex;
-    margin-top: 0;
-  }
-}

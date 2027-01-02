@@ -179,10 +179,20 @@ test("on the stacked shell the search and the page stretch across the sheet", ()
   expect(layout).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
 });
 
+test("the outline disappears below 1280px until the mobile toggle takes over", () => {
+  expect(mediaRule("max-width: 1279px", ".docs-outline")).toMatch(
+    /display:\s*none/,
+  );
+  expect(mediaRule("max-width: 1199px", ".docs-outline")).toMatch(
+    /display:\s*block/,
+  );
+});
+
 // Where the outline has no room beside the page it folds into a button above
 // it, under the Contents button, the way the contents do.
-test("a narrow stacked shell folds On this page into a button above the page", () => {
+test("phones and tablets fold On this page above the article", () => {
   const layout = mediaRule("max-width: 1199px", ".docs-layout");
+  expect(css).not.toContain('"toc outline"');
   expect(layout).toMatch(/"toc"\s*"outline"\s*"page"/);
   expect(rule(".docs-outline-toggle")).toMatch(/display:\s*none/);
   expect(mediaRule("max-width: 1199px", ".docs-outline-toggle")).toMatch(
@@ -259,19 +269,4 @@ test("the header keeps one inset on both sides and the body pays for the scrollb
   expect(rule(".docs-body")).toMatch(
     /padding:\s*0\s+max\(0px, calc\(var\(--docs-inline\) - var\(--docs-scrollbar, 0px\)\)\)\s+0\s+var\(--docs-inline\);/,
   );
-});
-
-// A tablet wide enough for both puts On this page beside the page, where the
-// desktop has it: the page takes the rest of the width, the outline keeps its
-// column, and the contents stay folded above the page.
-test("a wide tablet shows On this page beside the page", () => {
-  const q = "min-width: 900px) and (max-width: 1199px";
-  const layout = mediaRule(q, ".docs-layout");
-  expect(layout).toMatch(
-    /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(190px,\s*210px\)/,
-  );
-  expect(layout).toMatch(/"toc outline"\s*"page outline"/);
-  expect(mediaRule(q, ".docs-outline")).toMatch(/position:\s*sticky/);
-  expect(mediaRule(q, ".docs-outline-toggle")).toMatch(/display:\s*none/);
-  expect(mediaRule(q, ".docs-outline ul")).toMatch(/display:\s*flex/);
 });

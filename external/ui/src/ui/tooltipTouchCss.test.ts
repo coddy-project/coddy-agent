@@ -94,7 +94,7 @@ test("the composer shadow has the same owner before and during a tooltip", () =>
 // turn, so the two stand further apart wherever the pointer is coarse.
 test("the ring keeps its distance from the stop control on a touch screen", () => {
   expect(css).toMatch(
-    /@media \(max-width: 599px\), \(any-hover: none\) and \(any-pointer: coarse\) \{ \.composer-bar-actions \{ gap: 20px; \}/,
+    /@media \(max-width: 1199px\), \(any-hover: none\) and \(any-pointer: coarse\) \{ \.composer-bar-actions \{ gap: 20px; \}/,
   );
   expect(css).toMatch(/\.composer-bar-actions \{[^}]*gap: 10px;/);
 });

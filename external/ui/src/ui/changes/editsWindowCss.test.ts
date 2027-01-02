@@ -10,7 +10,7 @@ function rule(selector: string): string {
   return m![1]!;
 }
 
-// A phone gives the subtitle 40% of the width: the folder's name takes the
+// The mobile layout gives the subtitle 40% of the width: the folder's name takes the
 // ellipsis and git's count under the title stays whole.
 test("on a narrow head the folder gives way and git's count stays whole", () => {
   expect(rule(".edits-window .files-subtitle")).toMatch(/display:\s*flex/);
@@ -21,7 +21,7 @@ test("on a narrow head the folder gives way and git's count stays whole", () => 
   expect(rule(".edits-totals")).toMatch(/flex:\s*none/);
 });
 
-test("rich previews and their controls collapse into one column on a phone", () => {
+test("rich previews and their controls collapse into one column on mobile", () => {
   const css = stylesPartial("screens/edits");
   expect(css).toContain(".dv-rich-version--before");
   expect(css).toContain(".dv-rich-version--after");
@@ -67,10 +67,10 @@ test("the file title does not push the copy button towards the centre", () => {
   expect(rule(".dv-file.is-active")).toMatch(/border-color:\s*var\(--accent\)/);
 });
 
-test("a phone hides the long Viewed word but keeps the counts", () => {
+test("mobile layout hides the long Viewed word but keeps the counts", () => {
   const partial = stylesPartial("screens/edits");
   expect(partial).toMatch(
-    /@media \(max-width: 599px\)[\s\S]*\.edits-viewed-summary-label\s*\{[^}]*display:\s*none/,
+    /@media \(max-width: 1199px\)[\s\S]*\.edits-viewed-summary-label\s*\{[^}]*display:\s*none/,
   );
 });
 

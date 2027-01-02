@@ -220,7 +220,7 @@
   min-width: 0;
 }
 
-@media (min-width: 640px) {
+@media (min-width: 1200px) {
   .plan-document-card {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "head actions" "body body";

@@ -27,8 +27,8 @@ describe("the provider picker's styles", () => {
     expect(rule(".provider-picker-panel")).toContain("border: none");
   });
 
-  // The actions row wraps below 600px and Save goes to a line of its own,
-  // where flex no longer stretches it to the height of Skip and Test. Both
+  // The actions row wraps on the stacked shell and Save goes to a line of its
+  // own, where flex no longer stretches it to the height of Skip and Test. Both
   // kinds of button carry a 1px border, so the three are the same height
   // whether they share a line or not.
   it("gives the primary action a border, so a wrapped Save is not shorter", () => {
@@ -108,10 +108,10 @@ describe("the provider picker's styles", () => {
   it("gives the model field the line on a phone", () => {
     const css = stylesPartial("onboarding");
     expect(css).toMatch(
-      /@media \(max-width: 599px\)[\s\S]*?\.provider-picker-key-row \{[^}]*flex-wrap: wrap/,
+      /@media \(max-width: 1199px\)[\s\S]*?\.provider-picker-key-row \{[^}]*flex-wrap: wrap/,
     );
     expect(css).toMatch(
-      /@media \(max-width: 599px\)[\s\S]*?\.provider-picker-key-row \.settings-combobox,\s*\n\s*\.provider-picker-key-row \.provider-picker-input \{[^}]*flex: 1 1 100%/,
+      /@media \(max-width: 1199px\)[\s\S]*?\.provider-picker-key-row \.settings-combobox,\s*\n\s*\.provider-picker-key-row \.provider-picker-input \{[^}]*flex: 1 1 100%/,
     );
   });
 
@@ -132,10 +132,10 @@ describe("the provider picker's styles", () => {
     );
     expect(rule(".provider-picker-grid")).toContain("overflow-y: auto");
     expect(css).not.toMatch(
-      /@media \(max-width: 599px\)[\s\S]*?\.provider-picker-grid \{[^}]*grid-template-columns: 1fr/,
+      /@media \(max-width: 1199px\)[\s\S]*?\.provider-picker-grid \{[^}]*grid-template-columns: 1fr/,
     );
     expect(css).toMatch(
-      /@media \(max-width: 599px\)[\s\S]*?\.provider-picker-card-desc \{[^}]*font-size: 11px/,
+      /@media \(max-width: 1199px\)[\s\S]*?\.provider-picker-card-desc \{[^}]*font-size: 11px/,
     );
   });
 
@@ -153,7 +153,7 @@ describe("the provider picker's styles", () => {
     const css = stylesPartial("onboarding");
     expect(css).not.toContain(".provider-picker-disclosure");
     expect(css).toMatch(
-      /@media \(max-width: 599px\)[\s\S]*?--onboarding-card-rows: 4/,
+      /@media \(max-width: 1199px\)[\s\S]*?--onboarding-card-rows: 4/,
     );
     // The frame stands on the form's edge and the fields keep clear of it by
     // one inset on every side: flush against the frame they read as cramped,

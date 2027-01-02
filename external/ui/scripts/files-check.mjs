@@ -1040,7 +1040,8 @@ function sideways(page) {
  */
 async function startScreen(page) {
   await composer(page).waitFor();
-  await page.getByTestId("workspace-bar").waitFor({ timeout: 15000 });
+  // The folder is available before the repository details arrive.
+  await page.getByTestId("composer-branch-chip").waitFor({ timeout: 15000 });
   return page.evaluate(() => {
     const plate = document.querySelector("[data-testid=workspace-bar]");
     const card = document
@@ -1980,8 +1981,8 @@ async function scenarioTouch(sid) {
   );
   await files.getByTestId("files-close").tap();
   await files.waitFor({ state: "detached" });
-  // The tablet keeps the empty Tasks button and its tooltip in the header.
-  await page.setViewportSize({ width: 600, height: 844 });
+  // The desktop keeps the empty Tasks button and its tooltip in the header.
+  await page.setViewportSize({ width: 1200, height: 844 });
   const tasks = page.getByTestId("chat-views-tasks");
   await tasks.waitFor({ timeout: 15000 });
   const tip = () =>
@@ -2110,8 +2111,8 @@ async function scenarioTouch(sid) {
   await context.close();
 }
 
-async function scenarioPhone(sid) {
-  const p = await openPage({ width: 390, height: 844 });
+async function scenarioMobile(sid, width) {
+  const p = await openPage({ width, height: 844 });
   await p.page.goto(`${RELAY}/#/s/${sid}/files?path=src%2Fmain.go&line=7`);
   const win = p.page.getByTestId("files-view");
   await win.waitFor();
@@ -2119,7 +2120,7 @@ async function scenarioPhone(sid) {
   await win.locator('[data-file-line="7"]').waitFor({ timeout: 15000 });
   const geo = await sideways(p.page);
   check(
-    "on a phone the window fits the screen and nothing scrolls sideways",
+    `${width}px: the window fits the screen and nothing scrolls sideways`,
     geo.pageScroll <= 0 &&
       geo.window &&
       geo.window.left >= 0 &&
@@ -2127,7 +2128,7 @@ async function scenarioPhone(sid) {
     JSON.stringify(geo),
   );
   check(
-    "on a phone a file opened by its address shows without the tree",
+    `${width}px: a file opened by its address shows without the tree`,
     (await win.getByTestId("files-tree").count()) === 0 ||
       !(await win.getByTestId("files-tree").isVisible()),
   );
@@ -2149,7 +2150,7 @@ async function scenarioPhone(sid) {
     .locator('[data-file-line="1"] code', { hasText: "# Demo workspace" })
     .waitFor();
   check(
-    "a file picked on a phone puts the tree away again",
+    "picking a file puts the tree away again",
     !(await win
       .getByTestId("files-tree")
       .isVisible()
@@ -2161,11 +2162,11 @@ async function scenarioPhone(sid) {
   const folder = p.page.getByTestId("workspace-bar-repo");
   const box = await toggle.boundingBox();
   check(
-    "a phone keeps the title toggle but no empty view buttons",
+    `${width}px: keeps the title toggle but no empty view buttons`,
     (await viewButtons(p.page)).length === 0 &&
       box?.width >= 40 &&
       box.height >= 40 &&
-      box.x + box.width <= 390,
+      box.x + box.width <= width,
   );
   async function openMore(gap) {
     await p.page.getByTestId("nav-more").click();
@@ -2237,22 +2238,17 @@ async function scenarioPhone(sid) {
   await p.page.getByTestId("nav-chat-terminal").click();
   const terminal = p.page.getByTestId("terminal-panel");
   await terminal.waitFor();
-  check("More closes when the phone terminal opens", !(await tasks.count()));
+  check("More closes when Terminal opens", !(await tasks.count()));
   await terminal.locator(".terminal-close").click();
   await folder.click();
   await win.getByTestId("files-tree").waitFor();
-  check("the phone folder opens the tree even with a remembered file", true);
+  check(`${width}px: folder opens the tree even with a remembered file`, true);
   await p.page.keyboard.press("Escape");
   await until("the window put away", async () => (await win.count()) === 0);
-  // On a tablet the dock and the window are both sheets: the window opens over
-  // the background tasks and leaves them there.
-  await p.page.setViewportSize({ width: 900, height: 900 });
-  await p.page.getByTestId("chat-views-tasks").waitFor();
-  await openMore(10);
-  await checkShortMenu(10);
-  await p.page.keyboard.press("Escape");
-  await p.page.getByTestId("chat-views-tasks").click();
-  await p.page.getByTestId("bgtasks-panel").waitFor();
+  // The Files window opens over Tasks and leaves it there.
+  await openMore(8);
+  await tasks.click();
+  await p.page.getByTestId("bgtasks-list-empty").waitFor();
   await p.page.keyboard.press("Control+Shift+F");
   await win.waitFor();
   const onTop = await p.page.evaluate(() => {
@@ -2266,13 +2262,13 @@ async function scenarioPhone(sid) {
     return !!hit?.closest("[data-testid=files-view]");
   });
   check(
-    "on a tablet the files window is drawn over the background tasks",
+    `${width}px: the files window is drawn over the background tasks`,
     onTop,
   );
   await p.page.keyboard.press("Escape");
   await until("the window put away", async () => (await win.count()) === 0);
   check(
-    "on a tablet Escape takes the window and leaves the tasks open",
+    `${width}px: Escape takes the window and leaves the tasks open`,
     await p.page.getByTestId("bgtasks-panel").isVisible(),
   );
   check(
@@ -2284,28 +2280,27 @@ async function scenarioPhone(sid) {
     "the tasks put away",
     async () => (await p.page.getByTestId("bgtasks-panel").count()) === 0,
   );
-  // On a phone the plate keeps its shape, and the edits window fits the screen too.
-  await p.page.setViewportSize({ width: 390, height: 844 });
-  const phonePlate = await plate(p.page);
+  // The mobile plate keeps its shape, and Edits fits the screen.
+  const mobilePlate = await plate(p.page);
   check(
-    "on a phone the plate is joined to the composer card, git's count at its right edge, nothing sideways",
-    !!phonePlate &&
-      phonePlate.joined &&
-      phonePlate.sameEdges &&
-      phonePlate.countAtRight &&
-      phonePlate.box.left >= 0 &&
-      phonePlate.box.right <= 390 &&
+    `${width}px: the plate is joined to the composer card, git's count at its right edge, nothing sideways`,
+    !!mobilePlate &&
+      mobilePlate.joined &&
+      mobilePlate.sameEdges &&
+      mobilePlate.countAtRight &&
+      mobilePlate.box.left >= 0 &&
+      mobilePlate.box.right <= width &&
       (await p.page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       )) <= 0,
-    JSON.stringify(phonePlate),
+    JSON.stringify(mobilePlate),
   );
   check(
-    "on a phone git's count keeps its slim look and a finger above it still lands on it",
-    !!phonePlate && phonePlate.countHeight <= 22 && phonePlate.hitAbove,
+    `${width}px: git's count keeps its slim look and a finger above it still lands on it`,
+    !!mobilePlate && mobilePlate.countHeight <= 22 && mobilePlate.hitAbove,
     JSON.stringify({
-      height: phonePlate?.countHeight,
-      hitAbove: phonePlate?.hitAbove,
+      height: mobilePlate?.countHeight,
+      hitAbove: mobilePlate?.hitAbove,
     }),
   );
   await p.page.getByTestId("workspace-bar-edits").click();
@@ -2314,7 +2309,7 @@ async function scenarioPhone(sid) {
     .getByTestId("dv-file-notes/release.md")
     .waitFor({ timeout: 15000 });
   check(
-    "on a phone the edits window opens on the diffs, the tree put away",
+    `${width}px: the edits window opens on the diffs, the tree put away`,
     (await edits.getByTestId("edits-tree").count()) === 0,
   );
   const totals = await edits.evaluate((el) => {
@@ -2329,14 +2324,14 @@ async function scenarioPhone(sid) {
     };
   });
   check(
-    "on a phone git's count under the title stays whole",
+    `${width}px: git's count under the title stays whole`,
     totals.width > 0 && totals.countRight <= totals.lineRight,
     JSON.stringify(totals),
   );
   await edits.getByTestId("edits-toggle-tree").click();
   await edits.getByTestId("edits-tree-file-notes/release.md").click();
   check(
-    "on a phone a file picked in the tree gives the screen back to the diffs",
+    `${width}px: a file picked in the tree gives the screen back to the diffs`,
     (await edits.getByTestId("edits-tree").count()) === 0 &&
       (await edits.getByTestId("dv-file-notes/release.md").isVisible()),
   );
@@ -2352,7 +2347,7 @@ async function scenarioPhone(sid) {
     };
   });
   check(
-    "on a phone the edits window fits the screen",
+    `${width}px: the edits window fits the screen`,
     fits.scroll <= 0 && fits.left >= 0 && fits.right <= fits.vw,
     JSON.stringify(fits),
   );
@@ -2464,7 +2459,7 @@ async function scenarioCrossOrigin(sid) {
  */
 async function scenarioWidths(sid) {
   for (const lang of ["en", "ru"]) {
-    for (const width of [600, 768, 1024, 1199, 1200, 1440, 1920]) {
+    for (const width of [390, 600, 768, 1024, 1199, 1200, 1440, 1920]) {
       const w = await openPage({ width, height: 900 });
       await w.context.addCookies([
         { name: "coddy_ui_lang", value: lang, url: RELAY },
@@ -2473,6 +2468,15 @@ async function scenarioWidths(sid) {
       const win = w.page.getByTestId("files-view");
       await readPreview(win);
       await win.locator('[data-file-line="7"]').waitFor({ timeout: 15000 });
+      const mobile = width < 1200;
+      if (mobile) {
+        check(
+          `${lang} ${width}px: a direct file opens without the tree`,
+          !(await win.getByTestId("files-tree").isVisible()),
+        );
+        await win.getByTestId("files-toggle-tree").click();
+        await win.getByTestId("files-tree").waitFor();
+      }
       const geo = await w.page.evaluate(() => {
         const box = (sel) => {
           const r = document.querySelector(sel)?.getBoundingClientRect();
@@ -2502,11 +2506,12 @@ async function scenarioWidths(sid) {
         geo.win.left >= 0 &&
         geo.win.right <= geo.vw &&
         geo.win.bottom <= geo.vh;
-      const sideBySide =
-        geo.sidebar &&
-        geo.main &&
-        geo.sidebar.right <= geo.main.left + 1 &&
-        geo.main.width >= 320;
+      const treeLayout = mobile
+        ? geo.main?.width === 0
+        : geo.sidebar &&
+          geo.main &&
+          geo.sidebar.right <= geo.main.left + 1 &&
+          geo.main.width >= 320;
       const filterFits =
         geo.filter && geo.sidebar && geo.filter.right <= geo.sidebar.right;
       const closeInside =
@@ -2515,48 +2520,58 @@ async function scenarioWidths(sid) {
         geo.close.right <= geo.win.right &&
         geo.close.left >= geo.win.left;
       check(
-        `${lang} ${width}px: the window fits, the tree sits beside the file, the head's controls are inside`,
-        geo.scroll <= 0 && inside && sideBySide && filterFits && closeInside,
-        inside && sideBySide && filterFits && closeInside
+        `${lang} ${width}px: the window fits, the tree uses its expected column, the head's controls are inside`,
+        geo.scroll <= 0 && inside && treeLayout && filterFits && closeInside,
+        inside && treeLayout && filterFits && closeInside
           ? ""
           : JSON.stringify(geo),
       );
       await w.page.keyboard.press("Escape");
       await until("the window put away", async () => (await win.count()) === 0);
       // The chat under the window may still be loading its session.
-      await w.page
-        .locator(".chat-header [data-testid=chat-views]")
-        .waitFor({ timeout: 15000 });
-      await w.page.locator("button[data-testid=workspace-bar-repo]").waitFor();
-      const row = await viewButtons(w.page);
-      const height = width < 1200 ? 42 : 36;
-      check(
-        `${lang} ${width}px: the view buttons sit beside the title in one row, two squares`,
-        row.length === 2 &&
-          row.every(
-            (b) =>
-              b.inHeader &&
-              b.besideTitle &&
-              b.text === "" &&
-              b.centred &&
-              Math.round(b.box.width) === height &&
-              Math.round(b.box.height) === height,
-          ) &&
-          row[0].icon === 18 &&
-          row[1].dot &&
-          new Set(row.map((b) => Math.round(b.box.top))).size === 1,
-        JSON.stringify(
-          row.map((b) => [
-            b.text,
-            b.centred,
-            b.icon,
-            Math.round(b.box.height),
-            b.inHeader,
-            b.besideTitle,
-          ]),
-        ),
-      );
-      await w.page.getByTestId("chat-views-tasks").click();
+      await w.page.getByTestId("workspace-bar-repo").waitFor();
+      if (mobile) {
+        check(
+          `${lang} ${width}px: no empty view buttons in the header`,
+          (await viewButtons(w.page)).length === 0,
+        );
+        await w.page.getByTestId("nav-more").click();
+        await w.page.getByTestId("nav-chat-tasks").click();
+        await w.page.getByTestId("bgtasks-list-empty").waitFor();
+      } else {
+        await w.page
+          .locator(".chat-header [data-testid=chat-views]")
+          .waitFor({ timeout: 15000 });
+        const row = await viewButtons(w.page);
+        const height = 36;
+        check(
+          `${lang} ${width}px: the view buttons sit beside the title in one row, two squares`,
+          row.length === 2 &&
+            row.every(
+              (b) =>
+                b.inHeader &&
+                b.besideTitle &&
+                b.text === "" &&
+                b.centred &&
+                Math.round(b.box.width) === height &&
+                Math.round(b.box.height) === height,
+            ) &&
+            row[0].icon === 18 &&
+            row[1].dot &&
+            new Set(row.map((b) => Math.round(b.box.top))).size === 1,
+          JSON.stringify(
+            row.map((b) => [
+              b.text,
+              b.centred,
+              b.icon,
+              Math.round(b.box.height),
+              b.inHeader,
+              b.besideTitle,
+            ]),
+          ),
+        );
+        await w.page.getByTestId("chat-views-tasks").click();
+      }
       const taskHead = await w.page
         .locator(".bgtasks-panel .sessions-head")
         .boundingBox();
@@ -2677,7 +2692,7 @@ async function scenarioShots() {
     await d.page.mouse.move(5, 5);
   });
   await both("background-tasks-dock", async () => {
-    if (d.page.viewportSize().width < 600) {
+    if (d.page.viewportSize().width < 1200) {
       await d.page.getByTestId("nav-more").click();
       await d.page.getByTestId("nav-chat-tasks").click();
     } else {
@@ -3492,8 +3507,8 @@ async function scenarioFileEditing(sid) {
   // Compare the editable field with its syntax mirror and gutter at page zoom.
   for (const width of [1280, 390]) {
     await e.page.setViewportSize({ width, height: 844 });
-    if (!(await editor.isVisible()))
-      await win.getByTestId("files-toggle-tree").click();
+    // The open file stays visible. A click between the CSS change and the
+    // media query subscription catching up would reopen the mobile tree.
     await editor.waitFor({ state: "visible" });
     for (const zoom of [1, 1.25, 1.5, 2]) {
       await e.page.evaluate((z) => {
@@ -4692,7 +4707,7 @@ try {
   await guarded("the System tab of a remote environment", scenarioSystemRemote);
   await scenarioDocsClose();
   const sid = await scenarioViews();
-  await scenarioPhone(sid);
+  for (const width of [390, 900]) await scenarioMobile(sid, width);
   await scenarioTouch(sid);
   await scenarioLongFile(sid);
   await scenarioFileEditing(sid);

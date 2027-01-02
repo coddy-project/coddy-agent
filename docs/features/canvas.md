@@ -8,7 +8,7 @@ Ask in your own words:
 Sketch a landing page for the shop and put it on the canvas, phone and desktop.
 ```
 
-The agent writes the page with the file tools, in a folder of its own, and calls `canvas_show`. With no canvas in the chat yet it makes one, `canvas/<folder of the page>.canvas`, and the Files window opens on it at the new frame; on a phone the chat stays, and the tool's card opens the file.
+The agent writes the page in its own folder and calls `canvas_show`. If the chat has no canvas, the tool creates `canvas/<folder of the page>.canvas`. On desktop the Files window opens at the new frame. On phones and tablets you stay in the chat. Tap the tool card to open the file.
 
 ![A .canvas file in the Files window: two frames of the same page, at desktop and phone size, the board controls](../assets/canvas/canvas-board-dark-1280.png)
 
@@ -72,7 +72,7 @@ Minimize the composer to return to the board. **Continue writing** reopens any n
 
 A frame reloads itself when a file under its root changes, and only that frame: the board is read again after every tool call, on every change the server announces and every 4 seconds while it is open, a frame whose files moved loads again, and a read that changed nothing draws nothing. Escape closes the note first, then leaves Comment, then closes the window. **Preview** in the window's **More** menu switches the tab to the file's JSON and back.
 
-On a phone the Files window takes the screen below the top bar, the board takes the file's place, and the frames start fitted.
+On mobile the Files window takes the screen below the top bar, the board takes the file's place, and the frames start fitted.
 
 ![A .canvas file on a phone: the frames fitted, a picked element](../assets/canvas/canvas-board-dark-390.png)
 

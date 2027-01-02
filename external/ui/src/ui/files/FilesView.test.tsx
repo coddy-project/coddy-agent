@@ -779,50 +779,81 @@ test("hidden files are a choice of the window's menu", async () => {
   );
 });
 
-// A phone has room for one column: the tree, or the file.
-test("on a phone the window shows the file it was opened on, and a file picked in the tree puts the tree away", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches:
-      query.includes("max-width: 599px") || query.includes("max-width: 1199px"),
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  }));
-  render(view({ initialPath: "notes.txt", initialLine: 2 }));
-  await screen.findByText("second note");
-  expect(screen.queryByTestId("files-tree")).toBeNull();
-  fireEvent.click(screen.getByTestId("files-toggle-tree"));
-  fireEvent.click(await screen.findByText("README.md"));
-  await screen.findByText("Welcome.");
-  expect(screen.queryByTestId("files-tree")).toBeNull();
-});
-
-test("on a phone reopening Files shows the tree and keeps remembered tabs", async () => {
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query.includes("max-width: 599px"),
-    media: query,
-    onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => false,
-  }));
-  const first = render(view({ initialPath: "notes.txt" }));
+test("resizing keeps the open file visible and restores the desktop tree preference", async () => {
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", (query: string) =>
+    query === "(max-width: 1199px)" ? media : new EventTarget(),
+  );
+  const resize = (width: number) =>
+    act(() => {
+      media.matches = width <= 1199;
+      media.dispatchEvent(new Event("change"));
+    });
+  render(view({ initialPath: "notes.txt" }));
   await screen.findByText("first note");
-  first.unmount();
-
-  const onNavigate = vi.fn();
-  render(view({ onNavigate }));
-  expect(onNavigate).not.toHaveBeenCalled();
-  expect(screen.getByTestId("files-tree")).toBeTruthy();
+  const tree = () => screen.queryByTestId("files-tree");
+  expect(tree()).toBeTruthy();
+  resize(1199);
+  expect(tree()).toBeNull();
+  resize(1200);
+  expect(tree()).toBeTruthy();
   fireEvent.click(screen.getByTestId("files-toggle-tree"));
-  expect(await screen.findByText("first note")).toBeTruthy();
+  resize(1199);
+  fireEvent.click(screen.getByTestId("files-toggle-tree"));
+  expect(tree()).toBeTruthy();
+  resize(1200);
+  expect(tree()).toBeNull();
 });
+
+// Mobile viewports show one column at a time: the tree, or the file.
+test.each([390, 820, 1199])(
+  "at %ipx the window shows the file it was opened on, and a file picked in the tree puts the tree away",
+  async (width) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1]),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    render(view({ initialPath: "notes.txt", initialLine: 2 }));
+    await screen.findByText("second note");
+    expect(screen.queryByTestId("files-tree")).toBeNull();
+    fireEvent.click(screen.getByTestId("files-toggle-tree"));
+    fireEvent.click(await screen.findByText("README.md"));
+    await screen.findByText("Welcome.");
+    expect(screen.queryByTestId("files-tree")).toBeNull();
+  },
+);
+
+test.each([390, 820])(
+  "at %ipx reopening Files shows the tree and keeps remembered tabs",
+  async (width) => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1]),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }));
+    const first = render(view({ initialPath: "notes.txt" }));
+    await screen.findByText("first note");
+    first.unmount();
+
+    const onNavigate = vi.fn();
+    render(view({ onNavigate }));
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("files-tree")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("files-toggle-tree"));
+    expect(await screen.findByText("first note")).toBeTruthy();
+  },
+);
 
 test("an open file revalidates on focus and reports a concurrent rewrite", async () => {
   render(view({ initialPath: "notes.txt" }));
@@ -831,7 +862,7 @@ test("an open file revalidates on focus and reports a concurrent rewrite", async
   await act(async () => {
     fireEvent.focus(window);
   });
-  await screen.findByText("rewritten note");
+  await screen.findByText("rewritten note", { selector: "code" });
   // The changed notice, not the editing head's save state, which is a
   // status of its own now that the file opened in edit mode.
   expect(document.querySelector(".files-changed")).toHaveTextContent(

@@ -390,9 +390,9 @@ html:not([data-theme="light"]) .settings.drawer {
   color: var(--system-quiet);
 }
 
-/* A phone: each chart is one line (name, plot, value) and the legend is left to
-   the colours, which the name and the value already say. */
-@media (max-width: 599px) {
+/* The stacked shell: each chart is one line (name, plot, value) and the legend
+   is left to the colours, which the name and the value already say. */
+@media (max-width: 1199px) {
   .system-chart-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;

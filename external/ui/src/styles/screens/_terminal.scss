@@ -258,7 +258,7 @@
 }
 
 /* A text field under 16px makes iOS Safari zoom into it and stay zoomed. */
-@media (max-width: 599px) {
+@media (max-width: 1199px) {
   .terminal-input-row input {
     font-size: 16px;
   }

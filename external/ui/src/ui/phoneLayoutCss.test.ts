@@ -3,10 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
-import {
-  PHONE_MAX_WIDTH_PX,
-  SHELL_STACK_MAX_WIDTH_PX,
-} from "./shellBreakpoint";
+import { SHELL_STACK_MAX_WIDTH_PX } from "./shellBreakpoint";
 import { stylesSource } from "../stylesSource";
 
 // jsdom does no layout, so the phone layout is pinned here by its rules; the
@@ -79,7 +76,9 @@ function mediaBlocks(query: RegExp): Block[] {
 
 const topLevel = sheet.filter((b) => !b.prelude.startsWith("@"));
 const phone = mediaBlocks(
-  new RegExp(`^@media\\s*\\(max-width:\\s*${PHONE_MAX_WIDTH_PX}px\\)\\s*$`),
+  new RegExp(
+    `^@media\\s*\\(max-width:\\s*${SHELL_STACK_MAX_WIDTH_PX}px\\)\\s*$`,
+  ),
 );
 
 function expectDecl(body: string, prop: string, value: RegExp) {
@@ -267,7 +266,7 @@ describe("phone composer", () => {
   test("the plate's picks and git's count are finger-sized on a touch screen or a phone", () => {
     const touch = mediaBlocks(
       new RegExp(
-        `^@media\\s*\\(max-width:\\s*${PHONE_MAX_WIDTH_PX}px\\),\\s*\\(any-hover:\\s*none\\)\\s*and\\s*\\(any-pointer:\\s*coarse\\)\\s*$`,
+        `^@media\\s*\\(max-width:\\s*${SHELL_STACK_MAX_WIDTH_PX}px\\),\\s*\\(any-hover:\\s*none\\)\\s*and\\s*\\(any-pointer:\\s*coarse\\)\\s*$`,
       ),
     );
     for (const sel of [".workspace-bar-pick", ".workspace-bar-check"]) {
@@ -416,7 +415,7 @@ describe("phone settings", () => {
 describe("text fields do not make iOS Safari zoom", () => {
   const touchOrPhone = mediaBlocks(
     new RegExp(
-      `^@media\\s*\\(max-width:\\s*${PHONE_MAX_WIDTH_PX}px\\),\\s*\\(any-hover:\\s*none\\)\\s*and\\s*\\(any-pointer:\\s*coarse\\)\\s*$`,
+      `^@media\\s*\\(max-width:\\s*${SHELL_STACK_MAX_WIDTH_PX}px\\),\\s*\\(any-hover:\\s*none\\)\\s*and\\s*\\(any-pointer:\\s*coarse\\)\\s*$`,
     ),
   );
 
@@ -457,15 +456,9 @@ test("Android resizes the layout for the on-screen keyboard, so the docked compo
 // the page. On the stacked shell the rail is a top bar fixed there too, above
 // it, so the alert sat behind the bar and only its button showed (issue #401).
 describe("the environment banner on the stacked shell", () => {
-  const stacked = mediaBlocks(
-    new RegExp(
-      `^@media\\s*\\(max-width:\\s*${SHELL_STACK_MAX_WIDTH_PX}px\\)\\s*$`,
-    ),
-  );
-
   test("hangs under the top bar rather than behind it", () => {
     expectDecl(
-      declarations(stacked, ".env-health-banner"),
+      declarations(phone, ".env-health-banner"),
       "top",
       /^var\(--coddy-mobile-bar-h\)$/,
     );
@@ -475,12 +468,12 @@ describe("the environment banner on the stacked shell", () => {
     // On :root, so a dialog portalled into <body> (the folder browser) is
     // placed by the same inset as the drawers inside .shell.
     expectDecl(
-      declarations(stacked, ":root"),
+      declarations(phone, ":root"),
       "--coddy-mobile-top-inset",
       /var\(--coddy-mobile-bar-h\)\s*\+\s*var\(--coddy-env-banner-h,\s*0px\)/,
     );
     expectDecl(
-      declarations(stacked, ":root"),
+      declarations(phone, ":root"),
       "--coddy-mobile-bar-h",
       /^calc\(78px \+ env\(safe-area-inset-top, 0px\)\)$/,
     );

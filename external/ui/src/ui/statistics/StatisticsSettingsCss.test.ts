@@ -17,6 +17,6 @@ test("custom tariff currency has a full row on phones", () => {
     /\.statistics-rate-currency\s*\{[^}]*grid-column:\s*1\s*\/\s*3;/,
   );
   expect(css).toMatch(
-    /@media\s*\(max-width:\s*599px\)\s*\{[\s\S]*?\.statistics-rate-currency\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;/,
+    /@media\s*\(max-width:\s*1199px\)\s*\{[\s\S]*?\.statistics-rate-currency\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;/,
   );
 });

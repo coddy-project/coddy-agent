@@ -11,7 +11,7 @@
    --------------------------------------------------------------------------- */
 
 /* The folder, then git's count of the edits, on the subtitle line. Where
-   the line is short (a phone gives it 40% of the width) the folder's name
+   the line is short (the mobile layout gives it 40% of the width) the folder's name
    takes the ellipsis and the count stays whole. */
 .edits-window .files-subtitle {
   display: flex;
@@ -573,7 +573,7 @@
   color: var(--diff-del-no);
 }
 
-@media (max-width: 599px) {
+@media (max-width: 1199px) {
   .edits-viewed-summary-label {
     display: none;
   }

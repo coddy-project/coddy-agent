@@ -184,7 +184,7 @@ test("the card fits its text on a desktop and takes the column on a phone", () =
   expect(row).toMatch(/max-width: 720px/);
   expect(row).toMatch(/align-self: flex-start/);
   const phone = blocks
-    .filter((b) => b.prelude === "@media (max-width: 599px)")
+    .filter((b) => b.prelude === "@media (max-width: 1199px)")
     .flatMap((b) => rulesOf(b.body))
     .find((r) => r.selector === ".message-row-todo");
   expect(phone?.decls).toMatch(/width: 100%/);
