@@ -78,4 +78,4 @@ Set either number to `0` to use its default. Both switches are on by default.
 ![Dashboard at 390 pixels wide](../assets/dashboard/dashboard-board-dark-390.png)
 *Swipe sideways between columns and scroll vertically through the cards in each column.*
 
-On phones and tablets, open **More** (three dots) and select **Dashboard**. From 600 to 959 pixels wide, groups stack vertically with two cards per row.
+On phones and tablets, open **More** (three dots) and select **Dashboard**. At widths up to 1199 pixels, swipe horizontally between columns.

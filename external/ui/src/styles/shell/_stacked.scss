@@ -1,5 +1,5 @@
-// The desktop main padding and the stacked shell (max-width: 1199px), where
-// the body is the scrollport.
+// The desktop main padding and the stacked shell (max-width: 1199px).
+// _phone.scss adds inner scrolling for mobile conversations outside Telegram.
 
 @use "../abstracts" as *;
 
@@ -163,17 +163,6 @@
   .rail-pill.is-wide {
     width: 100%;
     align-items: stretch;
-  }
-  /* Override the min-width:761px .rail-pill:not(.is-wide){width:76px} — same specificity but later in file wins */
-  .rail-pill:not(.is-wide) {
-    width: 100%;
-    max-width: 100%;
-  }
-  /* Override the min-width:761px .rail-pill:not(.is-wide) .rail-tip-host{width:100%} — match specificity (0,3,0) */
-  .rail-pill:not(.is-wide) .rail-tip-host {
-    width: auto;
-    max-width: none;
-    align-self: center;
   }
   .rail-header-wide {
     width: auto;

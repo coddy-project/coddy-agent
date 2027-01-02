@@ -35,7 +35,7 @@ vi.mock("./chat/ChatScreen", () => ({
     sessionLoading?: boolean;
     tokenUsage?: unknown;
   }) => {
-    usePublishPhoneChatTools(breakpoints.snapshotPhone(), {
+    usePublishPhoneChatTools(breakpoints.snapshotShellStack(), {
       restore: restoreTitle,
       terminal: undefined,
       tasks: undefined,
@@ -86,7 +86,6 @@ beforeEach(() => {
 });
 
 test("App connects the phone chat to the rail without an entry-point wrapper", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   render(
     <ConfirmProvider>

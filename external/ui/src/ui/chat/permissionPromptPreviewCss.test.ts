@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { PHONE_MAX_WIDTH_PX } from "../shellBreakpoint";
+import { SHELL_STACK_MAX_WIDTH_PX } from "../shellBreakpoint";
 import { stylesSource } from "../../stylesSource";
 
 function cssText(): string {
@@ -53,7 +53,7 @@ test("overflow toggles are left-aligned and taller on mobile", () => {
   );
   const mobile = css.match(
     new RegExp(
-      `@media\\s*\\(max-width:\\s*${PHONE_MAX_WIDTH_PX}px\\)\\s*\\{[\\s\\S]*?\\.tool-overflow-toggle\\s*\\{[^}]*\\}`,
+      `@media\\s*\\(max-width:\\s*${SHELL_STACK_MAX_WIDTH_PX}px\\)\\s*\\{[\\s\\S]*?\\.tool-overflow-toggle\\s*\\{[^}]*\\}`,
     ),
   );
 

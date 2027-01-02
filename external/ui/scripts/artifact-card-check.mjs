@@ -40,9 +40,9 @@ if (BROWSER_PATH && ENGINE !== "chromium") {
 }
 
 // The card's box from DESIGN.md (Shared file cards): 134x140 on a wide screen,
-// at most 118 wide and 132 tall on a phone, where two cards share a row.
+// at most 118 wide and 132 tall in the stacked shell, where two cards share a row.
 function expectedCard(width) {
-  return width <= 599
+  return width <= 1199
     ? { width: Math.min(118, width / 2 - 28), height: 132 }
     : { width: 134, height: 140 };
 }
@@ -53,6 +53,9 @@ function expectedCard(width) {
 // driven by taps: it never shows the trigger on hover, and a menu that only a
 // mouse could open or close would pass a mouse-only run.
 const CASES = [
+  { lang: "en", width: 1200, height: 800, touch: false },
+  { lang: "en", width: 1199, height: 800, touch: false },
+  { lang: "en", width: 834, height: 800, touch: false },
   { lang: "en", width: 1280, height: 800, touch: false },
   { lang: "ru", width: 1280, height: 800, touch: false },
   { lang: "ru", width: 390, height: 720, touch: false },

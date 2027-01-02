@@ -10,7 +10,6 @@ import { TypingDotsMessage } from "./TypingDotsMessage";
 import { SystemNoticeMessage } from "./SystemNoticeMessage";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { initLocale, setLocale } from "../i18n/i18n";
-import { phoneMaxWidthMediaQuery } from "../shellBreakpoint";
 import type { UiLocale } from "../i18n/locales";
 
 function viewport(initialWidth: number) {
@@ -20,7 +19,8 @@ function viewport(initialWidth: number) {
     (query) =>
       ({
         get matches() {
-          return query === phoneMaxWidthMediaQuery && width <= 599;
+          const max = /^\(max-width: (\d+)px\)$/.exec(query);
+          return !!max && width <= Number(max[1]);
         },
         media: query,
         onchange: null,
@@ -135,8 +135,10 @@ describe("phone task counts", () => {
 
   test.each([
     [599, "1 задача"],
-    [600, "Выполняется 1 задача"],
-    [834, "Выполняется 1 задача"],
+    [600, "1 задача"],
+    [834, "1 задача"],
+    [1199, "1 задача"],
+    [1200, "Выполняется 1 задача"],
     [1280, "Выполняется 1 задача"],
   ])("at %i px the label is %s", (width, expected) => {
     viewport(width);
@@ -147,18 +149,18 @@ describe("phone task counts", () => {
     );
   });
 
-  test("follows the phone breakpoint and locale while mounted", () => {
-    const resize = viewport(600);
+  test("follows the mobile breakpoint and locale while mounted", () => {
+    const resize = viewport(1200);
     render(<I18nProvider>{line("live", 1)}</I18nProvider>);
     const segment = screen.getByTestId("typing-dots-turn-tasks");
     expect(segment.textContent).toBe("1 running task");
-    resize(599);
+    resize(1199);
     expect(segment.textContent).toBe("1 task");
     act(() => {
       setLocale("ru");
     });
     expect(segment.textContent).toBe("1 задача");
-    resize(600);
+    resize(1200);
     expect(segment.textContent).toBe("Выполняется 1 задача");
   });
 });

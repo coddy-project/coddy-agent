@@ -96,7 +96,7 @@
   padding: 14px 10px;
 }
 
-@media (min-width: 761px) {
+@media (min-width: 1200px) {
   .rail-pill {
     border-radius: 0 20px 20px 0;
   }
@@ -171,7 +171,7 @@
   align-items: stretch;
 }
 
-@media (min-width: 761px) {
+@media (min-width: 1200px) {
   .rail-pill:not(.is-wide) .rail-middle {
     align-items: center;
   }
@@ -367,7 +367,7 @@
   justify-self: center;
 }
 
-@media (min-width: 761px) {
+@media (min-width: 1200px) {
   .rail-hit-icon {
     width: 44px;
     height: 44px;
@@ -491,7 +491,7 @@ a.rail-brand {
   color: mix-text(75%);
 }
 
-@media (min-width: 761px) {
+@media (min-width: 1200px) {
   .rail-pill.is-wide .rail-brand-header {
     padding-right: 14px;
   }

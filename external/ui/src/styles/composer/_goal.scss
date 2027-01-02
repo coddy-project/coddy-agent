@@ -288,8 +288,8 @@
   overflow-wrap: anywhere;
 }
 
-/* A phone has room for two numbers to a row. */
-@media (max-width: 599px) {
+/* The stacked shell shows two numbers to a row. */
+@media (max-width: 1199px) {
   .goal-numbers {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

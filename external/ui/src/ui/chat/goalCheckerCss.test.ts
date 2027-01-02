@@ -27,7 +27,7 @@ test("three numbers to a row above the phone tier", () => {
 
 test("two numbers to a row on a phone", () => {
   const phone = [
-    ...css.matchAll(/@media \(max-width: 599px\) \{([\s\S]*?)\n\}/g),
+    ...css.matchAll(/@media \(max-width: 1199px\) \{([\s\S]*?)\n\}/g),
   ].map((m) => squash(m[1] ?? ""));
   expect(
     phone.some((block) =>

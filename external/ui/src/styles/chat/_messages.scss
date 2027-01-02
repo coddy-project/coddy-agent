@@ -362,7 +362,7 @@
    keeps them when the turn ends, and the phrase - what the agent is doing - goes
    under them with its counter, so the row never breaks wherever it happens to run
    out. With tasks running the numbers can outgrow a phone: they wrap between items. */
-@media (max-width: 599px) {
+@media (max-width: 1199px) {
   .typing-dots {
     align-items: flex-start;
   }
@@ -601,7 +601,7 @@
   display: none;
 }
 
-@media (max-width: 599px), (any-pointer: coarse), (hover: none) {
+@media (max-width: 1199px), (any-pointer: coarse), (hover: none) {
   .image-menu-trigger {
     display: grid;
     place-items: center;

@@ -49,14 +49,12 @@ test("a column scrolls its own cards inside the height the board has left", () =
   expect(rule(".dashboard-column")).toMatch(/min-height: 0;/);
 });
 
-test("a tablet scrolls one vertical list, not nested columns", () => {
-  const narrow = css().split(
-    "@media (min-width: 600px) and (max-width: 959px)",
-  )[1];
-  expect(narrow).toMatch(
-    /\.dashboard-columns \{[^}]*flex-direction: column;[^}]*overflow-y: auto;/,
-  );
-  expect(narrow).toMatch(/\.dashboard-column-list \{[^}]*overflow: visible;/);
+test("the stacked shell pans the board sideways; a tablet keeps no layout of its own", () => {
+  // From the smallest phone to the edge of the stacked shell the board snaps
+  // between statuses: nothing sits between it and the desktop's columns.
+  expect(css()).not.toMatch(/@media \(min-width: 600px\)/);
+  expect(css()).not.toMatch(/max-width: 959px/);
+  expect(css()).not.toMatch(/max-width: 599px/);
 });
 
 test("long model and folder names do not push times or titles out of the card", () => {
@@ -111,13 +109,13 @@ test("the directory and branch stay together at the start of one line", () => {
   expect(row).not.toMatch(/space-between|wrap/);
 });
 
-test("phones snap to one status at a time and scroll cards inside each list", () => {
-  const phone = css().split("@media (max-width: 599px)")[1];
-  expect(phone).toMatch(
+test("the stacked shell snaps to one status at a time and scrolls cards inside each list", () => {
+  const narrow = css().split("@media (max-width: 1199px)")[1];
+  expect(narrow).toMatch(
     /\.dashboard-columns \{[^}]*overflow-x: auto;[^}]*scroll-snap-type: x mandatory;/,
   );
-  expect(phone).toMatch(/\.dashboard-column \{[^}]*scroll-snap-align: start;/);
-  expect(phone).toMatch(/\.dashboard-column-list \{[^}]*overflow-y: auto;/);
+  expect(narrow).toMatch(/\.dashboard-column \{[^}]*scroll-snap-align: start;/);
+  expect(narrow).toMatch(/\.dashboard-column-list \{[^}]*overflow-y: auto;/);
 });
 
 test("limits stay in one scrollable row and card metadata has even spacing", () => {

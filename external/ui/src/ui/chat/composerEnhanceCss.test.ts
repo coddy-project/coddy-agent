@@ -42,7 +42,7 @@ test("the field's first line is level with the wand", () => {
   // 16px type on a phone or a touch screen, with its own top padding.
   const touch = css.slice(
     css.indexOf(
-      "@media (max-width: 599px), (any-hover: none) and (any-pointer: coarse) {\n  /* The mirror draws",
+      "@media (max-width: 1199px), (any-hover: none) and (any-pointer: coarse) {\n  /* The mirror draws",
     ),
   );
   const block = touch.slice(0, touch.indexOf("}") + 1);

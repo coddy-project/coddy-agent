@@ -819,11 +819,12 @@ async function closeOtherTabs(page) {
   }
 }
 
-/** On a phone the Files window shows the tree or a file: the board, there. */
+/** On mobile the Files window shows the tree or a file: the board, there. */
 async function boardInView(page) {
   const treeOver = await page.evaluate(
     () =>
-      innerWidth < 600 && !!document.querySelector(".files-layout.has-tree"),
+      matchMedia("(max-width: 1199px)").matches &&
+      !!document.querySelector(".files-layout.has-tree"),
   );
   if (treeOver) {
     await page.getByTestId("files-toggle-tree").click();
@@ -1935,6 +1936,7 @@ try {
   for (const [w, h] of [
     [390, 844],
     [820, 1180],
+    [1199, 900],
     [1280, 820],
     [1920, 1080],
   ]) {
@@ -1991,7 +1993,7 @@ try {
   await ru.page.getByTestId("canvas-view").waitFor();
   const ruMode = await ru.page.getByTestId("canvas-mode-comment").textContent();
   check("the board speaks Russian", ruMode === "Комментарий", ruMode);
-  for (const w of [390, 1280]) {
+  for (const w of [390, 820, 1199, 1280]) {
     await ru.page.setViewportSize({ width: w, height: 844 });
     await ru.page.waitForTimeout(200);
     await boardInView(ru.page);

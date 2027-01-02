@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { phoneMaxWidthMediaQuery } from "../shellBreakpoint";
+import { shellStackMaxWidthMediaQuery } from "../shellBreakpoint";
 import { stylesSource } from "../../stylesSource";
 
 function cssText(): string {
@@ -48,7 +48,7 @@ test("phone media cap keeps 170px and never re-declares overflow", () => {
   const css = cssText();
 
   const mediaBlocks: string[] = [];
-  const marker = `@media ${phoneMaxWidthMediaQuery}`;
+  const marker = `@media ${shellStackMaxWidthMediaQuery}`;
   for (
     let at = css.indexOf(marker);
     at !== -1;
@@ -85,7 +85,7 @@ test("phone media cap keeps 170px and never re-declares overflow", () => {
 // has to leave the static viewport alone.
 test("the phone cap never reaches a static viewport", () => {
   const css = cssText();
-  const marker = `@media ${phoneMaxWidthMediaQuery}`;
+  const marker = `@media ${shellStackMaxWidthMediaQuery}`;
   const capped: string[] = [];
   for (
     let at = css.indexOf(marker);

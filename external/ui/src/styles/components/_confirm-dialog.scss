@@ -256,7 +256,7 @@ a.confirm-dialog-btn {
     padding-inline: 6px;
   }
 
-  @media (max-width: 599px) {
+  @media (max-width: 1199px) {
     justify-content: flex-end;
   }
 }
@@ -369,23 +369,27 @@ a.confirm-dialog-btn {
   }
 }
 
-@media (min-width: 600px) and (max-height: 480px) {
+@media (max-height: 480px) {
   .confirm-dialog--panel:has(.wallpaper-preview) {
     width: min(660px, 100%);
-    .confirm-dialog-content {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 6px 18px;
-      padding-block: 8px;
-    }
-    .wallpaper-theme-choice {
-      grid-area: 1 / 2;
-      grid-template-columns: 96px minmax(0, 1fr);
-    }
-    .wallpaper-preview-dim {
-      grid-area: 2 / 1;
-    }
-    .confirm-dialog-content > p:last-of-type {
-      grid-column: 2;
+    container-type: inline-size;
+    // Keep room for the dimmer and the theme name on short, narrow screens.
+    @container (min-width: 540px) {
+      .confirm-dialog-content {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px 18px;
+        padding-block: 8px;
+      }
+      .wallpaper-theme-choice {
+        grid-area: 1 / 2;
+        grid-template-columns: 96px minmax(0, 1fr);
+      }
+      .wallpaper-preview-dim {
+        grid-area: 2 / 1;
+      }
+      .confirm-dialog-content > p:last-of-type {
+        grid-column: 2;
+      }
     }
   }
 }

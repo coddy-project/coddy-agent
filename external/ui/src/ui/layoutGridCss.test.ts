@@ -1,7 +1,7 @@
 /**
  * Contract: the layout grid (DESIGN.md, "Layout grid") is the only source of
  * viewport widths. Every width query in the stylesheets and every matchMedia in the
- * code uses an edge of a tier - phone, tablet, desktop, wide - or one of the
+ * code uses an edge of a tier - mobile, desktop, wide - or one of the
  * component thresholds the grid's table lists, in the direction it lists it. A
  * new width is added to that table first: a threshold nobody wrote down is how
  * the phone rules ended up split between 480px and 520px while the shell broke
@@ -13,7 +13,6 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
 import {
-  PHONE_MAX_WIDTH_PX,
   SHELL_STACK_MAX_WIDTH_PX,
   WIDE_RAIL_MIN_WIDTH_PX,
 } from "./shellBreakpoint";
@@ -54,7 +53,7 @@ function gridSection(): string {
   return design.slice(start, next < 0 ? undefined : next);
 }
 
-/** The rows of the grid's component table: `| **`min-width: 640px`** | name | why |`. */
+/** The rows of the grid's component table: `| **`max-width: 1279px`** | name | why |`. */
 function componentThresholds(): Map<string, string> {
   const out = new Map<string, string>();
   for (const m of gridSection().matchAll(
@@ -65,11 +64,9 @@ function componentThresholds(): Map<string, string> {
   return out;
 }
 
-/** The edges of the four tiers: where each ends, and where the next one starts. */
+/** The edges of the three tiers: where each ends, and where the next one starts. */
 const TIER_EDGES = new Set(
   [
-    { kind: "max", px: PHONE_MAX_WIDTH_PX },
-    { kind: "min", px: PHONE_MAX_WIDTH_PX + 1 },
     { kind: "max", px: SHELL_STACK_MAX_WIDTH_PX },
     { kind: "min", px: SHELL_STACK_MAX_WIDTH_PX + 1 },
     { kind: "max", px: WIDE_RAIL_MIN_WIDTH_PX - 1 },
@@ -130,7 +127,8 @@ describe("the layout grid", () => {
     // The phone block used to sit at 520px and the turn line's caption at 480px.
     expect(used.has("max-width: 520px")).toBe(false);
     expect(used.has("max-width: 480px")).toBe(false);
-    expect(used.has(`max-width: ${PHONE_MAX_WIDTH_PX}px`)).toBe(true);
+    expect(used.has("max-width: 599px")).toBe(false);
+    expect(used.has(`max-width: ${SHELL_STACK_MAX_WIDTH_PX}px`)).toBe(true);
   });
 
   test("DESIGN.md names every tier edge the stylesheet uses, and every threshold it lists is in use", () => {

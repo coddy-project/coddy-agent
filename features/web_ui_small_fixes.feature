@@ -4,7 +4,7 @@ Feature: Five small fixes of the web UI
   limits banner is an opaque plate the chat never reads through, and a chat at
   its newest message makes room for it. The documentation reader leaves no
   empty strip on a tablet: the search and the page stretch across the sheet and
-  On this page stands beside the page, or folds above it where it has no room;
+  On this page folds above the article;
   on the desktop the search ends where the text does. Its contents indent the
   pages under their group title. A read of part of a file names the lines on its
   collapsed row, the way a mention writes them. Archiving from History takes the
@@ -21,8 +21,8 @@ Feature: Five small fixes of the web UI
 
   Scenario: The documentation reader on a tablet and on the desktop
     Then on a tablet the documentation search and page stretch across the sheet
-    And a wide tablet shows On this page beside the page
-    And a narrow tablet folds On this page into a button above the page
+    And phones and tablets fold On this page above the article
+    And picking a section closes the outline
     And on the desktop the documentation search ends where the text does
     And the pages of the contents are indented under their group title
 

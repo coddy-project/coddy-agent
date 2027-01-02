@@ -101,19 +101,15 @@ test("hidden and symlink folders retain clear, compact row treatments", () => {
   expect(block(".workspace-modal-row-target")).toMatch(/flex:\s*1\s+1\s+0\b/);
 });
 
-// The dialog stays a centred card up to the tablet tier, and a phone opens it
-// where History opens: the box and the glass tokens of .sessions.drawer on the
-// stacked shell. A stacked-shell rule (max-width: 1199px) used to stretch it to
-// the full width and height of a tablet, an empty wall of a dialog for a folder
-// with three children.
-test("a phone opens the folder modal where History opens", () => {
+// The stacked shell opens the folder dialog where History opens.
+test("the stacked shell opens the folder modal where History opens", () => {
   const css = cssText();
-  const phone =
-    /@media \(max-width: 599px\)\s*\{\s*\.workspace-modal\s*\{([^}]*)\}/.exec(
+  const stacked =
+    /@media \(max-width: 1199px\)\s*\{\s*\.workspace-modal\s*\{([^}]*)\}/.exec(
       css,
     );
-  expect(phone, "phone rule for .workspace-modal").not.toBeNull();
-  const rule = phone![1];
+  expect(stacked, "stacked-shell rule for .workspace-modal").not.toBeNull();
+  const rule = stacked![1];
   expect(rule).toMatch(/position:\s*fixed/);
   expect(rule).toMatch(/top:\s*calc\(var\(--coddy-mobile-top-inset\) \+ 6px\)/);
   expect(rule).toMatch(/bottom:\s*14px/);
@@ -123,9 +119,6 @@ test("a phone opens the folder modal where History opens", () => {
   );
   expect(block(".workspace-modal")).toMatch(
     /border-radius:\s*var\(--coddy-glass-panel-radius\)/,
-  );
-  expect(css).not.toMatch(
-    /@media \(max-width: 1199px\)\s*\{\s*\.workspace-modal\s*\{/,
   );
 });
 

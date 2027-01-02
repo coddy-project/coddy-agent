@@ -1,19 +1,8 @@
-Feature: The web UI on a phone
-  A phone gives the web UI 360 to 430 CSS pixels and a keyboard without
-  Shift+Enter. The phone is a tier of the layout grid - phone up to 599px,
-  tablet up to 1199px, desktop, wide from 1920px - and every width the
-  stylesheet and the code ask about is an edge of that grid or a threshold it
-  lists. What Enter does in the composer follows the input device, not the
-  width of the window: wherever a keyboard is attached, a narrow desktop window
-  included, Enter sends and Shift+Enter or Ctrl+Enter starts a new line; on a
-  touch-only phone Return stays a newline and the Send button sends. The layout
-  gives a phone a one-line selector strip that scrolls sideways beside the
-  controls that must stay put, a plate over the composer whose picks and count a
-  finger can hit, a top bar whose icons never cover the brand and fold
-  behind a More button when they do not fit, a start screen and a transcript
-  that never widen the page, settings tiles that spell their whole name, and
-  text fields large enough that iOS Safari does not zoom into them. Tablets and
-  desktops keep their layout.
+Feature: Mobile layout on phones and tablets
+  Phones and tablets share the mobile layout through 1199 CSS pixels. A
+  desktop window uses the same layout when narrowed. Enter in the composer
+  follows the input device, not the width of the window: a keyboard sends
+  with Enter, while touch-only devices keep Return as a newline.
 
   Scenario: Enter sends from a keyboard, whatever the width of the window
     Then in a narrow desktop window Enter sends the draft
@@ -44,8 +33,8 @@ Feature: The web UI on a phone
     And Dashboard and Scheduler open from More and the scheduler count stays visible there
     And picking a folded item opens it and closes the menu
 
-  Scenario: The phone is a tier of the layout grid
-    Then the phone tier ends at 599px and the tablet tier starts at 600px
+  Scenario: Reading a chat on a tablet
+    Then a tablet uses the phone chat tools and scrolls messages inside the chat
     And every width the stylesheet asks about is an edge of the grid or a threshold it lists
     And a settings tile on a phone spells its whole name
 
@@ -87,6 +76,6 @@ Feature: The web UI on a phone
   Scenario: Choosing a folder in a new chat
     Then a new phone chat offers the folder menu before the workspace loads
 
-  Scenario: Opening a file and returning to the folder on a phone
+  Scenario: Opening a file and returning to the folder on mobile
     Then a phone opening a file uses the compact bar before the transcript arrives
-    And on a phone reopening Files shows the tree and keeps remembered tabs
+    And on phones and tablets reopening Files shows the tree and keeps remembered tabs

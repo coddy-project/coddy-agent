@@ -69,7 +69,7 @@ export function DocsView(props: {
   // The results hang under the search box while it is in use.
   const [resultsOpen, setResultsOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
-  // On a narrow stacked shell On this page is a fold above the page too.
+  // On mobile, On this page also folds above the article.
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [selection, setSelection] = useState("");
   // The image opened over the page, if any.

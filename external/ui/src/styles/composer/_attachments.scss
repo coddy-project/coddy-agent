@@ -278,7 +278,7 @@
 /* A finger is wider than a cursor, and the control beside the ring stops the
    turn: 10px between the two is a miss away from stopping a turn somebody
    only meant to read the context of. */
-@media (max-width: 599px), (any-hover: none) and (any-pointer: coarse) {
+@media (max-width: 1199px), (any-hover: none) and (any-pointer: coarse) {
   .composer-bar-actions {
     gap: 20px;
   }

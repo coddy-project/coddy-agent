@@ -74,7 +74,6 @@ function chat(
 }
 
 test("More offers Background tasks without a chat canvas shortcut", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   render(app("sess_phone"));
   expect(screen.queryByTestId("chat-views-canvas")).toBeNull();
@@ -87,7 +86,6 @@ test("More offers Background tasks without a chat canvas shortcut", () => {
 });
 
 test("phone More follows the target terminal capability and explains a denial", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   const { rerender } = render(
     <CapabilitiesContext.Provider
@@ -149,7 +147,6 @@ test("phone More follows the target terminal capability and explains a denial", 
 });
 
 test("More opens the terminal in a phone chat even with the title hidden", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   render(app("sess_a"));
   for (const expanded of [true, false]) {
@@ -164,7 +161,6 @@ test("More opens the terminal in a phone chat even with the title hidden", () =>
 });
 
 test("the restore arrow stays mounted while the next chat loads", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   const { rerender } = render(app("sess_a"));
   fireEvent.click(screen.getByTestId("phone-chat-tools-toggle"));
@@ -202,7 +198,6 @@ function app(id: string, tasks: BackgroundTask[] = [], loading = false) {
 }
 
 test("the phone keeps Scheduler beside History from the start screen into a chat", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   const { rerender } = render(app(""));
   const scheduler = screen.getByTestId("nav-scheduler");
@@ -220,7 +215,6 @@ test("the phone keeps Scheduler beside History from the start screen into a chat
 });
 
 test("the phone can hide and restore chat tools while writing", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   render(app("sess_a"));
   const toggle = () => screen.getByTestId("phone-chat-tools-toggle");
@@ -260,7 +254,6 @@ test("the phone can hide and restore chat tools while writing", () => {
 });
 
 test("the phone remembers the title visibility across chats and reloads", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   const { rerender, unmount } = render(app("sess_a"));
   const toggle = () => screen.getByTestId("phone-chat-tools-toggle");
@@ -279,13 +272,43 @@ test("the phone remembers the title visibility across chats and reloads", () => 
   expect(toggle()).toHaveAttribute("aria-expanded", "true");
 });
 
-test.each(["tablet", "telegram"])("%s keeps the usual header", (surface) => {
-  document.cookie = "coddy_phone_title_hidden=1; Path=/";
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(
-    surface === "telegram",
+test("a tablet uses the phone chat tools and scrolls messages inside the chat", () => {
+  const mobile = Object.assign(new EventTarget(), { matches: true });
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query) =>
+      (query === breakpoints.shellStackMaxWidthMediaQuery
+        ? mobile
+        : Object.assign(new EventTarget(), {
+            matches: false,
+          })) as MediaQueryList,
   );
-  if (surface === "telegram")
-    document.documentElement.dataset.telegramMiniApp = "true";
+  render(app("sess_a"));
+  const root = document.documentElement;
+  expect(root.dataset.phoneChatScroll).toBe("inner");
+  expect(screen.getByTestId("nav-scheduler")).toBeVisible();
+  expect(screen.queryByTestId("chat-views-tasks")).toBeNull();
+  const toggle = () => screen.getByTestId("phone-chat-tools-toggle");
+  fireEvent.click(toggle());
+  expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  act(() => {
+    mobile.matches = false;
+    mobile.dispatchEvent(new Event("change"));
+  });
+  expect(root.dataset.phoneChatScroll).toBeUndefined();
+  expect(screen.queryByTestId("phone-chat-tools-toggle")).toBeNull();
+  expect(screen.getByTestId("chat-views-terminal")).toBeVisible();
+  act(() => {
+    mobile.matches = true;
+    mobile.dispatchEvent(new Event("change"));
+  });
+  expect(root.dataset.phoneChatScroll).toBe("inner");
+  expect(toggle()).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByDisplayValue("Keep this draft")).toBeInTheDocument();
+});
+
+test("Telegram keeps the usual header", () => {
+  document.cookie = "coddy_phone_title_hidden=1; Path=/";
+  document.documentElement.dataset.telegramMiniApp = "true";
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   render(app("sess_a"));
   expect(screen.getByRole("main")).not.toHaveAttribute("data-phone-workspace");
@@ -304,7 +327,7 @@ test.each(["tablet", "telegram"])("%s keeps the usual header", (surface) => {
 });
 
 test("a new phone chat offers the folder menu before the workspace loads", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   render(chat(""));
   expect(screen.getByRole("main")).toHaveAttribute("data-phone-workspace");
   fireEvent.click(screen.getByTestId("composer-workspace-chip"));
@@ -312,7 +335,7 @@ test("a new phone chat offers the folder menu before the workspace loads", () =>
 });
 
 test("a phone opening a file uses the compact bar before the transcript arrives", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
+  vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   const { rerender } = render(chat("sess_file", true, [], true));
   expect(document.documentElement.dataset.phoneChatScroll).toBe("inner");
   rerender(chat("sess_file"));
@@ -320,7 +343,6 @@ test("a phone opening a file uses the compact bar before the transcript arrives"
 });
 
 test("system tasks leave the phone Tasks action in More", () => {
-  vi.spyOn(breakpoints, "snapshotPhone").mockReturnValue(true);
   vi.spyOn(breakpoints, "snapshotShellStack").mockReturnValue(true);
   const task: BackgroundTask = {
     id: "bg_1",

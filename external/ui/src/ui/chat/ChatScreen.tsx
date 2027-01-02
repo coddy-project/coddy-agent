@@ -61,9 +61,6 @@ import {
   subscribeShellStack,
   snapshotShellStack,
   serverSnapshotShellStack,
-  subscribePhone,
-  snapshotPhone,
-  serverSnapshotPhone,
   subscribeTouchOnly,
   snapshotTouchOnly,
   serverSnapshotTouchOnly,
@@ -364,14 +361,9 @@ export function ChatScreen(props: {
     snapshotShellStack,
     serverSnapshotShellStack,
   );
-  const phoneTier = useSyncExternalStore(
-    subscribePhone,
-    snapshotPhone,
-    serverSnapshotPhone,
-  );
   // Telegram sets its launch marker before React mounts and keeps its own dock.
   const phoneWorkspace =
-    phoneTier && document.documentElement.dataset.telegramMiniApp !== "true";
+    stackedShell && document.documentElement.dataset.telegramMiniApp !== "true";
   // A direct file link opens before the messages arrive. Keep its window at
   // the same inset while the transcript loads underneath.
   const phoneChatInner =

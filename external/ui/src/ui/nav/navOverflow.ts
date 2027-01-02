@@ -1,8 +1,7 @@
 /**
- * The top bar of a phone and a tablet is a fixed row: History, the environment
- * the page drives and, on a relay, the swarm, then the More button that holds everything else. Nothing is measured, so the row
- * reads the same however much room the window has; the desktop rail never
- * folds and shows every item it has.
+ * The mobile bar keeps History, the environment and, on a relay, the swarm.
+ * The chat workspace also keeps Scheduler beside History. More holds the
+ * remaining items. The desktop rail never folds.
  *
  * `NAV_BAR` is the row in bar order. `NAV_MENU_ORDER` is the menu under More:
  * dashboard, scheduler, documentation, statistics, extensions and settings,
@@ -43,7 +42,7 @@ export const NAV_MENU_ORDER: readonly NavItemId[] = [
  * More. An item outside both lists, such as the anchor slot, stays wherever
  * the caller renders it.
  *
- * The phone's start screen and chat both keep Scheduler beside History.
+ * The mobile start screen and chat both keep Scheduler beside History.
  */
 export function splitNavItems(
   present: readonly NavItemId[],

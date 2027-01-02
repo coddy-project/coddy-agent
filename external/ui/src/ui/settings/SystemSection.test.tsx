@@ -1260,9 +1260,9 @@ describe("the stylesheet", () => {
       .join(" ");
   }
 
-  /** The text of the phone block(s): what sits under `@media (max-width: 599px)`. */
-  function phoneRules(): string {
-    const opener = "@media (max-width: 599px) {";
+  /** The text of the narrow-shell block(s): what sits under `@media (max-width: 1199px)`. */
+  function narrowRules(): string {
+    const opener = "@media (max-width: 1199px) {";
     const out: string[] = [];
     for (let at = css.indexOf(opener); at !== -1; ) {
       let depth = 0;
@@ -1316,10 +1316,10 @@ describe("the stylesheet", () => {
     expect(css).toMatch(/\.system-meter\[data-tone="warn"\]/);
   });
 
-  test("under the phone width a chart is one line: title, line, value", () => {
-    const phone = phoneRules();
-    expect(phone).toMatch(/\.system-chart\s*\{[^}]*grid-template-columns/);
-    expect(phone).toMatch(/\.system-chart-legend\s*\{[^}]*display:\s*none/);
+  test("on the stacked shell a chart is one line: title, line, value", () => {
+    const narrow = narrowRules();
+    expect(narrow).toMatch(/\.system-chart\s*\{[^}]*grid-template-columns/);
+    expect(narrow).toMatch(/\.system-chart-legend\s*\{[^}]*display:\s*none/);
   });
 
   test("the badge sits after the rail's label and at the tile's top right", () => {
@@ -1462,14 +1462,16 @@ describe("the stylesheet", () => {
     expect(muted).toEqual([]);
   });
 
-  test("under the phone width a value stands at the right of its row", () => {
-    expect(phoneRules()).toMatch(/\.system-kv dd\s*\{[^}]*text-align:\s*right/);
+  test("on the stacked shell a value stands at the right of its row", () => {
+    expect(narrowRules()).toMatch(
+      /\.system-kv dd\s*\{[^}]*text-align:\s*right/,
+    );
   });
 
-  test("under the phone width every chart's line starts and ends at the same place", () => {
+  test("on the stacked shell every chart's line starts and ends at the same place", () => {
     const columns =
       /\.system-chart\s*\{[^}]*grid-template-columns:\s*([^;]+);/.exec(
-        phoneRules(),
+        narrowRules(),
       )?.[1];
     const parts = squash(columns ?? "")
       .replace(/\(([^)]*)\)/g, (group) => group.replace(/\s+/g, ""))

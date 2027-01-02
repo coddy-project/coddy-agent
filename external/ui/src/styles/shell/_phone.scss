@@ -1,18 +1,7 @@
-// The phone tier (max-width: 599px) of the shell, the top bar and the
-// composer.
-
+// Compact controls and inner chat scrolling on phones and tablets.
 @use "../abstracts" as *;
 
-/* ---------------------------------------------------------------------------
-   Phone layout (max-width: 599px)
-
-   Tablets and desktops fit everything already; a phone does not. The top bar
-   keeps every icon one tap away and lets the brand give way, and the two
-   chip rows of the composer become one-line strips that scroll sideways, so
-   Send is never covered and the docked composer stays short.
-   --------------------------------------------------------------------------- */
-
-@media (max-width: 599px) {
+@media (max-width: 1199px) {
   /* ChatScreen owns this attribute only while the phone chat is mounted. */
   html[data-phone-chat-scroll="inner"],
   html[data-phone-chat-scroll="inner"] body {
@@ -418,7 +407,7 @@
 
 /* iOS Safari zooms the page into any text field under 16px on focus and
    does not zoom back. Phones in both orientations and touch tablets. */
-@media (max-width: 599px), (any-hover: none) and (any-pointer: coarse) {
+@media (max-width: 1199px), (any-hover: none) and (any-pointer: coarse) {
   /* The mirror draws the mention highlights under the textarea: the two
      must keep the same metrics. 8px on top keeps the first line's middle
      on the wand's at the larger type. */

@@ -27,7 +27,7 @@ import { useEscapeCloses } from "../components/useEscapeCloses";
 import { useRightDockEscape } from "../components/useRightDock";
 import { composerAutoFocusAllowed } from "../chat/composerFocus";
 import { onEnvironmentSwitch } from "../env/remoteEnv";
-import { phoneMaxWidthMediaQuery } from "../shellBreakpoint";
+import { useFileTree } from "./useFileTree";
 import { FileEntryDialog } from "./FileEntryDialog";
 import { FilePreview, folderOf, nameOf } from "./FilePreview";
 import {
@@ -97,15 +97,6 @@ function memoryKey(sessionId: string): string {
 }
 
 /** The last segment of the workspace folder, the way the window names it. */
-/** A phone shows the tree or a file, one at a time (styles/screens/_files-narrow.scss). */
-function onPhone(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia(phoneMaxWidthMediaQuery).matches
-  );
-}
-
 function folderName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
   return trimmed.split(/[\\/]/).pop() || trimmed;
@@ -162,9 +153,8 @@ export function FilesView(props: {
       ? { [props.initialPath]: props.initialLine || 1 }
       : {}),
   }));
-  // On a phone a file asked for by its address shows at once, not under the tree.
-  const [treeOpen, setTreeOpen] = useState(
-    () => !(onPhone() && props.initialPath),
+  const { narrow, treeOpen, toggleTree, setMobileTree } = useFileTree(
+    !props.initialPath,
   );
   const [expandedWindow, setExpandedWindow] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -271,11 +261,13 @@ export function FilesView(props: {
     openFilesMemory.set(key, { tabs, active, lines: kept });
   }, [key, tabs, active, lines]);
 
-  // A phone opens on the tree. Writing the remembered tab into its address
+  // On mobile the window opens on the tree. Writing the remembered tab into its address
   // would turn a folder visit into a direct file visit.
   useEffect(() => {
-    if (!props.initialPath && active && !onPhone())
+    if (!props.initialPath && active && !narrow) {
+      setMobileTree(false);
       props.onNavigate?.(active, lines[active] || 1);
+    }
     // Once, as the window opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -303,7 +295,7 @@ export function FilesView(props: {
         prev.includes(askedPath) ? prev : [...prev, askedPath],
       );
       setActive(askedPath);
-      if (onPhone()) setTreeOpen(false);
+      setMobileTree(false);
       setLines((prev) => ({ ...prev, [askedPath]: askedLine }));
     };
     if (sameFile && !opensSource && !pendingLeave.current?.keep) {
@@ -358,7 +350,7 @@ export function FilesView(props: {
       setTabs((prev) => (prev.includes(path) ? prev : [...prev, path]));
       setActive(path);
       setSelectedEntry({ path, kind: "file" });
-      if (onPhone()) setTreeOpen(false);
+      setMobileTree(false);
       setLines((prev) => ({ ...prev, [path]: line }));
       navigateRef.current?.(path, line);
     };
@@ -370,6 +362,7 @@ export function FilesView(props: {
     const proceed = () => {
       setActive(path);
       setSelectedEntry({ path, kind: "file" });
+      setMobileTree(false);
       navigateRef.current?.(path, currentFiles.current.lines[path] || 1);
     };
     if (path === active) proceed();
@@ -584,7 +577,7 @@ export function FilesView(props: {
             aria-pressed={treeOpen}
             aria-label={t(treeOpen ? "files.hideTree" : "files.showTree")}
             title={t(treeOpen ? "files.hideTree" : "files.showTree")}
-            onClick={() => setTreeOpen((v) => !v)}
+            onClick={toggleTree}
           >
             <IconTree />
           </button>

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { phoneMaxWidthMediaQuery } from "../shellBreakpoint";
+import { shellStackMaxWidthMediaQuery } from "../shellBreakpoint";
 import { stylesSource } from "../../stylesSource";
 
 const css = stylesSource();
@@ -340,14 +340,8 @@ test("the view buttons are icons at every width, in squares of the top bar's siz
   expect(square).toContain("padding: 0");
   expect(css).not.toContain(".chat-view-label");
   expect(css).not.toContain(".has-tasks");
-  const stacked = css.slice(
-    css.indexOf(`@media (max-width: 1199px) {\n  .chat-view-btn {`),
-  );
-  expect(stacked.slice(0, 160)).toMatch(
-    /\.chat-view-btn \{[^}]*height: 42px[^}]*\}\s*\.chat-view-btn--icon \{[^}]*width: 42px/,
-  );
   const phone = css.slice(
-    css.indexOf(`@media ${phoneMaxWidthMediaQuery} {\n  .chat-views {`),
+    css.indexOf(`@media ${shellStackMaxWidthMediaQuery} {\n  .chat-views {`),
   );
   const block = phone.slice(0, 300);
   expect(block).toMatch(/\.chat-view-btn \{[^}]*height: 40px/);
@@ -360,7 +354,7 @@ test("no opener is left under the transcript", () => {
 
 test("on a phone the turn's numbers keep the first line and the phrase goes under them", () => {
   const phone = css.slice(
-    css.indexOf(`@media ${phoneMaxWidthMediaQuery} {\n  .typing-dots {`),
+    css.indexOf(`@media ${shellStackMaxWidthMediaQuery} {\n  .typing-dots {`),
   );
   const block = phone.slice(0, phone.indexOf(".msg-copy-icon-btn"));
   // The numbers come first in the markup and take a row of their own, which is

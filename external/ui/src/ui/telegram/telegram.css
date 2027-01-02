@@ -123,9 +123,7 @@
   html[data-telegram-mini-app="true"] .docs-lightbox {
     bottom: var(--coddy-telegram-lift);
   }
-}
 
-@media (max-width: 599px) {
   /* The folder dialog of a phone ends 14px above the bottom (styles/composer/_workspace.scss). */
   html[data-telegram-mini-app="true"] .workspace-modal {
     bottom: calc(14px + var(--coddy-telegram-lift, 0px));

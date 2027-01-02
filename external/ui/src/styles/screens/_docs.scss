@@ -363,8 +363,7 @@
   outline-offset: 1px;
 }
 
-/* The fold the outline turns into on a narrow stacked shell; the desktop
-   and a wide tablet show the outline itself. */
+/* The mobile reader folds the outline above the article. */
 .docs-outline-toggle {
   display: none;
 }

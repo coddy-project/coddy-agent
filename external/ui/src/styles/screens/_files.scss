@@ -853,8 +853,8 @@
   }
 }
 
-/* Match the phone textarea's minimum type size in both rendering layers. */
-@media (max-width: 599px), (any-hover: none) and (any-pointer: coarse) {
+/* Match the mobile textarea's minimum type size in both rendering layers. */
+@media (max-width: 1199px), (any-hover: none) and (any-pointer: coarse) {
   .files-editor-wrap .md-line-editor {
     --md-editor-fs: 16px;
     font-size: var(--md-editor-fs);
@@ -864,7 +864,7 @@
   }
 }
 
-@media (max-width: 599px) {
+@media (max-width: 1199px) {
   .files-header {
     position: relative;
   }

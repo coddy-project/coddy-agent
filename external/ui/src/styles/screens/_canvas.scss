@@ -565,7 +565,7 @@
 }
 
 // These menus are portalled to body. Only lift them above the Files window
-// (up to layer 85 on a phone) while the composer is on the board.
+// (up to layer 85 on mobile) while the composer is on the board.
 body:has(.composer-wrap-canvas) {
   > .slash-sheet-backdrop {
     z-index: 86;
@@ -930,9 +930,9 @@ a.canvas-node-url {
   overflow-wrap: anywhere;
 }
 
-/* A phone: the mode switch and the zoom controls stay, smaller; the field is
+/* On mobile the mode switch and the zoom controls stay, smaller; the field is
    16px so iOS Safari does not zoom into it. */
-@media (max-width: 599px) {
+@media (max-width: 1199px) {
   .canvas-mode-btn {
     padding: 0 8px;
   }
