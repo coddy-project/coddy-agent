@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Transfer a project archive</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .flow { grid-template-columns: repeat(3, 1fr); gap: 48px; }
+      .box { margin-bottom: 12px; }
+    </style>
+  </head>
+  <body style="--width: 1280px">
+    <h1>Transfer a project archive</h1>
+    <p class="lead">The selected node owns each operation. Preview the export before downloading and the ZIP before importing.</p>
+    <div class="cols flow">
+      <section>
+        <h2>1. Export on the source node</h2>
+        <div class="box core">Saved project and its folders</div>
+        <div class="box amber">Review roots, exclusions and warnings</div>
+        <div class="box blue" id="export">Download the reviewed ZIP</div>
+        <p class="note">Full project: files and chats. Source only: plain file tree without chats.</p>
+      </section>
+      <section>
+        <h2>2. Classify on the destination</h2>
+        <div class="box amber" id="preview">Import ZIP preview</div>
+        <div class="box blue">Project or source ZIP</div>
+        <div class="box gray">Session ZIP: open session import</div>
+        <p class="note">Choose a different project name if the destination already has one.</p>
+      </section>
+      <section>
+        <h2>3. Import a new project</h2>
+        <div class="box green" id="restore">Files in a generated project copy</div>
+        <div class="box green">Full project: restore chats and roots</div>
+        <div class="box amber">Review local integrations and trust</div>
+        <p class="note">ZIPs are unencrypted. Check their contents before sharing.</p>
+      </section>
+    </div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#export", to: "#preview", color: "blue" },
+        { from: "#preview", to: "#restore", color: "green" },
+      ]);
+    </script>
+  </body>
+</html>

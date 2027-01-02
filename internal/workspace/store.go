@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -74,7 +75,7 @@ func ProjectID(cwd string, g Group) string {
 
 // ListGroups reads only managed definitions, without inspecting their folders.
 func ListGroups(home string) ([]GroupIdentity, error) {
-	groups, _, err := listGroups(home, "")
+	groups, _, err := listGroups(home, "", "")
 	return groups, err
 }
 
@@ -84,53 +85,137 @@ func FindGroupsByName(home, name string) ([]GroupIdentity, string, error) {
 	if name == "" {
 		return nil, "", fmt.Errorf("project name is required")
 	}
-	return listGroups(home, name)
+	return listGroups(home, name, "")
 }
 
-func listGroups(home, selected string) ([]GroupIdentity, string, error) {
+// LookupProject reads a saved definition even if a folder has since gone
+// missing. Inventory callers must check each root before opening it.
+func LookupProject(home, id, path string) (string, Group, error) {
+	if id == "" {
+		return "", Group{}, os.ErrNotExist
+	}
+	if path == "" {
+		_, hint, err := listGroups(home, "", id)
+		if err != nil {
+			return "", Group{}, err
+		}
+		path = hint
+	}
+	if !filepath.IsAbs(path) {
+		return "", Group{}, os.ErrNotExist
+	}
+	path = mcp.TrustWorkspace(path)
+	file, err := groupPath(home, path)
+	if err != nil {
+		return "", Group{}, err
+	}
+	g, data, err := readGroup(file)
+	if err != nil {
+		return "", Group{}, err
+	}
+	if data == nil || ProjectID(path, g) != id {
+		return "", Group{}, os.ErrNotExist
+	}
+	return path, groupForEdit(path, g, data), nil
+}
+
+func listGroups(home, selected, selectedID string) ([]GroupIdentity, string, error) {
 	var hint, hintKey string
 	groups := []GroupIdentity{}
+	err := visitGroupRecords(context.Background(), home, func(name, key string, data []byte) error {
+		var group Group
+		if err := json.Unmarshal(data, &group); err != nil {
+			return fmt.Errorf("workspace group %s: %w", name, err)
+		}
+		if group.Name != "" && (selected == "" || group.Name == selected) {
+			id := identityFromKey(key, group.Name)
+			if group.Revision != "" && group.ID != "" {
+				id = group.ID
+			}
+			if selectedID != "" && selectedID != id {
+				return nil
+			}
+			if selected != "" || selectedID != "" {
+				var record struct {
+					PrimaryPath string `json:"_primaryPath"`
+				}
+				if json.Unmarshal(data, &record) == nil {
+					hint, hintKey = record.PrimaryPath, name
+				}
+			}
+			groups = append(groups, GroupIdentity{ID: id, Name: group.Name})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Name != groups[j].Name {
+			return groups[i].Name < groups[j].Name
+		}
+		return groups[i].ID < groups[j].ID
+	})
+	if selected != "" || selectedID != "" {
+		if len(groups) != 1 || !filepath.IsAbs(hint) {
+			hint = ""
+		} else if path, err := groupPath(home, hint); err != nil || filepath.Base(path) != hintKey {
+			hint = ""
+		}
+	}
+	return groups, hint, nil
+}
+
+// visitGroupRecords reads each recognized registry record once.
+func visitGroupRecords(ctx context.Context, home string, visit func(name, key string, data []byte) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	dir := filepath.Join(home, "workspace-groups")
 	info, err := os.Lstat(dir)
 	if os.IsNotExist(err) {
-		return groups, hint, nil
+		return nil
 	}
 	if err != nil {
-		return nil, "", err
+		return err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, "", fmt.Errorf("workspace group store is not a directory")
+		return fmt.Errorf("workspace group store is not a directory")
 	}
 	root, err := os.OpenRoot(dir)
 	if os.IsNotExist(err) {
-		return groups, hint, nil
+		return nil
 	}
 	if err != nil {
-		return nil, "", err
+		return err
 	}
 	defer func() { _ = root.Close() }()
 	d, err := root.Open(".")
 	if err != nil {
-		return nil, "", err
+		return err
 	}
 	opened, err := d.Stat()
 	if err != nil {
 		_ = d.Close()
-		return nil, "", err
+		return err
 	}
 	if !os.SameFile(info, opened) {
 		_ = d.Close()
-		return nil, "", fmt.Errorf("workspace group store changed during lookup")
+		return fmt.Errorf("workspace group store changed during lookup")
 	}
 	entries, err := d.ReadDir(-1)
 	closeErr := d.Close()
 	if err != nil {
-		return nil, "", err
+		return err
 	}
 	if closeErr != nil {
-		return nil, "", closeErr
+		return closeErr
 	}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		name := entry.Name()
 		key := strings.TrimSuffix(name, ".json")
 		if len(key) != 64 || name != key+".json" {
@@ -144,53 +229,24 @@ func listGroups(home, selected string) ([]GroupIdentity, string, error) {
 			continue
 		}
 		if err != nil {
-			return nil, "", fmt.Errorf("workspace group %s: %w", name, err)
+			return fmt.Errorf("workspace group %s: %w", name, err)
 		}
 		data, err := io.ReadAll(io.LimitReader(f, maxDefinitionBytes+1))
 		closeErr := f.Close()
 		if err != nil {
-			return nil, "", err
+			return err
 		}
 		if closeErr != nil {
-			return nil, "", closeErr
+			return closeErr
 		}
 		if len(data) > maxDefinitionBytes {
-			return nil, "", fmt.Errorf("workspace group %s exceeds size limit", name)
+			return fmt.Errorf("workspace group %s exceeds size limit", name)
 		}
-		var group Group
-		if err := json.Unmarshal(data, &group); err != nil {
-			return nil, "", fmt.Errorf("workspace group %s: %w", name, err)
-		}
-		if group.Name != "" && (selected == "" || group.Name == selected) {
-			if selected != "" {
-				var record struct {
-					PrimaryPath string `json:"_primaryPath"`
-				}
-				if json.Unmarshal(data, &record) == nil {
-					hint, hintKey = record.PrimaryPath, name
-				}
-			}
-			id := identityFromKey(key, group.Name)
-			if group.Revision != "" && group.ID != "" {
-				id = group.ID
-			}
-			groups = append(groups, GroupIdentity{ID: id, Name: group.Name})
+		if err := visit(name, key, data); err != nil {
+			return err
 		}
 	}
-	sort.Slice(groups, func(i, j int) bool {
-		if groups[i].Name != groups[j].Name {
-			return groups[i].Name < groups[j].Name
-		}
-		return groups[i].ID < groups[j].ID
-	})
-	if selected != "" {
-		if len(groups) != 1 || !filepath.IsAbs(hint) {
-			hint = ""
-		} else if path, err := groupPath(home, hint); err != nil || filepath.Base(path) != hintKey {
-			hint = ""
-		}
-	}
-	return groups, hint, nil
+	return ctx.Err()
 }
 
 func groupPath(home, cwd string) (string, error) {
@@ -220,6 +276,16 @@ func Save(home, cwd string, g Group) error {
 // An empty expected revision allows creation only; replacing always requires
 // the current revision when a record already exists.
 func SaveGuarded(home, cwd string, g Group, expectedRevision string, replace bool) (Group, error) {
+	return saveGuarded(home, cwd, g, expectedRevision, replace, nil)
+}
+
+// CreateWithSessions assigns a fresh ID and revision to a new project before
+// publishing its definition. A failed restore never replaces an existing one.
+func CreateWithSessions(home, cwd string, g Group, prepare func(Group) error) (Group, error) {
+	return saveGuarded(home, cwd, g, "", false, prepare)
+}
+
+func saveGuarded(home, cwd string, g Group, expectedRevision string, replace bool, prepare func(Group) error) (Group, error) {
 	path, err := groupPath(home, cwd)
 	if err != nil {
 		return Group{}, err
@@ -256,6 +322,11 @@ func SaveGuarded(home, cwd string, g Group, expectedRevision string, replace boo
 			}
 		}
 		g.Revision = rand.Text()
+		if prepare != nil {
+			if err := prepare(g); err != nil {
+				return err
+			}
+		}
 		if err := writeGroup(path, cwd, g); err != nil {
 			return err
 		}
@@ -281,6 +352,13 @@ func withGroupWriteLock(path string, write func() error) error {
 		groupWriteFallback.Lock()
 		defer groupWriteFallback.Unlock()
 	}
+	// An import checks names across primary folders before publishing its
+	// definition. Keep the per-record lock too for older writers.
+	release, err := platform.LockFile(filepath.Join(dir, ".projects.lock"))
+	if err != nil {
+		return err
+	}
+	defer release()
 	unlock, err := platform.LockFile(path + ".lock")
 	if err != nil {
 		return err

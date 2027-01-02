@@ -1,8 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { savedProjectsChanged } from "../chat/workspaceGroup";
 import type { HistoryProject } from "./projectFilter";
 
-export function useSavedProjects(enabled: boolean, source: string | undefined) {
+export function useSavedProjects(
+  enabled: boolean,
+  source: string | undefined,
+  request?: (path: string, init?: RequestInit) => Promise<Response>,
+) {
+  const requestRef = useRef(request);
+  requestRef.current = request;
   const [catalog, setCatalog] = useState<{
     source: string | undefined;
     projects: HistoryProject[] | undefined;
@@ -16,9 +22,12 @@ export function useSavedProjects(enabled: boolean, source: string | undefined) {
       const controller = new AbortController();
       pending = controller;
       try {
-        const response = await fetch("/coddy/workspace/groups", {
-          signal: controller.signal,
-        });
+        const response = await (requestRef.current ?? fetch)(
+          "/coddy/workspace/groups",
+          {
+            signal: controller.signal,
+          },
+        );
         if (!response.ok) throw new Error(String(response.status));
         const { groups } = await response.json();
         if (!Array.isArray(groups)) throw new Error("Invalid project list");

@@ -9,6 +9,16 @@ export const messagesRu: Record<string, string> = {
   ...canvasDraw,
   ...canvasAsk,
   ...toolPreviews,
+  "projectCopy.title": "Восстановленные файлы на этом устройстве",
+  "projectCopy.summary": "Папок - {roots}, файлов - {files}, байт - {bytes}",
+  "projectCopy.references":
+    "Чатов с этими папками: {chats}. Других сохранённых проектов: {shared}.",
+  "projectCopy.forget": "Забыть сохранённый проект",
+  "projectCopy.confirm": "Подтвердить удаление записи",
+  "projectCopy.keep":
+    "Исчезнет только запись о проекте. Чаты сохранятся, а файлы останутся в папке {location}. Прежде чем удалять файлы отдельно, проверьте, какие чаты и проекты их используют.",
+  "projectCopy.failed":
+    "Не удалось забыть проект. Закройте и снова откройте предпросмотр перед повторной попыткой.",
   "capability.missing": "Сервер не нашёл нужную программу.",
   "capability.gitMissing":
     "Для просмотра истории коммитов и создания worktree на сервере нужен Git.",
@@ -2376,6 +2386,33 @@ export const messagesRu: Record<string, string> = {
   "nav.more": "Ещё",
   "nav.dashboard": "Дашборд",
 
+  "projectArchive.alreadyOpen":
+    "Закройте текущее окно переноса ZIP и выберите файл ещё раз.",
+  "projectArchive.import": "Импорт проекта",
+  "projectArchive.export": "Экспорт проекта",
+  "projectArchive.project": "Проект",
+  "projectArchive.selectProject": "Выберите проект",
+  "projectArchive.sourceOnly": "Только файлы проекта",
+  "projectArchive.dotfiles": "Включить скрытые файлы, кроме исключённых",
+  "projectArchive.private":
+    "Архив может содержать личные данные и не зашифрован. Импорт и экспорт выполняются на выбранном узле.",
+  "projectArchive.counts":
+    "Файлов - {files}, чатов - {chats}, архивных чатов - {archived}",
+  "projectArchive.required": "Требуется места",
+  "projectArchive.warnings": "Предупреждения",
+  "projectArchive.excluded": "Исключено",
+  "projectArchive.sensitive": "Личные данные",
+  "projectArchive.blocked": "Перенос невозможен",
+  "projectArchive.models": "Модели",
+  "projectArchive.conflict":
+    "Проект с таким именем уже существует. Выберите другое имя.",
+  "projectArchive.name": "Название проекта",
+  "projectArchive.keepModels": "Сохранить модели из архива",
+  "projectArchive.imported": "Импортирован проект {name}",
+  "projectArchive.openChat": "Открыть восстановленный чат",
+  "projectArchive.openProject": "Открыть проект",
+  "projectArchive.locked":
+    "Покиньте закреплённую рабочую папку, прежде чем открыть проект.",
   "sessions.archive.importAction": "Импортировать сессию",
   "sessions.archive.exportAction": "Экспортировать",
   "sessions.archive.import": "Импорт сессии",
@@ -2521,7 +2558,7 @@ export const messagesRu: Record<string, string> = {
   "sessions.filter.env.gateway": "Мессенджеры",
   "sessions.filter.env.print": "Запуски CLI",
 
-  "sessions.sort.updated": "Последней активности",
+  "sessions.sort.updated": "Активности",
   "sessions.sort.created": "Дате создания",
   "sessions.sort.title": "Названию",
 
@@ -2532,6 +2569,7 @@ export const messagesRu: Record<string, string> = {
   "sessions.group.project": "Проектам",
   "sessions.group.noProject": "Без проекта",
   "sessions.group.tag": "Тегу",
+  "sessions.group.projectMenu": "Действия с проектом {group}",
   "sessions.group.menu": "Действия с папкой {group}",
   "sessions.group.newChatHere": "Новый чат в папке {folder}",
   "sessions.group.today": "Сегодня",

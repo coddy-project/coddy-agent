@@ -54,6 +54,32 @@ When you group History by project, you can press **+** next to a project name as
 
 *History grouped by project. A chat started without a project stays under **No project** even if you add its folder to a project later.*
 
+## Transfer a project ZIP
+
+In **History**, choose **Group by → Projects** or **Group by → Folder**, then open **⋮** beside the project or folder name. If the project has no chats, select it under **Projects** in the filter menu to show its heading. For a folder with chats from several projects, Coddy asks which one to export. For a single chat, see [Session export](session-export.md#transfer-a-session-archive).
+
+![Project menu in History](../assets/workspace-groups/project-archive-menu-dark-1280.png)
+
+*The project menu offers **Import session** and **Export project**.*
+
+1. Choose **Export project**. If prompted, select the project and click **Preview archive**. The full project ZIP includes eligible files and saved chats, including archived chats. Choose **Source files only** for a plain source ZIP without chats. In that mode, select **Include hidden files except excluded paths** to include ordinary dotfiles;
+2. Check the roots, file and chat counts, exclusions, warnings and blocked items. Wait for busy chats and resolve blocked roots before exporting. Select **Export** to download the ZIP;
+3. On the destination node, open the **History** filter menu and choose **Import project**. This works even when History is empty. Select the ZIP and preview it. For a project or source ZIP, choose a project name and optionally a destination model. If the name already exists, choose another. Import creates a new project; choose whether to open it or its restored chat. A session ZIP opens the existing session import dialog instead.
+
+![Project archive export and import flow](../assets/diagrams/project-archive.png)
+
+*The receiving node classifies the ZIP before import.*
+
+The full project format uses `manifest.json` with `format: "coddy.project"`, version `1`, and content-addressed `blobs/`. It preserves the portable project structure and exported chats. A source-only ZIP is a plain file tree; multiple source roots are placed under `main/` and `folder-N/` in that ZIP. On import, a plain source ZIP becomes one primary folder, so those entries do not become separate project roots. Session ZIPs use their own format and import route. See [Portable project archives](../reference/http-api.md#portable-project-archives) for HTTP requests.
+
+The receiving server creates a copy under `<home>/project-copies/<generated>/main`, with additional roots alongside it for a full project archive. It assigns new identities; it does not overwrite the original project. Branch selections, MCP tool lists and trust approvals do not transfer. Review the imported project and approve any project-local integrations separately. An instructions-only root contributes its top-level `AGENTS.md` and `DESIGN.md`, when present, rather than its other files.
+
+Full projects include ordinary dotfiles. Source ZIPs include them only when selected. If exclusions leave no files or folders, the preview blocks the source download. Coddy skips symbolic links, `.git`, `.coddy`, private keys and known credential paths such as `.env`, `.npmrc`, `.yarnrc.yml` and `.gitcookies`. Review other files and chats before sharing. ZIPs are not encrypted, and a filename filter cannot find secrets inside files.
+
+Missing or protected roots and additional roots that need a separate branch checkout block export. Repeat the preview if files change. Import rejects encrypted ZIPs, unsafe paths, links and names that collide after case folding or Unicode normalization. Limits are 1 GiB of expanded data, 512 MiB per source file, 10,000 files and a 4 MiB manifest.
+
+On an authenticated direct loopback connection, preview an export of a restored project to see its size and how many chats and other projects have identifiable references to its folders. **Forget saved entry** removes only the saved definition after confirmation. The files remain at the displayed path. The original ZIP and chats stay intact. Delete selected chats separately in History. Check who else uses the folders before removing any files manually.
+
 ## Folders and instructions
 
 Each additional folder has a unique `name`, a `path`, and optional `description`, `branch`, `access`, `instructions`, `dependsOn` and `mcpTools`. Paths can be relative to the primary directory and must exist. Folders cannot overlap each other or the primary directory. `main` names the primary project in dependency lists; dependencies must name members and cannot form cycles. They describe relationships, not execution order.

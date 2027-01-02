@@ -134,6 +134,7 @@ export function SessionsFilterMenu(props: {
   onProjectFilterChange?: (value: SessionProjectFilter) => void;
   /** Local plus every configured remote; omitted when there is only this one. */
   environments?: SessionsEnvironmentOption[];
+  onImportProject?: () => void;
 }) {
   const { t } = useT();
   const { open, onClose } = props;
@@ -464,6 +465,23 @@ export function SessionsFilterMenu(props: {
             </div>
           );
         })}
+        {props.onImportProject && (
+          <div className="sessions-filter-parent starts-group">
+            <button
+              type="button"
+              className="sessions-filter-row"
+              role="menuitem"
+              data-testid="history-import-project"
+              onPointerEnter={(event) => {
+                if (event.pointerType === "mouse" && !inline)
+                  setOpenSection(null);
+              }}
+              onClick={pick(props.onImportProject)}
+            >
+              {t("projectArchive.import")}
+            </button>
+          </div>
+        )}
       </div>
     </>
   );

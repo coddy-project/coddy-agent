@@ -137,7 +137,7 @@ func remoteAPIPath(method, p string) bool {
 	if strings.HasPrefix(p, "/v1/") {
 		return true
 	}
-	if !strings.HasPrefix(p, "/coddy/") {
+	if !strings.HasPrefix(p, "/coddy/") || isProjectCopyPath(p) {
 		return false
 	}
 	for _, prefix := range []string{"/coddy/remotes", "/coddy/auth", "/coddy/config", "/coddy/canvas"} {
@@ -155,7 +155,10 @@ func forwardManagedRemote(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return
 	}
 	req.ContentLength = r.ContentLength
-	for _, name := range []string{"Accept", "Content-Type", "Range", "Last-Event-ID", "X-Coddy-Session-ID"} {
+	for _, value := range r.Header.Values("Content-Type") {
+		req.Header.Add("Content-Type", value)
+	}
+	for _, name := range []string{"Accept", "Range", "Last-Event-ID", "X-Coddy-Session-ID"} {
 		if value := r.Header.Get(name); value != "" {
 			req.Header.Set(name, value)
 		}
@@ -173,7 +176,7 @@ func forwardManagedRemote(ctx context.Context, w http.ResponseWriter, r *http.Re
 	}
 	mt, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	switch mt {
-	case "application/json", "application/problem+json", "text/event-stream", "text/plain",
+	case "application/json", "application/problem+json", "application/zip", "text/event-stream", "text/plain",
 		"image/png", "image/jpeg", "image/gif", "image/webp", "audio/mpeg", "audio/wav", "video/mp4":
 		w.Header().Set("Content-Type", mt)
 	default:

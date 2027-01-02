@@ -696,3 +696,17 @@ test("removing the last extra folder saves the same project without dangling dep
     expect(onChange).toHaveBeenCalledWith({ ...saved, folders: [] }),
   );
 });
+
+test("the editor leaves project export to History", () => {
+  const group: WorkspaceGroup = {
+    id: "saved-id",
+    name: "Product",
+    folders: [],
+  };
+  render(
+    <WorkspaceGroupControl path={path} group={group} onChange={vi.fn()} />,
+  );
+  fireEvent.click(screen.getByTestId("workspace-group-control"));
+  expect(screen.getByLabelText("Project name")).toHaveValue("Product");
+  expect(screen.queryByRole("button", { name: "Export project" })).toBeNull();
+});

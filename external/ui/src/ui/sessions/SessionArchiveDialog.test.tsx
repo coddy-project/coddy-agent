@@ -434,6 +434,10 @@ it("keeps just one actions menu when keyboard focus moves to a session", () => {
 
 it("opens the folder menu at the pointer without folding the group or starting a transfer", () => {
   const { request } = renderHistory("workspace");
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/coddy/workspace/groups",
+  ]);
+  request.mockClear();
   const heading = screen.getByTestId(
     "session-group-toggle-cwd:/work/Project B",
   );
@@ -492,6 +496,30 @@ it.each([undefined, "1"])(
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   },
 );
+
+it("uses the native archive saver before the browser picker or buffered download", async () => {
+  const save = vi.fn(async () => {});
+  const picker = vi.fn();
+  vi.stubGlobal("coddyArchiveSave", save);
+  vi.stubGlobal("showSaveFilePicker", picker);
+  const response = zipResponse();
+  const request = vi
+    .fn<ArchiveRequest>()
+    .mockResolvedValueOnce(
+      Response.json({ ...source, bytes: 90 * 1024 * 1024 }),
+    )
+    .mockResolvedValueOnce(response);
+  const onClose = vi.fn();
+  mount(request, { kind: "export", id: "source" }, [], { onClose });
+  fireEvent.click(await screen.findByRole("button", { name: "Export" }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(picker).not.toHaveBeenCalled();
+  expect(save).toHaveBeenCalledWith(
+    response,
+    "coddy-session-source.zip",
+    expect.any(AbortSignal),
+  );
+});
 
 function zipResponse() {
   return new Response("zip", {

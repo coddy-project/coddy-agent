@@ -1604,6 +1604,26 @@ export function App() {
         initialRoute.branch === "none") &&
         initialRoute.historyOpen),
   );
+  const archiveReserved = useRef(false);
+  const [pendingZipImport, setPendingZipImport] = useState<{ file?: File }>();
+  useEffect(() => {
+    const receive = (event: Event) => {
+      event.preventDefault();
+      if (
+        archiveReserved.current ||
+        document.querySelector(".session-archive-dialog[open]")
+      ) {
+        window.alert(t("projectArchive.alreadyOpen"));
+        return;
+      }
+      archiveReserved.current = true;
+      const detail = (event as CustomEvent<unknown>).detail;
+      setPendingZipImport(detail instanceof File ? { file: detail } : {});
+      setSessionsOpen(true);
+    };
+    window.addEventListener("coddy:import-zip", receive);
+    return () => window.removeEventListener("coddy:import-zip", receive);
+  }, [t]);
   // The environment this app was started on. A switch to another remote
   // starts another app (EnvScope), so an answer that lands here after one is
   // the old environment's, and must not be kept for the new one.
@@ -9411,13 +9431,34 @@ export function App() {
     projectSource,
   );
   const sessionPanelShared = {
+    claimArchive: () => {
+      if (archiveReserved.current) return false;
+      archiveReserved.current = true;
+      return true;
+    },
+    releaseArchive: () => {
+      archiveReserved.current = false;
+    },
+    ...(pendingZipImport
+      ? {
+          importZip: pendingZipImport,
+          onImportZipHandled: () => {
+            setPendingZipImport(undefined);
+          },
+        }
+      : {}),
     archive: {
       scope: projectSource,
       node:
         archiveEnv.mode === "remote"
-          ? archiveEnv.swarmNode || archiveEnv.name || archiveEnv.baseUrl
+          ? archiveEnv.swarmNode ||
+            (swarmMountPath(archiveEnv.baseUrl).length
+              ? archiveEnv.baseUrl
+              : archiveEnv.name || archiveEnv.baseUrl)
           : window.location.host,
       models: llmModelIds,
+      localCopy: archiveEnv.mode !== "remote",
+      projectOpenBlocked: !!boundWorkspace() || !!activeTab,
       defaultModel: modelInfos.find(
         (row) => row.isDefault && !isProfileModelRow(row),
       )?.id,
@@ -9431,6 +9472,30 @@ export function App() {
             archiveFetch,
           )
         )?.path,
+      onProjectImported: (
+        info: import("./sessions/ProjectArchiveDialog").ProjectArchiveInfo,
+        open: boolean,
+      ) => {
+        if (!archiveScopeMatches()) return;
+        window.dispatchEvent(new Event("coddy:saved-projects-changed"));
+        void loadSessionsList(true);
+        if (!open) {
+          if (info.id) {
+            setSessionsProjectFilter(`project:${info.id}`);
+            setSessionGroupMode("project");
+          }
+          return;
+        }
+        afterFilesDraw(() => {
+          if (!archiveScopeMatches()) return;
+          if (info.sessionIds?.[0]) {
+            setSessionsOpen(false);
+            finishPickSession(info.sessionIds[0], false);
+          } else if (info.cwd && info.group) {
+            startSavedProject({ path: info.cwd, group: info.group });
+          }
+        });
+      },
       onImported: ({ id }: { id: string }) => {
         if (!archiveScopeMatches()) return;
         afterFilesDraw(() => {

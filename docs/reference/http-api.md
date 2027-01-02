@@ -502,6 +502,27 @@ Cursor's model routes run `agent models`, preserving any bracketed IDs the CLI l
 
 After **`PUT`** **`/coddy/config`**, the next **`agent`**, **`plan`**, or **`ask`** turn uses the updated **`models`**, **`tools`**, and other fields from the swapped in-memory config. A changed **`mcp.project_trust`** is applied to idle active sessions before the save response completes and to future sessions; a session running a turn is reconnected when that turn ends. A reconnect that runs past the save's deadline leaves that session on the servers it already has and retries on its next turn, so one hanging server cannot strip the others.
 
+### Portable project archives
+
+`GET /coddy/projects/{id}/export?preview=1` previews a saved project on the selected server. Optional `path` disambiguates a legacy project record; `source=1` selects source files without chats, and `dotfiles=1` includes eligible hidden files. The response includes a `review` token, counts, exclusions, warnings and any reasons export is blocked. Download with `GET /coddy/projects/{id}/export?review=<token>` and the same options. An unknown project returns `404`. A missing or stale review, blocked root or changed source returns `409`; preview again before retrying. Each download returns a complete ZIP even if the request contains `Range`.
+
+`POST /coddy/projects/import?preview=1` accepts a raw ZIP with `Content-Type: application/zip` and classifies it as `kind: session`, `source` or `project`. Send a session ZIP to the existing `/coddy/sessions/import` route instead. For a source or project ZIP, POST the ZIP again to `/coddy/projects/import`, optionally with `name` and `model` query parameters. Import does not require a review token. A conflicting project name returns `409`; choose another name. Preview returns `200` and a successful import returns `201`. Both project routes use `/coddy` authentication and `Cache-Control: no-store`.
+
+A full project includes sources, ordinary dotfiles and chats. A source ZIP omits chats and excludes ordinary dotfiles unless `dotfiles=1`. Coddy excludes `.env`, `.yarnrc.yml`, `.gitcookies`, `.git`, `.coddy` and other known sensitive paths. The filter does not scan file contents. ZIPs are not encrypted.
+
+`GET /coddy/projects/{id}/copy` requires an authenticated direct loopback connection and a verified restored copy. It returns `revision`, `location`, `roots`, `files`, `bytes`, `chats` and `shared`. `chats` and `shared` count only identifiable references. Older records can lack a path, so zero does not prove that the folders are unused. After confirmation, `DELETE /coddy/projects/{id}/copy?revision=<revision>&confirm=forget` removes only the saved definition and returns `204`. Files, the original ZIP and chats remain. Invalid confirmation returns `400`, a policy denial `403`, an unavailable copy `404` and a stale revision `409`. Remote forwarding is not allowed for these operations.
+
+For example, after setting `base` to the server URL and configuring authentication as needed, preview a source-only export and use its `review` value for the download. Keep the same `source` and `dotfiles` values.
+
+```bash
+curl -fsS "$base/coddy/projects/PROJECT_ID/export?preview=1&source=1&dotfiles=1"
+curl -fsS "$base/coddy/projects/PROJECT_ID/export?source=1&dotfiles=1&review=REVIEW_TOKEN" -o project.zip
+curl -fsS -X POST -H 'Content-Type: application/zip' --data-binary @project.zip "$base/coddy/projects/import?preview=1"
+curl -fsS -X POST -H 'Content-Type: application/zip' --data-binary @project.zip "$base/coddy/projects/import?name=Imported%20project"
+```
+
+A plain source ZIP with multiple exported roots imports as one primary tree. A full `coddy.project` archive restores its portable root structure. See the [project guide](../features/workspace-groups.md#transfer-a-project-zip) for format and limitations.
+
 ### Capabilities of the selected node
 
 `GET /coddy/info` may include a `capabilities` object. Read it from the same target as the operation, including the full Swarm route. Refresh it after switching targets or reconnecting. The response has `Cache-Control: no-store`. For example, a host with built-in Git but no Git executable can report this subset:

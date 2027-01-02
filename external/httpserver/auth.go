@@ -92,6 +92,17 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 			http.Error(w, "requests from an opaque origin are refused", http.StatusForbidden)
 			return
 		}
+		copyRoute := pattern == "GET "+projectCopyPattern || pattern == "DELETE "+projectCopyPattern
+		if copyRoute && s.authenticatedProjectCopyHost(r) {
+			next.ServeHTTP(w, markAuthenticatedProjectCopy(r))
+			return
+		}
+		authenticated := next
+		if copyRoute {
+			authenticated = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, markAuthenticatedProjectCopy(r))
+			})
+		}
 		s.external.mu.Lock()
 		pol := s.authPolicyForRequest(r)
 		if pattern == workspaceRawPattern {
@@ -130,7 +141,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 				r = r.WithContext(context.WithValue(r.Context(), capabilityScopeKey{}, s.external.machineScope))
 			}
 			s.external.mu.Unlock()
-			next.ServeHTTP(w, r)
+			authenticated.ServeHTTP(w, r)
 			return
 		}
 		if pol.login.oidc {
@@ -146,7 +157,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 					return
 				}
 				r = r.WithContext(context.WithValue(r.Context(), capabilityScopeKey{}, sess.scope))
-				s.serveOIDCRequest(next, w, r, sess)
+				s.serveOIDCRequest(authenticated, w, r, sess)
 				return
 			}
 		} else {
@@ -154,7 +165,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 			s.external.mu.Unlock()
 			if ok {
 				if !isStateChanging(r) || isSameOriginRequest(r) {
-					next.ServeHTTP(w, r)
+					authenticated.ServeHTTP(w, r)
 					return
 				}
 				http.Error(w, "cross-site request refused", http.StatusForbidden)
