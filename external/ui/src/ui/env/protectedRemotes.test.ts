@@ -44,6 +44,10 @@ it("uses the protected host route without exposing or falling back to a saved to
   const headers = new Headers(req?.init?.headers);
   expect(headers.get("X-Coddy-Remote")).toBe("1");
   expect(headers.has("Authorization")).toBe(false);
+  const probe = remoteApiRequest("/swarm/info");
+  expect(probe?.url).toBe(route + "/swarm/info");
+  expect(new Headers(probe?.init?.headers).get("X-Coddy-Remote")).toBe("1");
+  expect(new Headers(probe?.init?.headers).has("Authorization")).toBe(false);
 });
 
 it("routes probes through the host and rotates the active route on refresh", async () => {

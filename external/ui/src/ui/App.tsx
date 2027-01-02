@@ -219,7 +219,7 @@ const DashboardView = lazy(() => import("./dashboard/DashboardView"));
 import { refreshDashboardConfig, useDashboardConfig } from "./dashboard/config";
 import { snapshotShellStack as isStackedShell } from "./shellBreakpoint";
 import { SwarmView } from "./swarm/SwarmView";
-import { probeSwarm } from "./swarm/api";
+import { probeSwarmRole } from "./swarm/api";
 import {
   connectLocal,
   connectSwarmNode,
@@ -1678,25 +1678,17 @@ export function App() {
   // (a switch in place starts the app over; pageMemory.ts).
   const [isSwarmEnv, setIsSwarmEnv] = useState(() => {
     const env = getEnv();
-    return (
-      env.mode === "remote" &&
-      (!!env.swarmRelay || isKnownRelayHome(env.baseUrl))
-    );
+    return env.mode === "local"
+      ? isKnownRelayHome(window.location.origin)
+      : !!env.swarmRelay || isKnownRelayHome(env.baseUrl);
   });
-  /**
-   * True while the environment is a relay itself rather than a node reached
-   * through one.
-   *
-   * A relay holds no sessions, no workspace and no model of its own - it serves
-   * no /coddy/* at all - so a chat box and a history drawer there are furniture
-   * for a room nobody can enter. What it does have is the swarm, so that is
-   * what it shows.
-   */
+  // A known relay stays map-only until the current credential proves that
+  // the host agent is also reachable.
   const [atSwarmRoot, setAtSwarmRoot] = useState(() => {
     const env = getEnv();
-    return (
-      env.mode === "remote" && !env.swarmRelay && isKnownRelayHome(env.baseUrl)
-    );
+    return env.mode === "local"
+      ? isKnownRelayHome(window.location.origin)
+      : !env.swarmRelay && isKnownRelayHome(env.baseUrl);
   });
   // Active Settings section id from `#/settings/<section>` (null = default/grid).
   const [settingsSection, setSettingsSection] = useState<string | null>(() =>
@@ -8914,15 +8906,34 @@ export function App() {
       setAtSwarmRoot(false);
       return undefined;
     }
-    const ac = new AbortController();
-    void probeSwarm(ac.signal).then((info) => {
-      if (env.mode === "remote") {
-        rememberRelayHome(env.baseUrl, !!info);
+    const base = env.mode === "remote" ? env.baseUrl : window.location.origin;
+    let active = true;
+    let pending: AbortController | undefined;
+    let retry: number | undefined;
+    const refresh = async () => {
+      const request = new AbortController();
+      pending = request;
+      const timeout = window.setTimeout(() => request.abort(), 10_000);
+      const answer = await probeSwarmRole(request.signal);
+      window.clearTimeout(timeout);
+      pending = undefined;
+      if (!active) return;
+      const info = request.signal.aborted ? undefined : answer;
+      if (info !== undefined) {
+        rememberRelayHome(base, !!info);
+        setIsSwarmEnv(!!info);
+        setAtSwarmRoot(!!info && info.agent !== true);
       }
-      setIsSwarmEnv(!!info);
-      setAtSwarmRoot(!!info);
-    });
-    return () => ac.abort();
+      // Recheck failed probes and relays: the host API can come up or go away
+      // while the same relay and credential remain selected.
+      if (info !== null) retry = window.setTimeout(refresh, 3000);
+    };
+    void refresh();
+    return () => {
+      active = false;
+      pending?.abort();
+      window.clearTimeout(retry);
+    };
   }, []);
 
   // What serves this page: an agent, or a relay serving its own page. The
@@ -8951,7 +8962,8 @@ export function App() {
         .catch(() => null) as Promise<Record<string, unknown> | null>;
     void (async () => {
       const info = await readJSON("/swarm/info");
-      const kind = info?.swarm === true ? "relay" : "agent";
+      const kind =
+        info?.swarm === true && info.agent !== true ? "relay" : "agent";
       // Only an agent is a machine of its own on the map; the map says
       // "Local" when it does not say its name.
       const about = kind === "agent" ? await readJSON("/coddy/info") : null;
@@ -10299,7 +10311,9 @@ export function App() {
               {...(swarmCurrentNode.length > 0
                 ? { currentNode: swarmCurrentNode }
                 : {})}
-              {...(atSwarmRoot && swarmCurrentNode.length === 0
+              {...(isSwarmEnv &&
+              !swarmRelayTarget &&
+              swarmCurrentNode.length === 0
                 ? { rootCurrent: true }
                 : {})}
               {...(atSwarmRoot ? {} : { onClose: onCloseSwarm })}

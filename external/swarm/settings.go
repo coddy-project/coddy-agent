@@ -5,6 +5,7 @@ package swarm
 import (
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/config"
@@ -60,12 +61,18 @@ func relaySettingsWrite(method, rest string) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
 	}
-	path, err := url.PathUnescape(rest)
+	decoded, err := url.PathUnescape(rest)
 	if err != nil {
 		return true
 	}
+	return isRelaySettingsPath(path.Clean(decoded))
+}
+
+func isRelaySettingsPath(path string) bool {
 	return path == "/coddy/config" || strings.HasPrefix(path, "/coddy/config/")
 }
+
+const relaySettingsWriteMessage = "the settings of a relay are changed on that relay, not through the relay it joined"
 
 // refuseRelaySettingsWrite answers a settings write aimed at a relay through
 // this relay's mount, and reports whether it did.
@@ -73,6 +80,6 @@ func refuseRelaySettingsWrite(w http.ResponseWriter, r *http.Request, node Node,
 	if node.Info.Kind != swarmdto.KindRelay || !relaySettingsWrite(r.Method, rest) {
 		return false
 	}
-	writeError(w, http.StatusForbidden, "the settings of a relay are changed on that relay, not through the relay it joined")
+	writeError(w, http.StatusForbidden, relaySettingsWriteMessage)
 	return true
 }

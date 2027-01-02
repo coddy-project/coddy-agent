@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/EvilFreelancer/coddy-agent/credentials"
@@ -713,6 +714,8 @@ func unbuiltSections(deps subsystemDeps) []string {
 func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 	metrics := deps.metrics.Subsystem()
 	unbuilt := unbuiltSections(deps)
+	var localAgent atomic.Pointer[swarm.LocalAgent]
+	var parentCredentials swarm.ParentCredentials
 	return []serve.Subsystem{
 		{
 			Kind:          serve.KindHTTP,
@@ -737,10 +740,12 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 					Cfg: cfg, Mgr: rt.Mgr, Log: rt.Log,
 					DefaultCWD: rt.Paths.CWD, Home: deps.home,
 					ListenAddr: deps.httpListenAddr(cfg), ExtraAuthTokens: deps.httpAuthTokens,
-					ExtraLogin: deps.httpLogin, Mirror: rt, DetachedPrompts: rt, Wakes: rt,
+					ReservedBearer: parentCredentials.Reserved,
+					ExtraLogin:     deps.httpLogin, Mirror: rt, DetachedPrompts: rt, Wakes: rt,
 					UnbuiltSections: unbuilt, Status: rt.StatusDocument,
 					OnServer: func(s *httpserver.Server) {
 						if s == nil {
+							localAgent.Store(nil)
 							withdrawMirror()
 							withdrawPrompts()
 							return
@@ -753,6 +758,12 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 						// its parent session, in the browser and in a console
 						// attached over --remote alike.
 						withdrawPrompts = rt.AddDetachedPermissionApprover(s)
+					},
+					OnListening: func(s *httpserver.Server) {
+						localAgent.Store(&swarm.LocalAgent{
+							Handler: s.SwarmAgentHandler(), AcceptedBearer: s.SwarmAcceptedBearer,
+							SignedFile: s.SwarmSignedFile,
+						})
 					},
 				})
 			},
@@ -843,6 +854,8 @@ func subsystems(rt *serve.Runtime, deps subsystemDeps) []serve.Subsystem {
 				return swarm.Serve(ctx, swarm.Options{
 					Cfg: cfg, Log: rt.Log, Home: deps.home,
 					ListenAddr: deps.swarmListenAddr(cfg), ExtraAuthTokens: deps.swarmAuthTokens,
+					LocalAgent: localAgent.Load, HostAuthTokens: deps.httpAuthTokens,
+					ParentCredentials: &parentCredentials,
 					// The relay's own settings page saves through the runtime,
 					// which the supervisor watches like every other reload.
 					Live: rt.Cfg,

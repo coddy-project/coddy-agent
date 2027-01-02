@@ -3848,6 +3848,28 @@ func TestHTTPAuthExtraTokensEnableAuth(t *testing.T) {
 	}
 }
 
+func TestHTTPAuthReservedOutOfBandBearerKeepsTheGateClosed(t *testing.T) {
+	const upstream = "used-by-parent"
+	cfg := cfgWithAuth("")
+	srv := New(cfg, nil, slog.Default(), t.TempDir())
+	t.Cleanup(srv.Drain)
+	srv.SetExtraAuthTokens([]string{upstream})
+	var reserved atomic.Bool
+	srv.reservedBearer = func(token string) bool { return reserved.Load() && token == upstream }
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	path := ts.URL + "/v1/models"
+	if got := authGET(t, path, upstream); got != http.StatusOK {
+		t.Fatalf("out-of-band token before reservation: %d want 200", got)
+	}
+	reserved.Store(true)
+	for _, token := range []string{upstream, ""} {
+		if got := authGET(t, path, token); got != http.StatusUnauthorized {
+			t.Errorf("the only configured token is reserved: %d want 401", got)
+		}
+	}
+}
+
 // The scrape token of the metrics exporter is a credential of its own listener: the
 // API neither accepts it nor turns its gate on because one is set.
 func TestHTTPAuthIgnoresTheMetricsToken(t *testing.T) {

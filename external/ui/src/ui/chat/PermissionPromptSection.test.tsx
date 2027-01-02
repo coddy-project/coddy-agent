@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { setLocale } from "../i18n/i18n";
 import { PermissionPromptSection } from "./PermissionPromptSection";
 import type { CoddyPermissionPayload } from "./permissionTypes";
 
@@ -49,6 +50,57 @@ test("shows a human question, one technical tool badge, and the original buttons
   expect(screen.getByRole("button", { name: "Allow always" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
 });
+
+test.each([
+  ["en", "Bypass", "Bypass for this session"],
+  ["ru", "Без вопросов", "Без вопросов до конца сессии"],
+] as const)(
+  "keeps the session scope in the %s bypass tooltip and accessible name",
+  async (locale, short, full) => {
+    setLocale(locale);
+    const onResolved = vi.fn();
+    const optionId = "allow_session_bypass";
+    const post = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", post);
+    try {
+      render(
+        <PermissionPromptSection
+          itemId="pp_bypass"
+          payload={{
+            ...payload,
+            options: [
+              ...payload.options,
+              {
+                optionId,
+                name: "Bypass for this session",
+                kind: "allow_always",
+              },
+            ],
+          }}
+          onResolved={onResolved}
+        />,
+      );
+      const button = screen.getByRole("button", { name: full });
+      expect(button.textContent).toBe(short);
+      expect(button).toHaveAttribute("title", full);
+      expect(button).toHaveClass("permission-prompt-btn--session-bypass");
+      fireEvent.click(button);
+      await vi.waitFor(() =>
+        expect(onResolved).toHaveBeenCalledWith({
+          optionId,
+          summaryLine: full,
+        }),
+      );
+      expect(JSON.parse(post.mock.calls[0]![1].body)).toEqual({
+        toolCallId: payload.toolCall.toolCallId,
+        optionId,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      setLocale("en");
+    }
+  },
+);
 
 test("renders apply_patch as a colored inline diff", () => {
   const patchPayload: CoddyPermissionPayload = {

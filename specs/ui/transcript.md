@@ -101,6 +101,7 @@ Tool call history is persisted per session under `tool_calls/` so it can be rest
 **PermissionPromptSection** renders only for tool calls that actually require approval. Read-only calls do not get a placeholder card, status checkmark, or “runs without a permission prompt” message.
 
 - The header contains one short action question and one technical tool-id badge. Do not repeat the raw tool name in the question or preview header.
+- Show the short **Bypass** mode label on the red session switch. Keep **Bypass for this session** in its native tooltip, accessible name and choice summary.
 
 ### Question card
 

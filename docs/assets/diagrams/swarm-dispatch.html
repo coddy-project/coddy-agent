@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Delegating through a swarm relay</title>
+    <link rel="stylesheet" href="diagram.css" />
+    <style>
+      .route { display: grid; grid-template-columns: 1fr 1.12fr 1fr; gap: 12px 64px; }
+      .box { padding: 12px 15px; }
+      .box strong { display: block; margin-bottom: 4px; }
+      #hub { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+    </style>
+  </head>
+  <body style="--width: 1160px">
+    <h1>Delegating through a swarm relay</h1>
+    <p class="lead">The relay runs an ordinary agent. Its HTTP and swarm ports share a session manager.</p>
+    <h2>1. Start a turn on the relay and assign work</h2>
+    <div class="route">
+      <div class="box amber" id="chat"><strong>Chat on the relay</strong>Ask the local agent to split a task.</div>
+      <div class="box purple" id="hub"><strong>Relay agent</strong><code>swarm_nodes</code> lists routes.<br /><code>swarm_dispatch</code> starts up to eight turns or scripts in parallel.</div>
+      <div class="box green" id="direct"><strong>Worker A · direct</strong>The relay connects to the node.</div>
+      <div class="box amber" id="remote"><strong>Remote agent</strong>Choose a named relay and omit <code>node</code> to ask its agent.</div>
+      <div class="box green" id="tunnel"><strong>Worker B · tunnel</strong>The node keeps an outbound connection to the relay.</div>
+    </div>
+    <div class="sep"></div>
+    <h2>2. Return results to the chat that dispatched the work</h2>
+    <div class="route">
+      <div class="box core" id="wait"><strong>Wait for the batch</strong>Each worker returns its own result or error.</div>
+      <div class="box blue" id="batch"><strong>Ordered results</strong>Use a worker's <code>session_id</code> to continue its conversation.</div>
+      <div class="box purple" id="answer"><strong>Original chat</strong>The agent combines the answers.</div>
+      <div class="box core" id="async"><strong>Run in the background</strong>Each worker gets a <code>task_id</code>. The chat can move on.</div>
+      <div class="box blue" id="pool"><strong>Background task pool</strong>Wait for a task or let completion wake an eligible session.</div>
+      <div class="box purple" id="wake"><strong>Original chat</strong>Read the finished task with <code>background_output</code>.</div>
+    </div>
+    <div class="sep"></div>
+    <h2>3. Exchange a message without starting a turn</h2>
+    <div class="route">
+      <div class="box core" id="send"><strong>Worker A</strong>Find B with <code>swarm_peers</code> and send text with <code>swarm_message</code>.</div>
+      <div class="box purple" id="mail"><strong>Shared parent relay</strong>Queue up to 16 messages for B while both joins stay active.</div>
+      <div class="box core" id="read"><strong>Worker B</strong>Call <code>swarm_inbox</code> to collect and remove the messages.</div>
+    </div>
+    <div class="sep"></div>
+    <h2>4. Run a read-only script on a lower tier</h2>
+    <div class="route">
+      <div class="box core" id="upper"><strong>Upper agent</strong>Choose a join from <code>swarm_peers</code> and send code to <code>lower/leaf</code>.</div>
+      <div class="box purple" id="parent"><strong>Parent relay</strong>Check the sender's active lease. Forward only to the registered child relay.</div>
+      <div class="box green" id="leaf"><strong>Lower relay and leaf</strong>The leaf must opt in. It returns JSON without gaining a route to the upper agent.</div>
+    </div>
+    <script src="diagram.js"></script>
+    <script>
+      wires([
+        { from: "#chat", to: "#hub", toShift: -0.25, color: "amber" },
+        { from: "#remote", to: "#hub", toShift: 0.25, color: "amber" },
+        { from: "#hub", to: "#direct", fromShift: -0.25, color: "green" },
+        { from: "#hub", to: "#tunnel", fromShift: 0.25, color: "green" },
+        { from: "#wait", to: "#batch", color: "blue" },
+        { from: "#batch", to: "#answer", color: "purple" },
+        { from: "#async", to: "#pool", color: "blue" },
+        { from: "#pool", to: "#wake", color: "purple" },
+        { from: "#send", to: "#mail", color: "purple" },
+        { from: "#mail", to: "#read", color: "ink" },
+        { from: "#upper", to: "#parent", color: "purple" },
+        { from: "#parent", to: "#leaf", color: "green" },
+      ]);
+    </script>
+  </body>
+</html>

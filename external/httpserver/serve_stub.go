@@ -5,6 +5,7 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/EvilFreelancer/coddy-agent/internal/acp"
 	"github.com/EvilFreelancer/coddy-agent/internal/agent"
@@ -19,6 +20,13 @@ const UIAvailable = false
 // Server is the placeholder the stub hands to OnServer callbacks so a caller
 // needs no build tag of its own.
 type Server struct{}
+
+func (*Server) SwarmAgentHandler() http.Handler          { return http.NotFoundHandler() }
+func (*Server) SwarmAcceptedBearer(*http.Request) string { return "" }
+
+func (*Server) SwarmSignedFile(*http.Request) (func(http.ResponseWriter), bool) {
+	return nil, false
+}
 
 // MirrorTurn satisfies session.TurnMirror without publishing anywhere: a build
 // with no HTTP API has nothing that could watch a turn.

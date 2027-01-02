@@ -55,6 +55,19 @@ afterEach(() => {
 });
 
 describe("probeRemote", () => {
+  it("recognizes a dual-role relay even when its model catalog answers", async () => {
+    respond = (url) =>
+      url.endsWith("/swarm/info")
+        ? json(200, { swarm: true, agent: true })
+        : json(200, { data: [], nodes: [] });
+    await expect(probeRemote("http://relay:12346", "both")).resolves.toEqual({
+      reach: "up",
+      relay: true,
+    });
+    expect(
+      bearerOf(seen.find((s) => s.url.endsWith("/swarm/info"))?.init),
+    ).toBe("Bearer both");
+  });
   // A request the probe gave up on is not one the browser kept from the page:
   // a slow agent whose /v1/models outlived the timeout, and whose /swarm/info
   // answers at once, is not a CORS problem.
@@ -85,7 +98,10 @@ describe("probeRemote", () => {
       reach: "up",
       relay: false,
     });
-    expect(seen.map((s) => s.url)).toEqual(["http://box:12345/v1/models"]);
+    expect(seen.map((s) => s.url)).toEqual([
+      "http://box:12345/v1/models",
+      "http://box:12345/swarm/info",
+    ]);
     expect(bearerOf(seen[0]?.init)).toBe("Bearer t");
   });
 

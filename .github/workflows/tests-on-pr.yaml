@@ -146,6 +146,9 @@ jobs:
       - name: Build the web UI and the swarm relay
         run: make build BUILD_DIR=build/swarm TAGS="http ui swarm"
 
+      - name: Delegate from a remote agent through the relay to two workers
+        run: CODDY_BIN="$PWD/build/swarm/coddy" .venv/bin/python examples/swarm/swarm_relay_agent_e2e.py
+
       # check:desktop walks the rail and drives the `coddy desktop` verb, which
       # the lean binary above carries neither of, so it gets one of its own
       # under build/desktop with the same embedded UI assets.

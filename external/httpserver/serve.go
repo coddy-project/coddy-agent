@@ -49,6 +49,9 @@ type Options struct {
 	// ExtraAuthTokens are bearer tokens supplied out of band (--auth-token,
 	// CODDY_HTTP_TOKEN) so a credential need not be written into config.yaml.
 	ExtraAuthTokens []string
+	// ReservedBearer excludes credentials held by parent relays from this
+	// server's bearer policy. Nil leaves the policy unchanged.
+	ReservedBearer func(string) bool
 	// UnbuiltSections names the settings sections this binary cannot run
 	// (config.UISchemaJSONHiding): the form leaves them out, and a save still
 	// writes them back.
@@ -87,6 +90,9 @@ type Options struct {
 	// this server as a surface for detached subagent permission prompts, and
 	// how it drops both again when this subsystem restarts.
 	OnServer func(*Server)
+	// OnListening is called after Serve binds its public listener. OnServer
+	// still handles withdrawal. LocalHandler never calls OnListening.
+	OnListening func(*Server)
 	// DetachedPrompts is the broker a turn this server builds itself (a turn
 	// resumed after a permission answer) hands its detached subagents, so their
 	// prompts reach every surface of the process and not only this server. Nil

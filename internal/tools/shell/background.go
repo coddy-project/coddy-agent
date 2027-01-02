@@ -8,6 +8,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/llm"
+	"github.com/EvilFreelancer/coddy-agent/internal/swarm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
@@ -49,6 +50,7 @@ func startBackgroundCommand(ctx context.Context, args runCommandArgs, env *tooli
 
 	snap, err := pool.Start(bgtask.Spec{
 		Context:         ctx,
+		DispatchDepth:   swarm.DispatchDepth(ctx),
 		SessionID:       env.SessionID,
 		Kind:            bgtask.KindCommand,
 		Command:         args.Command,

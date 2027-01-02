@@ -85,9 +85,9 @@ The toolset is offered only while the configuration has a preset: the snapshot o
 
 While the session asks (`ask`), a permission prompt that belongs to the session itself carries one more choice: **Bypass for this session** (`allow_session_bypass`), and for a file write also **Allow edits for this session** (`allow_session_accept_edits`). The choice approves the call and switches the session, so the rest of the same turn runs without prompts; like any switch of a session, it also becomes the mode new sessions start in. A prompt relayed from a subagent, a prompt a hook forced, and a `config_commit` or `config_rollback` do not offer them: a commit can rewrite the permission policy itself, so its prompt does not switch the session. Those two ask under `ask` and `accept_edits` alike; a session in `bypass`, however it got there, runs them without a prompt like every other call.
 
-![A run_command prompt in the web UI with Allow, Allow always, Always allow echo, a red Bypass for this session and Reject](../assets/session-settings/session-settings-permission-dialog-dark-1280.png)
+![A run_command prompt in the web UI with Allow, Allow always, Always allow echo, a red Bypass button and Reject](../assets/session-settings/session-settings-permission-dialog-dark-1280.png)
 
-*The permission prompt of a session in `ask`: the session switch sits in red before Reject.*
+*In the Web UI, hover over the red **Bypass** button to see **Bypass for this session**. Screen readers announce the full label.*
 
 ## Changing the model on request
 

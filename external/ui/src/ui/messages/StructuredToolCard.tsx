@@ -42,6 +42,8 @@ import {
 import type { BackgroundTask, BackgroundTaskStatus } from "../tasks/types";
 import { formatUtcForLocalDisplay } from "./formatMessageTime";
 import { parseMcpToolName, toolDisplayName } from "./toolDisplayName";
+import { isSwarmTool, swarmToolNames } from "../chat/swarmToolPreview";
+import { SwarmToolBody } from "./SwarmToolBody";
 
 /**
  * Built-in tools whose call reads better as a card than as its JSON arguments over
@@ -73,6 +75,7 @@ const structuredNames = new Set([
   "config_revert",
   "config_rollback",
   "keep_result",
+  ...swarmToolNames,
   "compact_context",
   "coddy_memory_save",
   "coddy_memory_read",
@@ -1288,6 +1291,13 @@ export const StructuredToolCard = memo(function StructuredToolCard(
         {...body}
       />
     );
+  if (isSwarmTool(name)) {
+    return (
+      <Card heading={toolDisplayName(name)} {...body}>
+        <SwarmToolBody name={name} args={args} result={result} />
+      </Card>
+    );
+  }
   const mcp = parseMcpToolName(props.name);
   if (mcp)
     return (

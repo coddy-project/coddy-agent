@@ -1599,8 +1599,8 @@ The inline approval gate is implemented by **PermissionPromptSection** and **Per
 
 - Render the card only for a pending permission request. Read-only tools render their normal timeline row only; there is no informational no-approval card, checkmark, or explanatory sentence.
 - Header: human action question plus one raw tool-id badge. The preview header is reserved for the path, shell, or operation scope so the tool name is not duplicated.
-- Actions use the server-provided labels unchanged (**Allow**, **Allow always**, optional **Always allow `<program>`**, **Reject**). The options list is rendered from the SSE payload, so a fourth button needs no client change beyond layout.
-- While the session asks, the server adds the session switches before **Reject**: **Bypass for this session** (**`allow_session_bypass`**, drawn in red, **`permission-prompt-btn--session-bypass`**) and, for a file write, **Allow edits for this session** (**`allow_session_accept_edits`**, **`permission-prompt-btn--session-edits`**). Either approves the call and switches the session, and the permission chip follows from the settings event ([Session settings](../features/session-settings.md#switching-from-the-permission-dialog)).
+- The web UI translates the options the server sends over SSE: **Allow**, **Allow always**, **Always allow `<program>`** when available, and **Reject**.
+- In **Ask first** mode, the red **Bypass** button (`allow_session_bypass`) comes before **Reject**. Its tooltip and accessible name are **Bypass for this session**. For file writes, the dialog also offers **Allow edits for this session** (`allow_session_accept_edits`). Either button approves the tool call and changes the permission mode for the session. The permission chip updates when the settings event arrives ([Session settings](../features/session-settings.md#switching-from-the-permission-dialog)).
 - The program-wide option only reaches the client for **run_command** on a single plain invocation. Its label already names the exact grant (**`curl`**, **`git status`**), so the card must render it verbatim rather than re-deriving a program name.
 - Match the prompt to its **tool_call** by **toolCallId** and prefer that row’s **argsText**; fall back to **Arguments:** content in the permission payload.
 - A turn the server woke on its own asks here too. Its prompt arrives on the composer relay the tab follows, is persisted as the session's pending prompt (so a reload restores it like any other), and the first answer from any client - this tab, another one, a console following the turn - settles it.
@@ -2507,11 +2507,11 @@ Guide: `docs/operate/swarm.md`. Visual contract: `DESIGN.md` (**Swarm screen**).
 
 - The **Swarm** rail entry appears only where `GET /swarm/info` answers, so a plain
   agent never shows it. It sits at the foot of the rail, above **Docs** and **Settings**.
-- On a relay the swarm map **is** the home screen: no composer, no `ChatScreen`,
-  no History entry and no Scheduler entry, because a relay holds no sessions of
-  its own. The environment menu stays at the foot of the rail there too, in the
-  map's empty and error states as well, so an unavailable relay does not remove
-  the way to change environments.
+- On a relay that reports `agent: true` for the current credential, the host's
+  chat and History are available, and you can close the swarm map to return to the
+  chat. For a swarm-only connection, the map is the home screen and the rail hides
+  History and Scheduler. The environment menu stays at the foot of the rail even
+  when the map is empty or the relay is unavailable.
 - **Clicking a node on the map switches to it** and leaves the map open over
   it, the node now ringed; what to do there is the next click. There is no list
   of nodes under the map and no filter chips: from a node, every ordinary screen

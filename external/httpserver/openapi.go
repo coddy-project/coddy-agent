@@ -212,6 +212,11 @@ func openAPISpec() map[string]interface{} {
 					"operationId": "createResponse",
 					"parameters": []interface{}{
 						map[string]interface{}{
+							"name": "X-Coddy-Swarm-Depth", "in": "header", "required": false,
+							"schema":      map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 2},
+							"description": "Used by swarm delegation to count delegated agent turns. At depth 2 the agent cannot dispatch more work. This header does not grant authorization; omit it for ordinary requests.",
+						},
+						map[string]interface{}{
 							"name": "X-Coddy-Session-ID", "in": "header", "required": false,
 							"schema":      map[string]string{"type": "string"},
 							"description": "Session id; a session that does not exist yet is created. If absent, an agent, plan or ask turn creates a session and a call to a models[].model selector is stateless: nothing is stored and no session is named.",
@@ -6042,6 +6047,7 @@ func openAPISpec() map[string]interface{} {
 	mergeSessionArchiveOpenAPI(doc)
 	mergeProjectArchiveOpenAPI(doc)
 	mergeProjectCopyOpenAPI(doc)
+	mergeSwarmEvalOpenAPI(doc)
 	return doc
 }
 

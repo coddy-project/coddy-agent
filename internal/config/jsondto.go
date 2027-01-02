@@ -1364,6 +1364,8 @@ func preserveSwarmSecrets(next, current *SwarmConfig) {
 	if next == nil || current == nil {
 		return
 	}
+	// This privileged opt-in is YAML-only, never controlled by a web save.
+	next.AllowRemoteEvals = current.AllowRemoteEvals
 	if strings.TrimSpace(next.AuthToken) == "" && strings.TrimSpace(current.AuthToken) != "" {
 		next.AuthToken = current.AuthToken
 	}

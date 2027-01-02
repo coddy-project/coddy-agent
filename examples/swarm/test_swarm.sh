@@ -16,3 +16,4 @@ fi
 
 python="${PYTHON:-python3}"
 "$python" "$here/swarm_e2e.py"
+"$python" "$here/swarm_relay_agent_e2e.py"

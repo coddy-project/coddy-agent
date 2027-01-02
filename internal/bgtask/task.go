@@ -103,6 +103,8 @@ type AgentInfo struct {
 
 // Spec describes work handed to the pool.
 type Spec struct {
+	// DispatchDepth is the originating delegation depth for a wake.
+	DispatchDepth int `json:"-"`
 	// Context bounds startup work such as reading the user's shell environment.
 	// It is not persisted and does not control the task after Start returns.
 	Context   context.Context
@@ -148,6 +150,8 @@ type Spec struct {
 // Snapshot is an immutable view of a task, safe to hand to callers and to
 // serialise for the HTTP surface and the on-disk record.
 type Snapshot struct {
+	// DispatchDepth is process-local wake metadata, never serialized.
+	DispatchDepth   int        `json:"-"`
 	ID              string     `json:"id"`
 	SessionID       string     `json:"session_id"`
 	Kind            Kind       `json:"kind"`

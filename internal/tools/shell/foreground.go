@@ -10,6 +10,7 @@ import (
 
 	"github.com/EvilFreelancer/coddy-agent/internal/bgtask"
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
+	"github.com/EvilFreelancer/coddy-agent/internal/swarm"
 	"github.com/EvilFreelancer/coddy-agent/internal/tooling"
 )
 
@@ -220,7 +221,7 @@ type adoption struct {
 // adoptForeground hands a still-running command to the session task pool. A nil
 // adoption means the pool declined and the caller still owns the process, so it
 // must terminate it; the error then says why, in words meant for the model.
-func adoptForeground(sc *startedCommand, args runCommandArgs, env *tooling.Env) (*adoption, error) {
+func adoptForeground(ctx context.Context, sc *startedCommand, args runCommandArgs, env *tooling.Env) (*adoption, error) {
 	pool, err := requirePool(env)
 	if err != nil {
 		return nil, err
@@ -229,13 +230,14 @@ func adoptForeground(sc *startedCommand, args runCommandArgs, env *tooling.Env) 
 	adopted := false
 	var prefix []byte
 	snap, err := pool.Adopt(bgtask.Spec{
-		SessionID:  env.SessionID,
-		Kind:       bgtask.KindCommand,
-		Command:    args.Command,
-		Label:      args.Description,
-		CWD:        env.CWD,
-		ToolCallID: env.ToolCallID,
-		StartedAt:  sc.startedAt,
+		DispatchDepth: swarm.DispatchDepth(ctx),
+		SessionID:     env.SessionID,
+		Kind:          bgtask.KindCommand,
+		Command:       args.Command,
+		Label:         args.Description,
+		CWD:           env.CWD,
+		ToolCallID:    env.ToolCallID,
+		StartedAt:     sc.startedAt,
 		// TimeoutSeconds is deliberately left unset: the foreground limit that
 		// just expired must not become the task's hard limit.
 		ExpectedSeconds: args.ExpectedSeconds,

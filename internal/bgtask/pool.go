@@ -390,6 +390,7 @@ func (p *Pool) start(spec Spec, launch LaunchFunc) (Snapshot, error) {
 		sink: NewOutputSink(cfg.OutputBufferBytes),
 		done: make(chan struct{}),
 		snap: Snapshot{
+			DispatchDepth:   spec.DispatchDepth,
 			ID:              id,
 			SessionID:       spec.SessionID,
 			Kind:            spec.Kind,

@@ -803,6 +803,9 @@ swarm.pairing_tokens:
 swarm.allow_insecure:
   en: "Permit binding off loopback without a client token."
   ru: "Разрешить привязку не к loopback без клиентского токена."
+swarm.allow_remote_evals:
+  en: "Opt this HTTP agent into authenticated restricted swarm evaluations through POST /coddy/swarm/evals. Disabled by default and configurable only in YAML; web settings saves preserve it. The evaluation can run JavaScript and confined workspace read, glob, grep and print_tree calls, but not shell, writes, network, desktop, MCP or extensions."
+  ru: "Разрешить на этом HTTP-агенте ограниченные вычисления роя через POST /coddy/swarm/evals с аутентификацией. По умолчанию выключено, задаётся только в YAML и сохраняется при изменении настроек через веб-интерфейс. Скрипт на JavaScript может вызывать read, glob, grep и print_tree только в пределах рабочей папки. Он не может запускать команды оболочки, записывать файлы, обращаться к сети, рабочему столу, MCP или расширениям."
 swarm.insecure_open_registration:
   en: "Let any caller register a node without a pairing token. Development only."
   ru: "Разрешить любому, кто обращается к релею, регистрировать узел без токена присоединения. Только для разработки."

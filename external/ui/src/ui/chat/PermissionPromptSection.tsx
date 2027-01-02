@@ -102,10 +102,14 @@ export function PermissionPromptSection(props: PermissionPromptSectionProps) {
         <div className="permission-prompt-actions">
           {payload.options.map((opt) => {
             const isReject = opt.optionId === "reject";
+            const isBypass = opt.optionId === "allow_session_bypass";
+            const label = permissionOptionLabel(opt);
             return (
               <button
                 key={opt.optionId}
                 type="button"
+                title={isBypass ? label : undefined}
+                aria-label={isBypass ? label : undefined}
                 className={[
                   "permission-prompt-btn",
                   isReject
@@ -116,11 +120,9 @@ export function PermissionPromptSection(props: PermissionPromptSectionProps) {
                   .filter(Boolean)
                   .join(" ")}
                 disabled={submitting}
-                onClick={() =>
-                  void choose(opt.optionId, permissionOptionLabel(opt))
-                }
+                onClick={() => void choose(opt.optionId, label)}
               >
-                {permissionOptionLabel(opt)}
+                {isBypass ? t("composer.permissionBypass") : label}
               </button>
             );
           })}

@@ -70,6 +70,8 @@ type lease struct {
 	transport      NodeTransport
 	expiresAt      time.Time
 	awaitingTunnel bool
+	peerEpoch      *byte
+	peerInbox      []peerDelivery
 	// pinned marks a lease the operator asserted in configuration. Nothing
 	// refreshes it, so nothing may expire it either.
 	pinned bool
@@ -240,6 +242,9 @@ func (r *Registry) registerWithDial(req swarmdto.RegisterRequest, dial netx.Opti
 		}
 
 		previousTransport := existing.info.Transport
+		if !livePeer(existing, now) || previousTransport != req.Transport || existing.info.Kind != req.Kind || existing.info.InstanceUUID != req.InstanceUUID {
+			existing.clearPeerState()
+		}
 		existing.info.Generation++
 		existing.info.Kind = req.Kind
 		existing.info.Transport = req.Transport
@@ -478,6 +483,7 @@ func (r *Registry) Pin(name string) error {
 	}
 	if l, ok := r.nodes[name]; ok {
 		l.pinned = true
+		l.clearPeerState()
 	}
 	// A pinned lease is the operator's and lives as long as the process: its
 	// name needs no binding to outlive it.
@@ -549,6 +555,7 @@ func (r *Registry) reapLocked() {
 // registered.
 func (l *lease) offlineLocked(now time.Time) {
 	l.closeTransportLocked()
+	l.clearPeerState()
 	l.expiresAt = now
 	l.info.LastSeen = now.UTC().Format(time.RFC3339)
 }

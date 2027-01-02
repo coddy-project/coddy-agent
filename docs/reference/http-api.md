@@ -16,6 +16,10 @@ The HTTP surface ships only when the binary is built with **`go build -tags=http
 
 It is not a command of its own. **`coddy serve`** runs it whenever **`httpserver.enable`** is true, which it is unless the file says otherwise, alongside every other subsystem the configuration enables - the Telegram gateway, the swarm relay, the cron scheduler. They share one session manager, so a conversation a bot started is a session this API lists, streams and can continue.
 
+When HTTP is enabled, a [swarm relay](../operate/swarm.md) serves the host HTTP API on `swarm.port` to requests with a bearer that both token policies explicitly accept. Bearers reserved for a parent relay cannot authenticate to the host API on either port. The host does not fall back to unauthenticated access if its only bearer tokens are reserved. Both ports use the same local sessions, workspace and models. For such a caller, `GET /swarm/info` includes `"agent": true`; when the field is absent, clients should treat the relay root as swarm-only. The pairing credential cannot grant client access.
+
+A valid signed workspace media or canvas capability link allows a `GET` without a bearer for that resource only. Creating the link requires full authentication.
+
 The bundled SPA is included only when you also set the **`ui`** tag (for example **`make build TAGS="http ui"`** or **`go build -tags=http,ui`**). With **http** only, **`GET /`** returns **404** with a plain-text hint.
 
 A JSON answer goes out with **`Content-Encoding: gzip`** and **`Vary: Accept-Encoding`** to a client whose **`Accept-Encoding`** admits gzip; event streams, files and error pages are sent as written.
@@ -755,6 +759,30 @@ These **`/coddy/sessions/{id}/memory/*`** routes register only when **`coddy`** 
 | POST | **`/coddy/sessions/{id}/memory/dir`** | JSON **`{"root","path"}`** for new subdirectory. |
 | DELETE | **`/coddy/sessions/{id}/memory/file`** | Query **`root`** + **`path`**. Removes a **`.md` / `.txt`** file or deletes a directory tree recursively. **`400`** when **`path`** targets the memory root itself. |
 
+### Swarm evaluations
+
+`POST /coddy/swarm/evals` (build tags `http swarm`) requires the destination's explicit
+HTTP bearer and YAML-only `swarm.allow_remote_evals: true` (default `false`). JSON settings
+saves cannot enable it. The request must be a single object with nonblank JavaScript `code`
+(up to 64 KiB in UTF-8) and optional integer `timeout_seconds` (1-60, default 60). Unknown or
+duplicate fields, null values and trailing JSON are rejected. For example:
+
+```json
+{"code":"return await tools.call(\"read\",{path:\"status.txt\"})","timeout_seconds":10}
+```
+
+HTTP 200 contains `{"result": ...}` with the raw JSON value, or `{"error":"..."}` on an
+evaluation failure. Invalid requests get 400, an absent or unaccepted HTTP bearer gets 401,
+and disabled evaluations or a refused origin get 403. No model is called. The script can
+only `read`, `glob`, `grep` or `print_tree` in the destination workspace. It cannot use MCP,
+writes, shell commands or the network.
+
+`POST /swarm/peers/evals` on the parent relay uses a live agent registration, not its HTTP
+client token. Send the registered name as `X-Coddy-Swarm-Node` and the lease secret as the
+bearer. Add `"to":"lower/leaf"` to the request object, taking the route from `GET /swarm/peers`.
+This peer route is unavailable with insecure open registration. See [Swarm](../operate/swarm.md#read-only-scripts-on-other-nodes)
+for hop limits, target credentials and which tiers are visible.
+
 ### Scheduler REST (**`-tags=http,scheduler`**)
 
 Paths are **missing** from a plain **`http`** build and from OpenAPI when **scheduler** is not linked (client **404**). When linked, responses use the same **`ErrorEnvelope`** JSON as other **`/coddy`** routes. **`503`** when **`scheduler.enable`** is false for that process. Handlers plus merged scheduler OpenAPI fragments live in **`external/httpserver/scheduler_http.go`** (**`http`**,**`scheduler`**); **`scheduler_http_stub.go`** registers nothing when **scheduler** is omitted.
@@ -799,6 +827,10 @@ Process logs for scheduler stay short; a run's full trace is its run session und
 Chat Completions and profile Responses non-stream replies include **`metadata`** with **`model`** set to the effective YAML backend selector (**`api_model`** may expose the REST model id).
 
 ## Sessions and headers
+
+For delegated `POST /v1/responses` calls, Coddy sends the optional `X-Coddy-Swarm-Depth`
+header with depth `1` or `2`. A turn at depth `2` cannot dispatch more work through
+`swarm_dispatch`. Omit this header on ordinary calls. It does not grant authorization.
 
 For `agent`, `plan` and `ask` turns, the remote interactive console sends `metadata.surface: "console"`. This asks the server to suggest a title and tags for a new session from its first prompt. The web UI uses `/coddy/describe` separately. Omitting `surface` starts no automatic naming request.
 

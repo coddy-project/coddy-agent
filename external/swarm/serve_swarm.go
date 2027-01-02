@@ -74,6 +74,12 @@ func Serve(ctx context.Context, opts Options) error {
 		return err
 	}
 	defer srv.Close()
+	srv.localAgent = opts.LocalAgent
+	srv.liveConfig = opts.Live
+	srv.parentCredentials = opts.ParentCredentials
+	if srv.parentCredentials == nil {
+		srv.parentCredentials = &ParentCredentials{}
+	}
 	srv.EnableSettings(opts.Live, opts.Install)
 	// Status surfaces (the metrics exporter) count the nodes this relay knows
 	// for as long as it runs.
@@ -109,6 +115,10 @@ func Serve(ctx context.Context, opts Options) error {
 	if !cfg.Swarm.RegistrationOpen() {
 		log.Warn("swarm: registration is closed, no node can join (set swarm.pairing_tokens or --swarm-pairing-token)")
 	}
+	if err := srv.reserveParentCredentials(opts.HostAuthTokens); err != nil {
+		return err
+	}
+	defer swarmdto.PublishDispatcher(srv.DispatchHandler())()
 
 	// A relay joins its own parents exactly the way an agent joins a relay.
 	// That symmetry is the whole of relay chaining: nothing here knows or cares

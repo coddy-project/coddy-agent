@@ -50,6 +50,9 @@ type SwarmConfig struct {
 
 	// AllowInsecure permits binding off loopback without a client token.
 	AllowInsecure bool `yaml:"allow_insecure"`
+	// AllowRemoteEvals opts this HTTP agent into restricted swarm evaluations.
+	// This privileged setting is only configurable in YAML.
+	AllowRemoteEvals bool `yaml:"allow_remote_evals" json:"-"`
 	// InsecureOpenRegistration lets any caller register a node. Development only.
 	InsecureOpenRegistration bool `yaml:"insecure_open_registration"`
 	// AllowPrivateUpstreams lists hosts a node may advertise even though they

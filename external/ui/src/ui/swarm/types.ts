@@ -6,6 +6,8 @@
 
 export type SwarmInfo = {
   swarm: boolean;
+  /** The current credential also grants access to the host agent. */
+  agent?: boolean;
   name: string;
   uuid: string;
   version: string;

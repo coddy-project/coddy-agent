@@ -25,6 +25,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/mcp"
 	"github.com/EvilFreelancer/coddy-agent/internal/skills"
 	"github.com/EvilFreelancer/coddy-agent/internal/statistics"
+	"github.com/EvilFreelancer/coddy-agent/internal/swarm"
 	"github.com/EvilFreelancer/coddy-agent/internal/version"
 )
 
@@ -1756,6 +1757,9 @@ type PromptRunOpts struct {
 	// TurnPhaseWoken event once the turn holds the session.
 	BackgroundWake *llm.BackgroundWake
 
+	// WakeDispatchDepth is the task batch's turn-local delegation depth.
+	WakeDispatchDepth int
+
 	// SettingsTaken says the caller already took the settings commands off
 	// the start of the prompt (TakeSettingsCommands) - the HTTP server does,
 	// before it takes the turn lock - and TurnSettings are the turn-scoped
@@ -2101,6 +2105,9 @@ func (m *Manager) BeginSessionWork(ctx context.Context, sessionID string) (conte
 
 // HandleSessionPromptWithSender runs a prompt turn using sender for agent updates (e.g. SSE over HTTP).
 func (m *Manager) HandleSessionPromptWithSender(ctx context.Context, params acp.SessionPromptParams, sender acp.UpdateSender, opts *PromptRunOpts) (*acp.SessionPromptResult, error) {
+	if opts != nil && opts.BackgroundWake != nil && opts.WakeDispatchDepth > swarm.DispatchDepth(ctx) {
+		ctx = swarm.WithDispatchDepth(ctx, opts.WakeDispatchDepth)
+	}
 	if sender == nil {
 		sender = m.server
 	}

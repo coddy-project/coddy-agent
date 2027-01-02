@@ -912,6 +912,7 @@ logger:
 # ----------------------------------------------------------------------------
 # swarm:
 #   enable: false        # run the relay here; independent of the join list below
+#   allow_remote_evals: false # YAML-only opt-in on the target HTTP agent for restricted swarm evaluations
 #   name: "outer"          # empty: the host name this relay runs on
 #   host: "0.0.0.0"
 #   port: 12346

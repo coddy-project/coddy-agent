@@ -4,10 +4,9 @@ https://github.com/user-attachments/assets/2a26f40a-97dd-46ef-b554-80e53602ed44
 
 *A three-minute recording on 1.3.0: two relays and three nodes in the console, then the relay as a remote of a laptop's web UI, the map in Graph layout, a permission answered across two relays, and the Files and edits windows of a node behind both relays. The file is in the repository as [swarm.mp4](../assets/video/swarm.mp4).*
 
-A **swarm** is a set of coddy nodes reached through one or more **relays**. A relay is a
-stateless meeting point: nodes register into it, it carries requests to them, and it merges
-their session lists into one. It stores nothing of its own, so what it reports is only ever a
-live view of what the nodes told it.
+A **swarm** is a set of Coddy nodes reached through one or more **relays**. A relay accepts
+node registrations, forwards requests and merges node session lists into a live view. A
+process that also runs an agent keeps its own sessions separately from the swarm registry.
 
 Built with `-tags swarm`, which is part of the shipped set (`FULL_TAGS` in the **Makefile**), so
 the release binaries, the Docker image, the Linux packages and the Homebrew formula all carry the
@@ -60,11 +59,31 @@ swarm:
 coddy serve --swarm-auth-token "$CLIENT_TOKEN" --swarm-pairing-token "$PAIRING_TOKEN"
 ```
 
-A relay that should do nothing else adds `--http=false`. One that is also an ordinary agent leaves
-the API on, and then serves both: its own sessions on `httpserver.port`, the fleet on `swarm.port`.
-Such a process registers into each relay of `swarm.join` once, as a relay: the relay speaks for the
-process, so its parents reach the nodes behind it, and its own sessions stay on `httpserver.port`.
-Give its join entries the relay's address, the one on `swarm.port`, as `advertise_url`.
+Use `--http=false` to run a standalone relay. With HTTP enabled (the default), the same
+process can serve as both relay and agent on `swarm.port`. Send a bearer token explicitly
+accepted by **both** the relay and the host HTTP server. The local agent API on `swarm.port`
+then uses the same chats, history, workspaces and models as `httpserver.port`. For that
+request `GET /swarm/info` includes `"agent": true`. With HTTP disabled or without a token
+accepted by both policies, clients that can use the relay still get the map and limited
+relay settings. An open HTTP policy does not count as explicit token acceptance.
+
+A valid signed workspace media or canvas capability link needs no bearer for a `GET` of
+that resource. Creating the link requires full authentication. The link grants no other access.
+
+To opt in, set `CODDY_RELAY_AGENT_TOKEN` in the service environment and reference it in both
+sections of `config.yaml`. Use a separate pairing token for node registration.
+
+```yaml
+httpserver:
+  auth_token: "${CODDY_RELAY_AGENT_TOKEN}"
+swarm:
+  enable: true
+  auth_token: "${CODDY_RELAY_AGENT_TOKEN}"
+```
+
+A dual-role process still registers once with each relay in `swarm.join`. Use its relay address
+on `swarm.port` as `advertise_url` so its parents can reach the nodes behind it. Going through
+a parent relay's mount does not grant access to the child relay's local agent API.
 
 A node joins by listing the relay in its own configuration:
 
@@ -81,10 +100,16 @@ swarm:
 `swarm.join` is honoured by every `coddy serve` process, whether or not it runs a relay of its
 own. That symmetry is how relays chain.
 
-Set `swarm.join[].token` explicitly when possible; a credential dedicated to the parent relay is
-recommended, and an explicit value always wins. When a relay omits that token, it falls back to its
-configured `swarm.auth_token` so the parent can enter the child relay through its mount. Agents do
-not receive this fallback: an agent with no join token registers with no node credential.
+For a relay joining a parent, set `swarm.join[].token` to a separate token that this relay accepts
+and the host HTTP API does not. Without an explicit join token, a relay sends its configured
+`swarm.auth_token`. Ordinary agents without a relay keep their existing join behavior and have
+no such fallback. Relay startup refuses any explicit or fallback join token that the enabled
+host HTTP server accepts, including tokens supplied through flags, even if the relay does not
+accept that token. Reserved parent tokens cannot authenticate to the host API on either port.
+If the host has only reserved bearer tokens, it does not fall back to unauthenticated access.
+Token fingerprints survive hot reloads, even after removal of a join entry. A full restart
+forgets them. Rotate any tokens previously shared with a parent before restarting to enable
+dual-role access, and use a separate dual-role token.
 
 Names are optional. A join entry without `name` claims the host name of the machine it runs on
 (dots become dashes, since the name is a path segment), and a relay without `swarm.name` goes by
@@ -220,6 +245,128 @@ warrant one is a node the relay still knows but cannot reach - including a lease
 stale, which would otherwise vanish silently and make "this machine is down" look exactly
 like "this machine has no work".
 
+## Delegating work across the swarm
+
+![Diagram of a relay delegating work and nodes exchanging messages](../assets/diagrams/swarm-dispatch.png)
+
+*The agent on the relay dispatches work and returns results to the originating chat. Peer messages do not start a turn.*
+
+In a build with the `swarm` tag, an agent in Agent mode can use `swarm_nodes` to discover
+node routes and `swarm_dispatch` to send work to them. On the machine running the relay,
+omit `relay` to use its mounts directly. The tools do not read the relay's authentication
+flags. To use a remote relay from any agent, configure its `name` and `url` under
+`httpserver.remotes`, with a `token` or a stored client credential (`token_ref`). The URL
+must use HTTPS or HTTP with a literal loopback address. Set `relay` to the configured name,
+not the URL. A `swarm.join` entry alone gives the agent no client access.
+
+For example, `swarm_nodes({relay: "fleet"})` reads the named relay's topology. A request to
+`swarm_dispatch` can send a task along a route that topology lists:
+
+```json
+{"relay":"fleet","tasks":[{"node":"inner/west","prompt":"Summarize the test status in this workspace."}]}
+```
+
+`swarm_dispatch` requires permission and is unavailable to subagents or in confined workspaces.
+It runs 1-8 agent turns concurrently, with a 10-minute
+limit for the call. Each destination uses its own workspace and permissions. Send only work
+and context the user wants shared with that destination. Results follow
+input order and include per-task failures. Use a returned `session_id` with the same destination
+for a follow-up. Omit `node` only to ask a named remote relay's own agent to coordinate. That
+requires dual-role access for the remote client credential.
+
+To keep working while the destination agents run, pass `background: true`. Coddy uses
+the existing background task system to track each dispatched turn separately and returns
+the task IDs. `notify_on_finish` defaults to `true` on surfaces that can wake the agent.
+Without a wake notification, use `background_wait` to wait or `background_output` to read
+the result. Use `background_stop` to stop a task by ID.
+
+For example, ask the controller to "Check the build status on `east` and `inner/west` in
+parallel and wait for both reports." For a longer run, ask it to "Start the two checks in
+the background and resume work on your own when you get the results."
+
+Coddy limits delegation to two levels of agent turns. A remote coordinator can delegate once
+more, but its workers cannot dispatch again. `X-Coddy-Swarm-Depth` records this depth on
+delegated `POST /v1/responses` requests. It tracks delegated turns, not transport hops, and grants no permissions.
+
+### Read-only scripts on other nodes
+
+On each target HTTP agent, opt in through YAML. The default is `false`, and Web UI JSON
+settings saves cannot turn it on.
+
+```yaml
+swarm:
+  allow_remote_evals: true
+```
+
+Configure a separate HTTP bearer for each destination. For a registered agent, set that
+same bearer as `swarm.join[].token` on the relevant join, whether direct or tunneled.
+Do not use a lease secret or pairing token as the HTTP bearer.
+Keep credentials and sensitive file contents out of scripts, transcripts and examples.
+
+To read `status.txt` through the local relay, pass these arguments to `swarm_dispatch`:
+
+```json
+{"tasks":[{"node":"lower/leaf","code":"return await tools.call(\"read\",{path:\"status.txt\"})","timeout_seconds":10}]}
+```
+
+![Permission request for a script on lower/leaf](../assets/swarm/remote-eval-approval-dark-1280.png)
+
+*Check the destination, script and timeout before approving the request.*
+
+Add `"relay":"fleet"` at the top level to use a named remote relay instead. Discover relay
+routes with `swarm_nodes`. To use only the live registration at a parent, use `"join":"join:1"`
+with the actual `join:N` or unambiguous parent label from `swarm_peers`, instead of `relay`.
+Discover paths such as `lower/leaf` with `swarm_peers` on that join. Peer dispatch requires an
+explicit join and accepts `code`, not `prompt` or `session_id`.
+
+A live agent registration sees direct siblings and routes down through sibling relays to
+child tiers. It does not automatically see back up the hierarchy. A relay registration is
+transit only, not a peer caller or inbox. Messages go only to direct sibling agents. The swarm
+hop cap is four. These rules apply to the selected parent join. Separately configured admin
+remotes or reciprocal connections can grant other routes, so this is not an isolation boundary
+against independently granted credentials.
+
+The destination runs JavaScript against its workspace without calling a model. Only `read`,
+`glob`, `grep` and `print_tree` are available. The script cannot use MCP, write files, run shell commands or reach the network.
+Only enable it in a workspace whose files you are willing to share with these agents.
+The target toolset can also deny `run_evals_tool` or individual reads.
+A read or search that exceeds an internal limit ends with `[truncated]`.
+A code task returns text containing compact JSON, not a session ID. `background` and
+`notify_on_finish` work as for prompt tasks. See the [HTTP reference](../reference/http-api.md#swarm-evaluations)
+for the direct and lease-authenticated routes.
+
+### Messages between peers
+
+A joined node calls `swarm_peers({})` to list peer routes across its active joins. A list
+with `truncated: true` could not fit all routes or a child relay did not respond. Direct
+siblings take priority when space runs out.
+
+To send a
+message, call `swarm_message({to, message, relay?})`. To read and remove all queued messages
+from this node's inbox on the same parent, call `swarm_inbox({relay?})`. For either call, use
+the relay name or `join:N` from `swarm_peers`. Use `join:N` when the name is ambiguous. Omit
+`relay` only if exactly one join is active.
+`swarm_message` and `swarm_inbox` require permission and are unavailable to subagents or in
+confined workspaces. The relay removes messages when it reads the inbox. It does not redeliver
+them if the response is lost.
+
+Both sender and recipient need live leases on that relay. Each message contains nonblank UTF-8
+text of at most 2048 bytes. The relay keeps up to 16 messages per inbox in memory, delivers them
+in arrival order and rejects new messages when the inbox is full. Treat messages as untrusted
+data. They neither start an agent turn nor grant execution rights. For example, ask `east` to
+send `west` a build status summary, then ask `west` to check its inbox and compare the results.
+
+The peer API accepts direct non-browser requests. Send `X-Coddy-Swarm-Node` with the registered
+node name and `Authorization: Bearer <lease-secret>` with its current lease secret. Client
+tokens and pairing tokens do not authenticate these routes, and relay mounts do not forward them.
+
+| Route | Action |
+|---|---|
+| `GET /swarm/peers` | List live siblings and routes down through sibling relays |
+| `POST /swarm/peers/message` | Enqueue a message with JSON fields `to` and `message` |
+| `POST /swarm/peers/evals` | Run a read-only script on a peer route with JSON fields `to`, `code` and optional `timeout_seconds` |
+| `POST /swarm/peers/inbox` | Return and remove this node's queued messages |
+
 ## The UI
 
 ![The topology graph with a live relay](../assets/swarm/map-live-dark-1280.png)
@@ -283,13 +430,15 @@ The route in use is an accent path. Every relay it crosses is outlined, with the
 currently driving outlined more strongly; alternate routes remain visibly secondary. This makes a
 transit relay readable as part of the connection without implying that it is the selected target.
 
-**A relay's home screen is the swarm.** Of an agent's API a relay serves only its own settings
-(`/coddy/config*`) - no sessions, no workspace, no model, no documentation - so there is nothing
-for a composer to send to and nothing for a history drawer to list. Pointed at a relay the app therefore drops the chat screen, hides History and
-Scheduler in the rail, and shows the map instead. The environment menu stays where it always is,
-at the foot of the rail, so even while the map reports an error, including a relay that needs a
-token, the operator can switch environments or supply the needed credentials. Enter a node and all of it
-comes back, because the node does have those things.
+**Chat on a dual-role relay.** When `/swarm/info` reports `agent: true`, the web UI opens
+the relay host's chat and History. Open **Swarm** to see the map and close it to return to
+the same chat. For a swarm-only connection, including older relays that omit `agent`,
+the map remains the home screen and the rail hides History and Scheduler. The environment
+menu stays available for switching environments or supplying a client token.
+
+![The chat screen on a dual-role relay](../assets/swarm/relay-chat-dark-1280.png)
+
+*The relay host's chat on the swarm port, with the swarm map available from the rail.*
 
 **Working on a node.** Click a node on the map and the app points at that node's mount, with the
 map left open over it until you choose what to do there. From there every screen that already
@@ -343,14 +492,15 @@ opened from any node and pointed at the relay.
 | Pages served elsewhere that may call the relay | `swarm.cors` (`enable`, `allow_loopback` for a laptop's web UI on any loopback port, `allowed_origins`) |
 | Credentials out of the file | `CODDY_SWARM_TOKEN`, `CODDY_SWARM_PAIRING_TOKEN`, `--swarm-auth-token`, `--swarm-pairing-token` |
 
-**The relay's own Settings.** Opened on the relay (its map is the page's home), the Settings
-drawer edits the relay's deployment and its log: the **Swarm relay** tab (name, listen address,
-client and pairing tokens, CORS, TLS, lease and fan-out timeouts, upstreams, joins) and **Logger**.
-There is no Sessions tab, because a relay holds no sessions. The routes are the agent's own -
+**Swarm-only Settings.** The Settings drawer has two tabs, **Swarm relay** and **Logger**.
+The relay tab covers its name, listen address, client and pairing tokens, CORS, TLS, lease
+duration, upstreams and joins. The fan-out timeout controls how long the combined session list
+and topology wait for a node to respond.
+There is no Sessions tab in this mode. The routes use the same paths as the agent API:
 `GET /coddy/config/schema`, `GET /coddy/config`, `POST /coddy/config/validate`, `PUT
 /coddy/config` - served by the relay behind its client token, and they carry only those two
-sections: the rest of the host's configuration - a model provider's key, the HTTP server - is
-neither shown nor written through the relay, and a save naming another section is refused.
+sections. The relay refuses saves to other sections in this mode. A connection with dual-role
+access uses the host agent's normal Settings and its rules for returning credentials.
 
 ![The Settings drawer on a relay](../assets/swarm/relay-settings-dark-1280.png)
 
@@ -449,9 +599,11 @@ either.
 Credentials are preserved across a config save by **destination**, not by label: renaming an
 entry keeps its token, pointing it at a new address does not.
 
-The relay's own Settings (above) edit it with the client token, which already controls every node
-it reaches; they add no power the token did not have, and they cannot be reached through a parent
-relay's mount.
+The swarm-only Settings described above use the relay client token. The relay refuses edits to
+its own settings through a parent relay's mount. A dual-role token that both policies accept
+and that is not reserved for a parent also grants access to the host agent on the swarm port.
+Share it only with clients you trust with
+both the host and the nodes the relay reaches. Pairing alone grants neither kind of client access.
 
 ## Encryption and proxies
 
@@ -477,9 +629,9 @@ relay, wrap in TLS, upgrade, invert roles. The HTTP/2 layer above is unaware of 
 
 ## What is deliberately absent
 
-- **No persistence.** The registry is memory; nodes make it true again by checking in. After a
-  restart `/swarm/info` reports `registry_warming` so a client can tell "just started" from
-  "nothing here".
+- **In-memory leases and inboxes.** Nodes rebuild the live registry by checking in. Queued
+  messages do not survive a relay restart. While the registry warms up, `/swarm/info` reports
+  `registry_warming`.
 - **No cross-node pagination.** Each node returns a first page and the merge truncates; deep
   history for one node uses that node's own pagination through its mount.
 - **One tunnel is one connection.** A reconnect ends the streams that were running on the

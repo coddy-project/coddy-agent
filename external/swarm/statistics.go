@@ -172,6 +172,7 @@ func (s *Server) askStatistics(ctx context.Context, node Node, hops []string, qu
 	if node.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+node.Token)
 	}
+	req.Header.Set(mountedRelayHeader, "1")
 	if isRelay {
 		req.Header.Set(SwarmPathHeader, strings.Join(hops, ","))
 	}

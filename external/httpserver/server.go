@@ -32,6 +32,7 @@ import (
 	"github.com/EvilFreelancer/coddy-agent/internal/platform"
 	"github.com/EvilFreelancer/coddy-agent/internal/serve"
 	"github.com/EvilFreelancer/coddy-agent/internal/session"
+	swarmdto "github.com/EvilFreelancer/coddy-agent/internal/swarm"
 	"github.com/EvilFreelancer/coddy-agent/internal/webauth"
 )
 
@@ -77,6 +78,7 @@ type Server struct {
 	// extraAuthTokens are bearer tokens supplied out-of-band (--auth-token / CODDY_HTTP_TOKEN).
 	// They are never written to config.yaml and survive PUT /coddy/config hot reloads.
 	extraAuthTokens []string
+	reservedBearer  func(string) bool
 	external        externalAuth
 
 	// desktopWindow is what the tab shell of a desktop window drives
@@ -353,6 +355,7 @@ func New(cfg *config.Config, mgr *session.Manager, log *slog.Logger, defaultCWD 
 	s.mux.HandleFunc(remoteForwardPattern, s.handleRemoteForward)
 	s.registerAuthRoutes()
 	s.registerCoddyRoutes()
+	s.registerSwarmEvalRoute()
 	s.registerStatisticsRoutes()
 	s.registerConfigRoutes()
 	s.registerProvidersRoutes()
@@ -532,8 +535,24 @@ func (s *Server) redirectDocsTrailingSlash(w http.ResponseWriter, r *http.Reques
 // credential is configured (open_server_guard.go). The gzip stays outermost because the
 // normalizer reads an error body as JSON and rewrites it.
 func (s *Server) Handler() http.Handler {
-	guarded := s.openServerGuard(s.authGate(s.mux))
-	regular := gzipJSON(s.openAIErrors(s.corsMiddleware(guarded)))
+	return s.handler(false)
+}
+
+// SwarmAgentHandler serves the same API with mandatory bearer authentication
+// and leaves CORS to the relay, which owns the browser-facing origin.
+func (s *Server) SwarmAgentHandler() http.Handler { return s.handler(true) }
+
+func (s *Server) handler(viaSwarm bool) http.Handler {
+	gate := s.authGate(s.mux)
+	if viaSwarm {
+		gate = s.authGateWithBearer(s.mux, true)
+	}
+	guarded := s.openServerGuard(gate)
+	next := guarded
+	if !viaSwarm {
+		next = s.corsMiddleware(next)
+	}
+	regular := gzipJSON(s.openAIErrors(next))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/coddy/remotes/") {
 			guarded.ServeHTTP(w, r)
@@ -1739,7 +1758,7 @@ func (s *Server) handleResponsesCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ctx := r.Context()
+	ctx := swarmdto.DispatchContext(r)
 	sessionID := strings.TrimSpace(r.Header.Get("X-Coddy-Session-ID"))
 	if len(body.InlineFiles) > 0 {
 		var preflight *session.State

@@ -199,6 +199,20 @@ Compiled in with the `scheduler` tag and registered only while the scheduler is 
 | `coddy_scheduler_job_run` | Start one run now, as a background agent task under the job session; answers with the task and the run session | `scope`, `job_id` | always | agent |
 | `coddy_scheduler_job_cancel` | Stop the run of a job that is in flight | `scope`, `job_id` | always | agent |
 
+## Swarm
+
+In builds with the `swarm` tag, Agent mode can discover nodes and dispatch work through a running local relay or a named remote relay with a client credential. The peer tools use the joined node's live leases instead. See [Delegating work across the swarm](../operate/swarm.md#delegating-work-across-the-swarm) for setup and limits.
+
+| Tool | Purpose | Arguments (short) | Permission | Modes |
+|---|---|---|---|---|
+| `swarm_nodes` | Read the relay's topology and list the reachable node routes | optional `relay` | none | agent |
+| `swarm_dispatch` | Run 1-8 tasks in parallel; return results in task order or background task IDs | `tasks[]` with `prompt`, optional `node` and `session_id`, or with `code`, `node` and optional `timeout_seconds`; optional `relay` or `join`, `background`, `notify_on_finish` | always | agent; unavailable to subagents and in confined workspaces |
+| `swarm_peers` | List direct siblings and routes down to child tiers across active joins | none (`{}`) | none | agent |
+| `swarm_message` | Send a message to a sibling without starting a turn | `to`, `message`; optional `relay` | always | agent; unavailable to subagents and in confined workspaces |
+| `swarm_inbox` | Return and remove all queued messages for this node on the selected relay | optional `relay` | always | agent; unavailable to subagents and in confined workspaces |
+
+Code tasks use the local or named `relay`, or an explicit `join` selected from `swarm_peers`. `join` does not accept `prompt` or `session_id`. Scripts run without a model and return compact JSON text rather than a session ID.
+
 ## Memory subagent
 
 With the `memory` tag and `memory.enable` on, the model delegates to the memory subagent on demand through `spawn_agent` with `agent: "memory"`, an ordinary child agent run in the background task pool, and these are its tools: they are registered into that child's registry only (`internal/agent/memory_hooks.go`, `external/memory/tools`), so the main model never sees them. A recall-only child (an ask-mode turn) gets the first three, every other child all six. Paths are `scope:relative/path.md` ([Long-term memory](../features/memory.md#the-tools)).

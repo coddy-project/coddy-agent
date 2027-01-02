@@ -14,6 +14,10 @@ func TestSwarmWebUIFeature(t *testing.T) {
 	suite := godog.TestSuite{
 		Name: "swarm_web_ui",
 		ScenarioInitializer: func(sc *godog.ScenarioContext) {
+			sc.Step(`^a dual-role relay keeps chat and closes its swarm map$`, func() error {
+				return runVitestScenario("src/ui/App.railEscape.test.tsx",
+					"a dual-role relay keeps chat and closes its swarm map")
+			})
 			sc.Step(`^History remembers separate grouping choices for remotes and swarm nodes$`, func() error {
 				return runVitestScenario("src/ui/App.swarmNode.test.tsx",
 					"History remembers separate grouping choices for remotes and swarm nodes")
